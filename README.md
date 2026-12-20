@@ -2,11 +2,11 @@
 
 Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
-[Installation](#installation) · [First run](#first-run) · [Comparison with Hazel 6](HAZEL-6.md) · [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
+[Installation](#installation) · [First run](#first-run) · [Comparison with Hazel 6](HAZEL-6.md) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
 ## Installation
 
-Folder Rules requires **macOS 14 or later**. The [Homebrew cask](#homebrew) and [DMG](#dmg) are for **Apple silicon**. Both use the same private release. Choose one method and run only one copy at a time.
+Folder Rules requires **macOS 14 or later**. The [Homebrew cask](#homebrew) and [DMG](#dmg) are for **Apple silicon**. Both use the same public release. Choose one method and run only one copy at a time.
 
 > **Signing notice for 1.2.0** — The app is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected the downloaded Homebrew copy during testing. If macOS blocks the app, leave security protections enabled and [build from source](#build-from-source).
 
@@ -14,7 +14,7 @@ Folder Rules requires **macOS 14 or later**. The [Homebrew cask](#homebrew) and 
 
 ### Homebrew
 
-Your Git credentials must have read access to this private repository. If you already have a manually installed `/Applications/Folder Rules.app`, move that app bundle aside first. Keep your Application Support folder and Keychain item.
+You can install from the public tap without a GitHub account. If you already have a manually installed `/Applications/Folder Rules.app`, move that app bundle aside first. Keep your Application Support folder and Keychain item.
 
 ```sh
 brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
@@ -30,7 +30,7 @@ brew upgrade --cask tobiolutimehin/folderrules/folder-rules
 
 ### DMG
 
-1. Sign in to GitHub and download the `.dmg` and matching `.dmg.sha256` from the [latest private release](https://github.com/tobiolutimehin/FolderRules/releases/latest).
+1. Download the `.dmg` and matching `.dmg.sha256` from the [latest release](https://github.com/tobiolutimehin/FolderRules/releases/latest).
 2. Open Terminal in the folder containing both downloads. For version 1.2.0, run the command below. For later versions, substitute the downloaded checksum filename.
 
    ```sh
@@ -147,7 +147,7 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 Checks are off by default. Opting in performs an immediate check and another at each launch. **Check Now** is available while enabled. The app makes a credential-free HTTPS request to [GitHub’s latest release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives ordinary network request metadata. No folder information is sent. The app compares numeric three-part release tags with an optional leading v. It never downloads or installs an update.
 
-The [private Homebrew tap and DMG releases](DISTRIBUTION.md) distribute Folder Rules updates independently. The in-app check has no private GitHub credentials. By default it follows **Forel source** releases against the upstream 1.3.0 baseline. Those releases are for reviewing upstream changes. To check your own Folder Rules builds instead, copy **.env.example** to **.env**, set **PUBLIC_RELEASE_REPO=owner/repository** to your public release repository, and rebuild. The comparison then uses the app bundle version. The script reads only that public identifier as data. Keep any local development secrets in the ignored **.env** and never put credentials in the repository name, examples or source.
+The [Homebrew tap and DMG releases](DISTRIBUTION.md) distribute Folder Rules updates independently. By default the in-app check follows **Forel source** releases against the upstream 1.3.0 baseline. Those releases are for reviewing upstream changes. To check your own Folder Rules builds instead, copy **.env.example** to **.env**, set **PUBLIC_RELEASE_REPO=owner/repository** to your public release repository, and rebuild. The comparison then uses the app bundle version. The script reads only that public identifier as data. Keep any local development secrets in the ignored **.env** and never put credentials in the repository name, examples or source.
 
 ## Architecture and tests
 
@@ -186,4 +186,4 @@ If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#homeb
 
 ## License and origin
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). This independent build adapts [Forel at a9c4ce6](https://github.com/lab421/forel/tree/a9c4ce6211cde6327ee44fb15ade52d4d44c1a8c), copyright 2026 Lab421. Adapted files retain notices and modification dates. The adaptations cover FSEvents and settling, identity and catch-up checks, transfer readiness, system-file filtering, SQLite statements, undo safety, conditions, rename token handling, the editor preview, onboarding templates, relative date evaluation and their tests. Reference implementations include Forel’s WatcherCoordinator, UndoSafety, ConditionEvaluator, ActionExecutor, RenamePatternTokens, RuleMatchPreview and RuleEditorView. The related private issues link to pinned upstream sources and test cases. The command window, icon, focused move engine, local data model and application are independent of Forel’s branding, database and licensing service. This project is unaffiliated with Lab421.
+GPL-3.0-or-later. See [LICENSE](LICENSE). This independent build adapts [Forel at a9c4ce6](https://github.com/lab421/forel/tree/a9c4ce6211cde6327ee44fb15ade52d4d44c1a8c), copyright 2026 Lab421. Adapted files retain notices and modification dates. The adaptations cover FSEvents and settling, identity and catch-up checks, transfer readiness, system-file filtering, SQLite statements, undo safety, conditions, rename token handling, the editor preview, onboarding templates, relative date evaluation and their tests. Reference implementations include Forel’s WatcherCoordinator, UndoSafety, ConditionEvaluator, ActionExecutor, RenamePatternTokens, RuleMatchPreview and RuleEditorView. The related issues link to pinned upstream sources and test cases. The command window, icon, focused move engine, local data model and application are independent of Forel’s branding, database and licensing service. This project is unaffiliated with Lab421.

@@ -74,7 +74,7 @@ mv "$image" "$image.sha256" .build/
 echo "Verified .build/$name"
 if [[ "$mode" != --stage-release ]]; then exit 0; fi
 
-# A private Git clone supplies the payload. No API token or separate download login.
+# The tap's Git clone supplies the payload. No API token or separate download login.
 digest="$(cut -d' ' -f1 ".build/$name.sha256")"
 cat > "$scratch/folder-rules.rb" <<RUBY
 cask "folder-rules" do

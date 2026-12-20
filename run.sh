@@ -17,7 +17,7 @@ if [[ -n "$repo" && ! "$repo" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]
     exit 1
 fi
 if [[ "${1:-}" == "--stage-release" && -n "$repo" ]]; then
-    echo "Clear PUBLIC_RELEASE_REPO before staging a private Homebrew release." >&2
+    echo "Clear PUBLIC_RELEASE_REPO before staging a Homebrew release." >&2
     exit 1
 fi
 

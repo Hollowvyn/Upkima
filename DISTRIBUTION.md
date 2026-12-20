@@ -1,12 +1,12 @@
 # Install and update Folder Rules
 
-The private [releases](https://github.com/tobiolutimehin/FolderRules/releases) and [Homebrew cask](Casks/folder-rules.rb) distribute the same **Apple silicon** build for macOS 14 or later. Use one installation method for the copy in Applications. Before switching or upgrading, export the configuration and **quit from the menu bar**. Closing the window leaves the watcher running. See [backup and restore](README.md#backup-and-restore) before opening a newer database format.
+The [releases](https://github.com/tobiolutimehin/FolderRules/releases) and [Homebrew cask](Casks/folder-rules.rb) distribute the same **Apple silicon** build for macOS 14 or later. Use one installation method for the copy in Applications. Before switching or upgrading, export the configuration and **quit from the menu bar**. Closing the window leaves the watcher running. See [backup and restore](README.md#backup-and-restore) before opening a newer database format.
 
 **Signing limitation.** Version 1.2.0 is ad-hoc signed. We verified the app signature and file checksums, but Gatekeeper rejected the quarantined Homebrew copy in testing. Apple normally expects [Developer ID signing and notarization](https://support.apple.com/en-us/102445) for downloads. If macOS blocks the download, leave security protections enabled and use `./run.sh` in a trusted source checkout to build locally. A local build is independent of the Homebrew-managed copy. Run only one copy at a time.
 
 ## Homebrew
 
-Use Git credentials with read access to the private repository. This custom [tap](https://docs.brew.sh/Taps) uses the existing source repository, so specify both the tap name and Git URL. A private Git clone provides the checked-in DMG. The cask checks its SHA-256 before installing. There is no access token in the cask or app. The fully qualified name limits trust to this cask on current Homebrew.
+No GitHub login is required. This custom [tap](https://docs.brew.sh/Taps) uses the existing source repository, so specify both the tap name and Git URL. The tap’s Git clone provides the checked-in DMG. The cask checks its SHA-256 before installing. There is no access token in the cask or app. The fully qualified name limits trust to this cask on current Homebrew.
 
 If a standalone copy already occupies `/Applications/Folder Rules.app`, quit it and move that app bundle aside first. Leave the application support directory and Keychain item in place.
 
@@ -40,7 +40,7 @@ brew untap tobiolutimehin/folderrules
 
 ## Drag-and-drop DMG
 
-Download the DMG and its matching `.sha256` file from the same private release. In their directory, check the checksum before opening the disk image. For version 1.2.0, run
+Download the DMG and its matching `.sha256` file from the same release. In their directory, check the checksum before opening the disk image. For version 1.2.0, run
 
 ```sh
 shasum -a 256 -c FolderRules-1.2.0-arm64.dmg.sha256
@@ -52,7 +52,7 @@ After a successful check, open the DMG, drag **Folder Rules.app** onto **Applica
 
 `./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the signature, compares the binary and property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
 
-For the next private release, build on Apple silicon, leave `PUBLIC_RELEASE_REPO` empty and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
+For the next release, build on Apple silicon, leave `PUBLIC_RELEASE_REPO` empty and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
 
 ```sh
 swift test
@@ -67,7 +67,7 @@ git diff --cached --stat
 
 Staging builds the DMG once, pins that exact file in the cask and refuses to replace an existing version. Each release adds one compressed image to Git history. Disk image metadata can change between builds. Publish the staged pair from **Releases/** so direct downloads match Homebrew.
 
-After reviewing the staged diff and confirming the remote is still private, publish from the default branch. Pushing the cask to main makes the version available to Homebrew. Creating the [GitHub release](https://cli.github.com/manual/gh_release_create) also makes the files downloadable through the Releases page.
+After reviewing the staged diff and confirming that all staged files are safe to publish publicly, publish from the default branch. Pushing the cask to main makes the version available to Homebrew. Creating the [GitHub release](https://cli.github.com/manual/gh_release_create) also makes the files downloadable through the Releases page.
 
 ```sh
 git commit -m "Package Folder Rules $version"
