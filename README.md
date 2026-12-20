@@ -2,7 +2,7 @@
 
 Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
-[Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
+[Comparison with Hazel 6](HAZEL-6.md) · [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
 ## First run
 
