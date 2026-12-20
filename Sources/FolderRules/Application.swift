@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Preview \(folder.title)", #selector(preview), enabled: ready)
             let actionTitle = model.active.contains(folder.id) ? "Pause " :
                 (folder.includeExisting == true ? "Auto-Move Existing and New in " : "Watch New Files in ")
-            item(actionTitle + folder.title, #selector(toggle), enabled: ready)
+            item(actionTitle + folder.title, #selector(toggle), enabled: ready && model.canWatch)
         }
         if let folder = model.folder, !model.latestBatch.isEmpty {
             item("Undo Last Move in " + folder.title, #selector(undoMove), enabled: ready)

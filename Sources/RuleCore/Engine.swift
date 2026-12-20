@@ -10,8 +10,10 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public let ruleName: String
     public let source: URL
     public let destination: URL
+    public let trash: Bool
     public fileprivate(set) var blockedReason: String?
     public var displayDestination: String {
+        if trash { return "Trash/" + source.lastPathComponent }
         if externalDestination != nil { return destination.path }
         return destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent
     }
@@ -21,6 +23,10 @@ public struct Plan: Identifiable, Sendable, Equatable {
     let root: Identity
     let original: Snapshot
     var destinationFolder: Identity?
+    // The kept peers must still exist when a ranked plan runs. Copies of
+    // the same Swift dictionary share storage until mutated.
+    var retained: [String: Snapshot] = [:]
+    var timeSensitive = false
 }
 
 struct Identity: Codable, Equatable, Sendable {
@@ -53,6 +59,12 @@ struct RuleError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+private extension Rule {
+    func acceptsName(_ name: String, ext: String) -> Bool {
+        acceptsExtension(ext) && (conditions ?? Conditions()).matchesName(name, text: contains)
+    }
+}
+
 public enum Engine {
     private static let forbidden = CharacterSet.controlCharacters
         .union(.newlines).union(CharacterSet(charactersIn: "/\\:"))
@@ -80,8 +92,11 @@ public enum Engine {
         }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-+"))
         try rule.conditions?.validate(text: rule.contains)
+        if let keep = rule.keepNewest, !(1...10_000).contains(keep) {
+            throw RuleError("Keep between 1 and 10,000 newest files.")
+        }
         guard !rule.extensions.isEmpty || !rule.contains.trimmingCharacters(in: .whitespaces).isEmpty ||
-                rule.conditions?.hasFileFilter == true else {
+                rule.conditions?.hasFileFilter == true || (rule.keepNewest != nil && rule.ignore != true) else {
             throw RuleError("Add an extension, filename filter, kind, size or modification date.")
         }
         guard rule.extensions.count <= 32,
@@ -94,6 +109,21 @@ public enum Engine {
         }
         guard rule.contains.utf8.count <= 255, rule.contains.rangeOfCharacter(from: forbidden) == nil else {
             throw RuleError("Enter part of a filename without path separators or control characters.")
+        }
+        if rule.trash == true {
+            guard rule.ignore != true, rule.prefix.isEmpty, rule.renamePattern == nil,
+                  rule.externalDestination == nil, rule.needsDestination != true, rule.destination.isEmpty else {
+                throw RuleError("A Trash rule can’t also ignore, rename or choose a destination.")
+            }
+            return
+        }
+        if rule.ignore == true {
+            guard rule.keepNewest == nil, rule.prefix.isEmpty, rule.renamePattern == nil,
+                  rule.externalDestination == nil, rule.needsDestination != true,
+                  rule.destination.isEmpty || safeName(rule.destination) else {
+                throw RuleError("An ignore rule can’t also move, rename or keep a set number of files.")
+            }
+            return
         }
         if rule.needsDestination == true {
             guard !rule.enabled else { throw RuleError("Choose a destination before enabling this rule.") }
@@ -112,78 +142,170 @@ public enum Engine {
     }
 
     /// First enabled match wins. Preview is read-only, even for missing subfolders.
-    public static func preview(_ folder: WatchedFolder, only names: Set<String>? = nil) throws -> [Plan] {
-        try scan(folder, only: names, report: nil)
+    public static func preview(_ folder: WatchedFolder, only names: Set<String>? = nil,
+                               now: Date = Date()) throws -> [Plan] {
+        try scan(folder, only: names, now: now, report: nil)
     }
 
     /// Only the interactive review needs names and reasons for skipped files.
-    public static func review(_ folder: WatchedFolder) throws -> PreviewReport {
+    public static func review(_ folder: WatchedFolder, only names: Set<String>? = nil,
+                              now: Date = Date()) throws -> PreviewReport {
         var unmatched: [UnmatchedFile] = []
-        let plans = try scan(folder, only: nil) { unmatched.append($0) }
-        return PreviewReport(plans: plans, unmatched: unmatched)
+        let plans = try scan(folder, only: names, now: now, report: { unmatched.append($0) })
+        return PreviewReport(plans: plans, unmatched: unmatched.sorted { $0.name < $1.name })
     }
 
-    private static func scan(_ folder: WatchedFolder, only names: Set<String>?,
-                             report: ((UnmatchedFile) -> Void)?) throws -> [Plan] {
+    private struct Candidate {
+        let name: String
+        let ext: String
+        let original: Snapshot
+        let first: Int
+        var modified: Date { original.modificationDate }
+
+        static func newestFirst(_ a: Self, _ b: Self) -> Bool {
+            let left = a.original.modified, right = b.original.modified
+            if left != right { return right.lexicographicallyPrecedes(left) }
+            return a.name < b.name
+        }
+    }
+
+    static func scan(_ folder: WatchedFolder, only names: Set<String>? = nil, now: Date = Date(),
+                     resolveTrash: (URL) throws -> Destination = TrashLocation.resolve(for:),
+                     report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
         let directory = try Directory(folder.path, expected: folder.selection)
         let root = URL(filePath: folder.path, directoryHint: .isDirectory)
-        var plans: [Plan] = []
-        var reserved = Set<String>()
-        let candidates = try names.map(Array.init) ?? directory.list()
-        for name in candidates.sorted() {
+        let ranked = rules.contains { $0.keepNewest != nil }
+        let firstTimed = rules.firstIndex { ($0.conditions?.age ?? .any) != .any }
+        // A watcher event or editor sample cannot change the size of a
+        // retention pool. Rank against the folder, then narrow the output.
+        let candidates = try ranked ? directory.list() : names.map(Array.init) ?? directory.list()
+        var files: [Candidate] = []
+        for name in candidates {
             try Task.checkCancellation()
             let ext = (name as NSString).pathExtension.lowercased()
-            let eligible = rules.filter {
-                $0.acceptsExtension(ext) && ($0.conditions ?? Conditions()).matchesName(name, text: $0.contains)
-            }
-            // Keep the watcher and draft preview on the filename-only fast path.
-            if eligible.isEmpty && report == nil { continue }
+            // Store just the first eligible rule per file. Test lower ones
+            // only if this candidate falls through the earlier rules.
+            let first = rules.firstIndex { $0.acceptsName(name, ext: ext) }
+            let requested = names?.contains(name) ?? true
+            if first == nil && (report == nil || !requested) { continue }
             let inspection = try directory.inspectFile(name)
             guard case .ready(let original) = inspection else {
-                if case .busy = inspection {
+                if case .busy = inspection, requested {
                     report?(UnmatchedFile(name: name, reason: "This file is busy. Preview again when the transfer finishes."))
                 }
                 continue
             }
-            let modified = Date(timeIntervalSince1970: TimeInterval(original.modified[0]))
-            guard let rule = eligible.first(where: {
-                $0.conditions?.matchesFile(name: name, size: original.size, modified: modified) ?? true
-            }) else {
-                report?(UnmatchedFile.explain(name: name, ext: ext, size: original.size, modified: modified,
-                                              rules: rules, eligible: eligible.first))
+            guard let first else {
+                report?(UnmatchedFile.explain(name: name, ext: ext, size: original.size,
+                                              modified: original.modificationDate, rules: rules, eligible: nil))
                 continue
             }
+            files.append(Candidate(name: name, ext: ext, original: original, first: first))
+        }
 
+        // Visiting newest first lets every rule count only the files that
+        // reached it. Earlier matches, including protected files, never enter
+        // a later rule's pool. Age applies only after the top N are kept.
+        if ranked { files.sort(by: Candidate.newestFirst) }
+        var retained: [Int: [String: Snapshot]] = [:]
+        var winners: [(file: Candidate, rule: Int)] = []
+        nextFile: for file in files {
+            try Task.checkCancellation()
+            let name = file.name
+            let requested = names?.contains(name) ?? true
+            for index in file.first..<rules.count {
+                let rule = rules[index]
+                guard index == file.first || rule.acceptsName(name, ext: file.ext) else { continue }
+                if let keep = rule.keepNewest, (retained[index]?.count ?? 0) < keep {
+                    var pool = rule.conditions ?? Conditions()
+                    pool.age = .any
+                    guard pool.matchesFile(name: name, size: file.original.size, modified: file.modified, now: now) else {
+                        continue
+                    }
+                    retained[index, default: [:]][name] = file.original
+                    if requested {
+                        let group = keep == 1 ? "the newest matching file" : "the newest \(keep) matching files"
+                        report?(UnmatchedFile(name: name, reason: "“\(rule.name)” keeps \(group) in place.",
+                                              protectedBy: rule.id))
+                    }
+                    continue nextFile
+                }
+                guard rule.conditions?.matchesFile(name: name, size: file.original.size,
+                                                  modified: file.modified, now: now) ?? true else { continue }
+                if requested {
+                    if rule.ignore == true {
+                        report?(UnmatchedFile(name: name, reason: "Ignored by “\(rule.name)”. No later rules run.",
+                                              protectedBy: rule.id))
+                    } else {
+                        winners.append((file, index))
+                    }
+                }
+                continue nextFile
+            }
+            if requested {
+                report?(UnmatchedFile.explain(name: name, ext: file.ext,
+                                              size: file.original.size, modified: file.modified,
+                                              rules: rules, eligible: rules[file.first]))
+            }
+        }
+
+        // Reservation order is always alphabetical, independent of ranking.
+        var plans: [Plan] = []
+        var reserved = Set<String>()
+        var trashFolder: Destination?
+        var checkedTrash = false
+        for (file, index) in winners.sorted(by: { $0.file.name < $1.file.name }) {
+            try Task.checkCancellation()
+            let name = file.name, original = file.original, modified = file.modified
+            let rule = rules[index]
+            let trash = rule.trash == true
+            var external = rule.externalDestination
             var target = name
             var renderError: String?
-            do {
-                let rendered = try rule.renamePattern.map {
-                    try RenameTemplate.render($0, filename: name, modified: modified)
-                } ?? rule.prefix + name
-                guard safeName(rendered), RenameTemplate.keepsExtension(of: name, in: rendered) else {
-                    throw RuleError("The result is unsafe, too long or changes the extension. Edit the filename rule.")
+            if trash {
+                // Resolve once, only for a winning Trash action. Never
+                // enumerate Trash, leak its path, or fall back to a child.
+                if !checkedTrash {
+                    trashFolder = try? resolveTrash(root)
+                    checkedTrash = true
                 }
-                target = rendered
-            } catch { renderError = error.localizedDescription }
-            let parent = rule.externalDestination.map { URL(filePath: $0.path, directoryHint: .isDirectory) }
-                ?? root.appending(component: rule.destination, directoryHint: .isDirectory)
+                external = trashFolder
+                if external == nil {
+                    renderError = "Can’t access Trash for this folder. Check access and try again."
+                }
+            } else {
+                do {
+                    let rendered = try rule.renamePattern.map {
+                        try RenameTemplate.render($0, filename: name, modified: modified)
+                    } ?? rule.prefix + name
+                    guard safeName(rendered), RenameTemplate.keepsExtension(of: name, in: rendered) else {
+                        throw RuleError("The result is unsafe, too long or changes the extension. Edit the filename rule.")
+                    }
+                    target = rendered
+                } catch { renderError = error.localizedDescription }
+            }
+            let parent = external.map { URL(filePath: $0.path, directoryHint: .isDirectory) }
+                ?? root.appending(component: trash ? "Trash" : rule.destination, directoryHint: .isDirectory)
             let destination = parent.appending(component: target, directoryHint: .notDirectory)
             var plan = Plan(folderID: folder.id, ruleID: rule.id, ruleName: rule.name,
                             source: root.appending(component: name, directoryHint: .notDirectory),
-                            destination: destination, externalDestination: rule.externalDestination,
+                            destination: destination, trash: trash, externalDestination: external,
                             root: directory.identity, original: original)
             do {
                 if let renderError { throw RuleError(renderError) }
-                plan.destinationFolder = try directory.inspectTarget(rule.destination, target,
-                                                                    external: rule.externalDestination)
+                plan.destinationFolder = try directory.inspectTarget(rule.destination, target, external: external)
                 guard reserved.insert(destination.path.lowercased()).inserted else {
                     throw RuleError("Another file in this preview has the same destination.")
                 }
             } catch {
-                plan.blockedReason = error.localizedDescription
+                plan.blockedReason = trash
+                    ? renderError ?? "Can’t move this file to Trash. Check for a name conflict or an access restriction."
+                    : error.localizedDescription
             }
+            plan.retained = retained[index] ?? [:]
+            plan.timeSensitive = firstTimed.map { $0 <= index } ?? false
             plans.append(plan)
         }
         return plans

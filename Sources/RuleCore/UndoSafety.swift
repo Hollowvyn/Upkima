@@ -41,6 +41,15 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     }
     fileprivate var state: State = .prepared
 
+    // Peer names are needed only during execution. A recovered operation
+    // never replays the rename, so keep them out of both journal and history.
+    fileprivate var retainedCount: Int?
+    fileprivate var retained: [String: Snapshot] = [:]
+    private enum CodingKeys: String, CodingKey {
+        case rootPath, source, folder, target, isExternal, original, rootID, destinationID
+        case rootStamp, destinationStamp, state, retainedCount
+    }
+
     public var canUndo: Bool {
         guard case .moved(let result?) = state else { return false }
         return original.matchesAcrossRename(result)
@@ -68,6 +77,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     fileprivate func completed(with snapshot: Snapshot?) -> Self {
         var copy = self
         copy.state = .moved(snapshot)
+        copy.retained = [:]
         return copy
     }
 }
@@ -81,6 +91,14 @@ private extension Snapshot {
 }
 
 private extension Directory {
+    func verifyRetained(_ files: [String: Snapshot]) throws {
+        for (name, expected) in files {
+            guard try readyFile(name) == expected else {
+                throw RuleError("The newest files changed. Preview again to check which files should stay.")
+            }
+        }
+    }
+
     func move(_ name: String, to destination: Directory, as target: String) throws {
         let flags = UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)
         guard renameatx_np(fd, name, destination.fd, target, flags) == 0 else {
@@ -132,6 +150,11 @@ public extension Engine {
         guard root.identity == plan.root, try root.readyFile(source) == plan.original,
               safeName(target), RenameTemplate.keepsExtension(of: source, in: target) else { throw stale }
 
+        try root.verifyRetained(plan.retained)
+        guard !plan.trash || (external != nil && target == source) else {
+            throw RuleError("Couldn’t verify this file’s Trash location. The original was left in place.")
+        }
+
         let child: Directory
         if let external {
             child = try root.selectedDestination(external)
@@ -149,7 +172,9 @@ public extension Engine {
         if let prior = plan.destinationFolder, child.identity != prior { throw stale }
         return MoveReceipt(rootPath: path, source: source, folder: folder, target: target,
                            isExternal: external != nil, original: plan.original,
-                           rootID: root.identity, destinationID: child.identity, rootStamp: root.stamp, destinationStamp: child.stamp)
+                           rootID: root.identity, destinationID: child.identity, rootStamp: root.stamp,
+                           destinationStamp: child.stamp, retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
+                           retained: plan.retained)
     }
 
     /// Once a rename succeeds, it is always reported as a move. If metadata is
@@ -157,6 +182,10 @@ public extension Engine {
     static func perform(_ receipt: MoveReceipt) throws -> MoveReceipt {
         guard case .prepared = receipt.state else { throw RuleError("This move already ran.") }
         let (root, child) = try receipt.openDirectories()
+        guard receipt.retained.count == (receipt.retainedCount ?? 0) else {
+            throw RuleError("This retention preview expired. Preview again before moving files.")
+        }
+        try root.verifyRetained(receipt.retained)
         guard try root.readyFile(receipt.source) == receipt.original else {
             throw RuleError("The file changed. Preview again before moving it.")
         }

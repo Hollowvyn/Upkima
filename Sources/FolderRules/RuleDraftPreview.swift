@@ -98,8 +98,15 @@ struct RuleDraftPreview: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        if rule.keepNewest != nil {
+            Label("Keeping \(summary.protectedCount) newest", systemImage: "shield")
+                .foregroundStyle(Color.pine).font(.callout)
+        }
         if summary.matches.isEmpty {
-            if summary.checked == 0 {
+            if summary.protectedCount > 0 {
+                Text("Nothing to clean up.").fontWeight(.medium)
+                Text("No other files meet this rule’s conditions.").foregroundStyle(.secondary)
+            } else if summary.checked == 0 {
                 Text("This folder is empty.")
             } else {
                 Text(summary.isComplete ? "No matching files" : "No matches in this sample")
@@ -132,9 +139,9 @@ struct RuleDraftPreview: View {
             Label {
                 Text(verbatim: match.destination)
             } icon: {
-                Image(systemName: "arrow.turn.down.right")
+                Image(systemName: rule.trash == true ? "trash" : rule.ignore == true ? "shield" : "arrow.turn.down.right")
             }
-            .foregroundStyle(match.blockedReason == nil ? Color.pine : .secondary)
+            .foregroundStyle(match.blockedReason == nil ? (rule.trash == true ? Color.orange : .pine) : .secondary)
             if let reason = match.blockedReason {
                 Label(reason, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)

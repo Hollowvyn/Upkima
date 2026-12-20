@@ -12,6 +12,13 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
     public var id: String { name }
     public let name: String
     public let reason: String
+    public let protectedBy: UUID?
+
+    init(name: String, reason: String, protectedBy: UUID? = nil) {
+        self.name = name
+        self.reason = reason
+        self.protectedBy = protectedBy
+    }
 
     /// Explain the first rule that got furthest through the actual planner.
     /// A name mismatch is more useful than an unrelated rule's extension list.

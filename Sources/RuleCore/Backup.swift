@@ -8,7 +8,10 @@ public struct Backup: Codable, Sendable {
 
     public init(_ configuration: Configuration) {
         self.configuration = configuration
-        version = 1
+        // An old client must not silently drop a retention limit or protection.
+        version = configuration.folders.contains { folder in
+            folder.rules.contains { $0.ignore == true || $0.keepNewest != nil || $0.trash == true }
+        } ? 2 : 1
     }
 
     public func encoded() throws -> Data {
@@ -24,7 +27,7 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard archive.version == 1 else { throw Invalid.format }
+        guard [1, 2].contains(archive.version) else { throw Invalid.format }
         let folders = archive.configuration.folders
         guard folders.contains(where: { !$0.rules.isEmpty }) else { throw Invalid.empty }
         for folder in folders {
@@ -56,7 +59,7 @@ public struct Backup: Codable, Sendable {
         public var errorDescription: String? {
             switch self {
             case .tooLarge: "Configuration exceeds 8 MB. Choose a smaller file."
-            case .format: "Choose a version 1 JSON export from Folder Rules."
+            case .format: "Choose a version 1 or 2 JSON export from Folder Rules."
             case .empty: "This backup has no rules to import."
             }
         }

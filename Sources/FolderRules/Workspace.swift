@@ -62,6 +62,7 @@ final class Workspace {
 
     var folder: WatchedFolder? { config.folders.first { $0.id == selection } }
     var busy: Bool { work != nil || failure != nil }
+    var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
     var selectedPlans: [Plan] { (plans ?? []).filter { $0.blockedReason == nil && !excluded.contains($0.id) } }
     var activity: [Activity] { history.filter { $0.folderID == selection } }
@@ -196,11 +197,17 @@ final class Workspace {
         guard !busy, let index = config.folders.firstIndex(where: { $0.id == selection }) else { return false }
         var next = config
         mutate(&next.folders[index].rules)
-        let stop = !next.folders[index].rules.contains(where: \.enabled)
+        let edited = next.folders[index]
+        let stop = !edited.rules.contains { $0.enabled && $0.ignore != true }
+        if !stop && active.contains(edited.id) && edited.rules != config.folders[index].rules,
+           !approveAutomaticTrash(edited) {
+            tell("No changes saved. Pause automatic moves to edit and preview the rules first.", error: true)
+            return false
+        }
         if stop { next.folders[index].watching = false }
         guard save(next) else { return false }
         if stop { pause(next.folders[index].id) }
-        else { watcher.rescan(folderID: next.folders[index].id) }
+        else { watcher.updateRules(next.folders[index]) }
         resetPreview()
         page = .rules
         notice = nil
@@ -227,8 +234,31 @@ final class Workspace {
         })
     }
 
+    private func approveAutomaticTrash(_ folder: WatchedFolder) -> Bool {
+        let rules = folder.rules.filter { $0.enabled && $0.trash == true }
+        guard !rules.isEmpty else { return true }
+        let scope = folder.includeExisting == true ? "existing and new files" : "new arrivals"
+        let list = rules.prefix(5).map(\.name).joined(separator: ", ")
+        let more = rules.count > 5 ? " and \(rules.count - 5) more" : ""
+        return approveTrash("Allow automatic moves to Trash in \(folder.title)?",
+            "These rules can send \(scope) to macOS Trash without another prompt, including as files age.\n\n\(list)\(more)",
+            "Allow Automatic Trash")
+    }
+
+    private func approveTrash(_ title: String, _ detail: String, _ action: String) -> Bool {
+        // A debug UI test must never grant permission to use the real Trash.
+        guard !testing else { return false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail + "\n\nFolder Rules never empties Trash. Undo needs the original item to remain there. macOS or another app may empty it."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: action)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     func toggleWatch(includingExisting: Bool? = nil) {
-        guard !busy, canPreview, let folder,
+        guard !busy, canWatch, let folder,
               let index = config.folders.firstIndex(where: { $0.id == folder.id }) else { return }
         if active.contains(folder.id), includingExisting == nil {
             var next = config
@@ -239,6 +269,7 @@ final class Workspace {
         var selected = folder
         if let includingExisting { selected.includeExisting = includingExisting }
         selected.watching = true
+        guard approveAutomaticTrash(selected) else { return }
         work = "Starting automatic moves…"
         Task {
             defer { completed() }
@@ -295,6 +326,12 @@ final class Workspace {
         guard !busy, !settings, !showUnmatched, page == .preview else { return }
         let batch = selectedPlans
         guard !batch.isEmpty else { return }
+        let trash = batch.filter(\.trash)
+        if !trash.isEmpty {
+            let count = trash.count
+            let message = "This selection contains \(count) file\(count == 1 ? "" : "s") for macOS Trash and \(batch.count - count) for other folders."
+            guard approveTrash("Move selected files?", message, "Move Selected Files") else { return }
+        }
         work = "Moving \(batch.count) file\(batch.count == 1 ? "" : "s")…"
         Task {
             await execute(batch, automatic: false)
@@ -318,7 +355,7 @@ final class Workspace {
             defer { completed() }
             do {
                 let matches = try await Task.detached { try Engine.preview(current, only: names) }.value
-                let ready = matches.filter { watcher.isCurrent(folderID: id, filename: $0.source.lastPathComponent) }
+                let ready = matches.filter { watcher.isCurrent($0) }
                 if !ready.isEmpty { await execute(ready, automatic: true) }
             } catch { watchFailed(id, error.localizedDescription) }
         }
@@ -334,7 +371,7 @@ final class Workspace {
         do {
             for plan in batch {
                 // A long-running batch may outlive a volume or a settled file.
-                if automatic && !watcher.isCurrent(folderID: current.id, filename: plan.source.lastPathComponent) { continue }
+                if automatic && !watcher.isCurrent(plan) { continue }
                 let result = try await store.move(plan, in: current, batchID: group, automatic: automatic)
                 entries.append(result)
                 if batch.count > 1 { work = "Processed \(entries.count) of \(batch.count)…" }
@@ -344,6 +381,9 @@ final class Workspace {
 
         guard !entries.isEmpty else { return }
         watcher.didMove(folderID: current.id, names: Set(entries.filter { $0.error == nil }.map(\.source)))
+        if automatic {
+            watcher.didFail(folderID: current.id, names: Set(entries.filter { $0.error != nil }.map(\.source)))
+        }
         if first.folderID == selection {
             if automatic {
                 let changed = Set(entries.map(\.source))
@@ -354,7 +394,9 @@ final class Workspace {
         }
         let failed = entries.filter { $0.error != nil }.count
         let count = entries.count - failed
+        let trashed = entries.filter { $0.error == nil && $0.trashed == true }.count
         let result = "\(automatic ? "Automatically moved" : "Moved") \(count) file\(count == 1 ? "" : "s")."
+            + (trashed > 0 ? " \(trashed) sent to Trash." : "")
         if !automatic || failed > 0 || current.id == selection {
             tell(failed == 0 ? result : "\(current.title) · \(result) \(failed) skipped. See Activity for details.", error: failed > 0)
         }

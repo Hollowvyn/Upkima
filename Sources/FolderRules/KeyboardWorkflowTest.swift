@@ -29,6 +29,8 @@ extension AppDelegate {
             try bytes.write(to: original)
             try bytes.write(to: inbox.appendingPathComponent("Unrelated.txt"))
             model.add(inbox)
+            try await settle()
+            try snapshot("templates")
             guard model.changeRules({ rules in
                 rules = [
                     Rule(name: "File invoices", extensions: ["pdf"], contains: "invoice",
@@ -194,6 +196,7 @@ extension AppDelegate {
             }
             try await searchAndRun(pauseKeys)
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
+            try await checkCleanup(in: folder)
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -201,6 +204,80 @@ extension AppDelegate {
         model.store = nil
         try? files.removeItem(at: directory)
         exit(status)
+    }
+
+    private func checkCleanup(in root: URL) async throws {
+        let manager = FileManager.default
+        let scratch = root.appending(component: "Scratch")
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: false)
+        let names = ["Draft.txt", "Keep-Contract.pdf", "Today.txt"]
+        for (index, name) in names.enumerated() {
+            let url = scratch.appending(component: name)
+            try Data("Temporary test".utf8).write(to: url)
+            if index != 2 {
+                try manager.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -40 * 86_400)],
+                                          ofItemAtPath: url.path)
+            }
+        }
+        model.add(scratch)
+        try await settle()
+        // Save editable drafts through the keyboard, starting with an exception.
+        for word in [[("p", 35), ("r", 15), ("o", 31), ("t", 17)],
+                     [("c", 8), ("l", 37), ("e", 14), ("a", 0), ("n", 45)]] {
+            try key("k", 40, .command)
+            try await settle()
+            for (character, code) in word { try key(character, UInt16(code)) }
+            try await settle()
+            guard model.commands.count == 1 else { throw TestFailure(message: "Missing template for \(model.search)") }
+            try key("\r", 36)
+            try await Task.sleep(for: .milliseconds(850))
+            guard let draft = window.attachedSheet else { throw TestFailure(message: "Template didn't open") }
+            try snapshot(word.count == 4 ? "protect" : "cleanup", target: draft)
+            try key("\r", 36, target: draft)
+            try await Task.sleep(for: .milliseconds(600))
+            if window.attachedSheet != nil {
+                try snapshot("sheet-after-return", target: draft)
+                throw TestFailure(message: "Return did not save the \(word.count)-key template. \(model.notice?.text ?? "")")
+            }
+            try await settle()
+        }
+        guard model.folder?.rules.count == 2, model.folder?.rules.first?.ignore == true,
+              model.active.isEmpty, model.activity.isEmpty else {
+            throw TestFailure(message: "A template started watching before approval or failed to save")
+        }
+        try snapshot("cleanup-rules")
+        var bin = model.folder?.rules.last ?? RuleTemplate.cleanup.draft(existing: [])
+        bin.name = "Trash old files"
+        bin.trash = true
+        bin.destination = ""
+        model.sheet = .editor(bin)
+        try await Task.sleep(for: .milliseconds(800))
+        guard let draft = window.attachedSheet else { throw TestFailure(message: "Trash editor didn't open") }
+        try snapshot("trash", target: draft)
+        try key("\u{1b}", 53, target: draft)
+        try await settle()
+        guard model.folder?.rules.count == 2 else { throw TestFailure(message: "Cancel changed rules") }
+        try await searchAndRun([("e", 14), ("x", 7), ("i", 34), ("s", 1), ("t", 17)])
+        let deadline = ContinuousClock.now + .seconds(12)
+        while model.activity.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await settle()
+        guard model.activity.count == 1, model.activity.first?.source == "Draft.txt",
+              manager.fileExists(atPath: scratch.appending(path: "Archive/Draft.txt").path),
+              names.dropFirst().allSatisfy({ manager.fileExists(atPath: scratch.appending(component: $0).path) })
+        else { throw TestFailure(message: "Self-cleaning didn't respect age and protection") }
+        try key("z", 6, .command)
+        try await settle()
+        guard model.activity.first?.undoneAt != nil, manager.fileExists(atPath: scratch.appending(component: names[0]).path)
+        else { throw TestFailure(message: "Could not reverse cleanup") }
+        model.toggleWatch()
+        guard model.changeRules({ $0 = [bin] }) else { throw TestFailure(message: "Could not save a paused Trash rule") }
+        model.toggleWatch(includingExisting: true)
+        guard model.active.isEmpty, model.work == nil else {
+            throw TestFailure(message: "Unapproved automatic Trash should stay off")
+        }
+        print("PASS · template search → protect → archive older than 30 days → start → undo → deny automatic Trash")
     }
 
     private func searchAndRun(_ keys: [(String, UInt16)]) async throws {

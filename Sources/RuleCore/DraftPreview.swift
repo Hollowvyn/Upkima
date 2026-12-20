@@ -33,6 +33,7 @@ public struct DraftPreview: Sendable, Equatable {
     public let checked: Int
     public let isComplete: Bool
     public let total: Int
+    public let protectedCount: Int
     public let matches: [Match]
 
     /// The editor's task is cancelled when the draft changes or the pane
@@ -64,15 +65,35 @@ public struct DraftPreview: Sendable, Equatable {
             preview.rules.append(draft)
         }
 
-        // One extra entry distinguishes a complete scan from a sample. Keep
-        // the whole rule list so first-match priority and conflicts between
-        // rules are identical to Preview for the entries in this sample.
+        // A rank depends on every eligible file in the folder. In that case
+        // count all matches while still bounding the list of displayed rows.
+        let ranked = preview.rules.contains { $0.enabled && $0.keepNewest != nil }
         let directory = try Directory(folder.path, expected: folder.selection)
-        let names = try directory.list(limit: limit + 1)
-        let candidates = Set(names.prefix(limit))
-        let matches = try Engine.preview(preview, only: candidates).filter { $0.ruleID == draft.id }
+        let names = try directory.list(limit: ranked ? nil : limit + 1)
+        let candidates = ranked ? nil : Set(names.prefix(limit))
+        let checked = candidates?.count ?? names.count
+        let complete = ranked || names.count <= limit
+        if draft.ignore == true {
+            let ignored = try Engine.review(preview, only: candidates).unmatched.filter { $0.protectedBy == draft.id }
+            try Task.checkCancellation()
+            return Self(checked: checked, isComplete: complete, total: ignored.count, protectedCount: ignored.count,
+                        matches: ignored.prefix(keep).map {
+                            Match(name: $0.name, destination: "Keep in place", blockedReason: nil)
+                        })
+        }
+        var protectedCount = 0
+        let plans: [Plan]
+        if draft.keepNewest != nil {
+            let ruleID = draft.id
+            plans = try Engine.scan(preview, only: candidates, report: { file in
+                if file.protectedBy == ruleID { protectedCount += 1 }
+            })
+        } else {
+            plans = try Engine.preview(preview, only: candidates)
+        }
+        let matches = plans.filter { $0.ruleID == draft.id }
         try Task.checkCancellation()
-        return Self(checked: candidates.count, isComplete: names.count <= limit, total: matches.count,
+        return Self(checked: checked, isComplete: complete, total: matches.count, protectedCount: protectedCount,
                     matches: matches.prefix(keep).map {
                         Match(name: $0.source.lastPathComponent, destination: $0.displayDestination,
                               blockedReason: $0.blockedReason)

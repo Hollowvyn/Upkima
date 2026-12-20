@@ -28,6 +28,8 @@ extension Workspace {
                 if page == .preview && !showUnmatched && !settings && !selectedPlans.isEmpty {
                     result.append(Command("Move \(selectedPlans.count) selected", "folder", "⌘↩") { self.applySelection() })
                 }
+            }
+            if canWatch {
                 let watching = active.contains(folder.id)
                 result.append(Command(watching ? "Pause watching" : "Watch new arrivals",
                                       watching ? "pause.circle" : "play.circle", detail: folder.title) {
@@ -52,6 +54,12 @@ extension Workspace {
                 Command("Show activity", "clock", "⌘3") { self.select(folder.id, page: .activity) },
                 Command("Import rules", "square.and.arrow.down", detail: folder.title) { self.importRules() }
             ]
+            for template in RuleTemplate.allCases {
+                let suffix = template == .cleanup ? "Cleanup" : "Template"
+                result.append(Command(template.title, template.symbol, detail: suffix) {
+                    self.startTemplate(template)
+                })
+            }
             for rule in folder.rules {
                 result.append(Command("Edit \(rule.name)", "pencil", detail: rule.destinationLabel) {
                     self.settings = false

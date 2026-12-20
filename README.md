@@ -1,6 +1,6 @@
 # Folder Rules
 
-Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview file rules, move matches automatically and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
+Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
 [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
@@ -18,7 +18,7 @@ Double-click the app on subsequent launches. Keep it in a stable location when u
 
 ### Updating a running copy
 
-Quit the old version from its menu bar, then run **./run.sh** in the updated checkout. The app keeps the same Keychain service and upgrades its SQLite database in place. Back up the application support folder before upgrading if you may need to return to version 1.0. After the first upgraded launch, use the new version with the migrated database. To create a signed archive without interrupting a live watch, run **./run.sh --package**. It writes **.build/Folder Rules.zip** and does not start a second watcher.
+Quit the old version from its menu bar, then run **./run.sh** in the updated checkout. The app keeps the same Keychain service and upgrades its SQLite database in place. Back up the application support folder before upgrading if you may need to return to a previous version. Version 1.2 upgrades the local schema to prevent earlier versions from silently dropping protections or count limits. After the first upgraded launch, use the new version with the migrated database. To create a signed archive without interrupting a live watch, run **./run.sh --package**. It writes **.build/Folder Rules.zip** and does not start a second watcher.
 
 ## Try it with a disposable folder
 
@@ -42,13 +42,35 @@ A rule name is just a label. If a rule is named “File images” but its extens
 | ⌘F / ⌥⌘F / ⇧⌘F | Search Activity / open date, rule, outcome and trigger filters / clear filters |
 | ⌘, / ⌘W / ⌘Q | Settings / close window / quit |
 
+## Make one folder self-cleaning
+
+1. Select the folder. To review a busy folder in peace, pause its automatic moves first. Open **Templates** or press **⌘K** and search for **cleanup**. A new folder shows the six editable templates immediately.
+2. Start with **Archive old files**. Choose **Last modified → Older than** and a number of calendar days. Optionally enter extensions or a filename condition. Leave them blank to cover all eligible files. For an exception, create a **Protect** rule, for example **Protect marked files**, and place it above cleanup. New protection rules go first.
+3. Pick **Move to folder** to archive into a child or a same-volume folder you select. Choose **Move to Trash** for the system Trash. Check the sample, save with automatic moves off, then press **⌘R** for the full list. **Unmatched** explains protections and exclusions. No settings change when you cancel.
+4. Choose **Start Auto-Move → Auto-Move Existing & New Files** to keep the whole folder clean. This applies **every enabled rule** in that folder. Choosing **New Files Only** leaves the initial contents alone, including as they age. Pause to stop processing. Manual previews consider all eligible files in both modes.
+
+| Starter | Initial behavior |
+| --- | --- |
+| Archive old files | Archive files last modified more than 30 days ago |
+| Keep the newest files | Keep the 20 most recently modified matches and archive older matches |
+| Archive installers | File matching disk images and installers after 14 days |
+| Archive screenshots | File supported image names beginning with Screenshot after 7 days |
+| File invoices | Move PDFs containing invoice in their name to Invoices |
+| Protect marked files | Stop later rules for names beginning with Keep- |
+
+**Age means time since last modification.** A file newly copied into a folder may already be old enough. A running watch checks pending time thresholds on its one-minute reconciliation cycle and after wake. A file need not change again. New-arrival mode preserves pending age and rank candidates across a clean restart. Quitting stops background work. Use launch at login if desired.
+
+**Keep the newest** accepts 1–10,000. The ranking uses modification time, breaking ties by filename. Each rule counts only files that reach it and meet its other filename, kind and size filters. The most recent N stay protected from all later rules. A date filter, if set, applies to the rest. For example, keep the newest 10 matching PDFs and move only the remainder older than 90 days. The count is per rule and folder. Protecting a file earlier removes it from that group.
+
+**Trash is opt-in.** Automatic activation and changes to running rules that can send files to Trash require confirmation. Manual runs also ask before moving a selection containing Trash actions. Imported rules start disabled. The app asks macOS for the source volume’s Trash and uses the same exclusive, journaled move as Archive. It does not enumerate Trash, create a substitute, permanently delete files or empty Trash. Unavailable locations, conflicting names and volume changes block the action. Restore through Activity or **⌘Z** while the file remains unchanged and the original name is free. Finder’s Put Back command may be unavailable. If Trash is emptied by macOS, another app or the user, Undo cannot recover the file.
+
 ## Rules and previews
 
 - Rules run from top to bottom. The first enabled match wins, even when blocked. Click a rule to edit it and use its menu to change priority. A rule needs at least one condition. All specified conditions must pass. List up to 32 comma-separated extensions without dots. Any one extension matches, ignoring case.
-- Under **More conditions**, choose contains, starts with, ends with, is, is not or does not contain. The default is a case-insensitive comparison against the full filename. You can match case or ignore the last extension. Kind uses common filename extensions alone. Unknown extensions fail a specific kind check. Compare whole file sizes in bytes, KiB, MiB or GiB. Modification age uses calendar days when the file is evaluated. Crossing an age threshold alone does not start a run.
+- Under **More conditions**, choose contains, starts with, ends with, is, is not or does not contain. The default is a case-insensitive comparison against the full filename. You can match case or ignore the last extension. Kind uses common filename extensions alone. Unknown extensions fail a specific kind check. Compare whole file sizes in bytes, KiB, MiB or GiB. Automatic age checks use calendar days in the current time zone.
 - Choose a visible subfolder directly inside the source or use **Choose Folder** for a separate folder on the same volume. Sources cannot overlap. A destination cannot be a watched root or the app's data directory. The app checks directory identity and never falls back to copying and deleting on another volume.
-- Optionally add a literal prefix or use a template such as **{year}-{month}-{name}**. Tokens include the original stem, kind and local modification date components. The final extension is preserved automatically. An explicit **.{extension}** is allowed only at the end. Captured text and unknown tokens are rejected. Names must be visible, single components of at most 255 UTF-8 bytes. No shell expansion, scripting, deletion or overwriting.
-- The editor previews up to six matches among the first 500 directory entries. A disabled draft is shown as if enabled. Use **⌘R** for the entire folder. In Preview, select **Unmatched** to inspect why files were skipped. This list is read-only and stays out of the activity log. A sample can miss collisions. Preview creates no directories, changes no files and appends no activity. Automatic moves can continue once you close the editor. Pause to review without automation.
+- Optionally add a literal prefix or use a template such as **{year}-{month}-{name}**. Tokens include the original stem, kind and local modification date components. The final extension is preserved automatically. An explicit **.{extension}** is allowed only at the end. Captured text and unknown tokens are rejected. Names must be visible, single components of at most 255 UTF-8 bytes. No shell expansion, scripting, permanent deletion or overwriting.
+- The editor previews up to six matches among the first 500 directory entries. A keep-newest rule requires ranking the whole folder, still displaying up to six matches. A disabled draft is shown as if enabled. Use **⌘R** for the entire folder. In Preview, select **Unmatched** to inspect why files were skipped. This list is read-only and stays out of the activity log. A sample can miss collisions. Preview creates no directories, changes no files and appends no activity. Automatic moves can continue once you close the editor. Pause to review without automation.
 
 ## Watching, recovery and undo
 
@@ -80,7 +102,7 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 ## Backup and restore
 
 1. Choose **Settings → Export Configuration**. Save the versioned plain JSON somewhere private outside watched folders. It includes paths, folder identity metadata, enabled states, update preference and ordered rules. It excludes history, credentials, macOS permissions and file contents. Back up the files themselves separately.
-2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB.
+2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB. Configurations using Protect, keep-newest limits or Trash use backup format 2. Simpler backups remain compatible with format 1.
 3. To preserve history as well, quit and back up the entire application support directory with the original login Keychain using an encrypted Mac backup. Restore both together while the app is closed. A copied database alone cannot be opened without the original key. If the key is lost, preserve the old database separately before starting fresh and importing a JSON backup.
 
 ## Update checks and environment
@@ -96,9 +118,9 @@ This personal checkout has no published release channel. By default the check fo
 | Sources/RuleCore/Engine.swift | Shared first-match planner, immutable previews and metadata checks |
 | Conditions.swift, RenameTemplate.swift, DraftPreview.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
 | UndoSafety.swift | Verified move receipts, exclusive moves, reversal and interruption recovery |
-| FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift | Native FSEvents signals, per-folder catch-up, settling and identity validation |
+| FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift, TimeEvaluation.swift | Native FSEvents, settling, time-based reevaluation, ranking and catch-up |
 | Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
-| Backup.swift and Models.swift | Versioned portable JSON and typed rules |
+| Backup.swift, Models.swift, RuleTemplate.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
 | Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
 | Workspace.swift | Main-actor ownership of the store and UI, serialized work, off-main planning and file operations |
 | Packaging | App metadata, original icon and its SwiftUI source |
@@ -112,14 +134,16 @@ swift test
 
 The first command runs Swift Testing and XCTest, including real FSEvents, filesystem moves and SQLite reopen checks. The UI command builds a debug executable and briefly focuses a real window on an unlocked Mac. It sends AppKit events to its own window, verifies editor dismissal, command search, preview, selected move, persisted log, settings, text versus file undo, both auto-move modes, a separate destination, template renaming, batch undo and pause. The debug-only harness uses throwaway folders, a separate test database and a process-local key. It skips the real global shortcut, login registration and the network. Keep the test window focused. No account or permissions setup is required. For a real-window check while a 10,000-entry folder is watched, run **TEST_LARGE_FOLDER=1 ./test-ui.sh**. The core benchmark also creates 10,000 temporary entries, reports timing and peak process memory, verifies 512 moves and 12 blocked conflicts, and cleans up its fixtures.
 
+Trash tests use a temporary stand-in by default. To also exercise the actual macOS Trash, run **TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip**. It creates one uniquely named disposable file, moves it to Trash and invokes the normal Undo path. It never lists or clears Trash.
+
 ## Uninstall
 
 1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Folder Rules from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
 2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its ignored **.build**, **.swiftpm** and **.env**. Keep or remove any separately saved JSON files yourself.
 3. Remove **~/Library/Application Support/Folder Rules/**, including SQLite sidecars. If present, remove **~/Library/Preferences/local.FolderRules.app.plist**, **~/Library/Caches/local.FolderRules.app/** and **~/Library/Saved Application State/local.FolderRules.app.savedState/**.
 4. In Keychain Access, find **Folder Rules database key** in the login keychain. Verify service **local.FolderRules.storage** and account **database-key-v1** before deleting it. Deleting this key makes remaining encrypted backups unreadable without a separately backed-up key.
-5. The app installs no helper or launch daemon. Previously moved files and created subfolders stay in place. Review them in Finder before deleting anything.
+5. The app installs no helper or launch daemon. Previously moved files and created subfolders stay in place. Items already sent to Trash stay there until restored or emptied. Review them in Finder before deleting anything.
 
 ## License and origin
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). This independent build adapts [Forel at a9c4ce6](https://github.com/lab421/forel/tree/a9c4ce6211cde6327ee44fb15ade52d4d44c1a8c), copyright 2026 Lab421. Adapted files retain notices and modification dates. The adaptations cover FSEvents and settling, identity and catch-up checks, transfer readiness, system-file filtering, SQLite statements, undo safety, conditions, rename token handling, the editor preview and their tests. Reference implementations include Forel’s WatcherCoordinator, UndoSafety, ConditionEvaluator, ActionExecutor, RenamePatternTokens, RuleMatchPreview and RuleEditorView. The related private issues link to pinned upstream sources and test cases. The command window, icon, focused move engine, local data model and application are independent of Forel’s branding, database and licensing service. This project is unaffiliated with Lab421.
+GPL-3.0-or-later. See [LICENSE](LICENSE). This independent build adapts [Forel at a9c4ce6](https://github.com/lab421/forel/tree/a9c4ce6211cde6327ee44fb15ade52d4d44c1a8c), copyright 2026 Lab421. Adapted files retain notices and modification dates. The adaptations cover FSEvents and settling, identity and catch-up checks, transfer readiness, system-file filtering, SQLite statements, undo safety, conditions, rename token handling, the editor preview, onboarding templates, relative date evaluation and their tests. Reference implementations include Forel’s WatcherCoordinator, UndoSafety, ConditionEvaluator, ActionExecutor, RenamePatternTokens, RuleMatchPreview and RuleEditorView. The related private issues link to pinned upstream sources and test cases. The command window, icon, focused move engine, local data model and application are independent of Forel’s branding, database and licensing service. This project is unaffiliated with Lab421.

@@ -36,6 +36,17 @@ private final class DraftFolder {
 }
 
 @Suite struct DraftPreviewTests {
+    @Test func retentionCountsKeptFilesEvenWhenNothingWouldMove() throws {
+        let fixture = try DraftFolder(["one.pdf", "two.pdf", "other.txt"])
+        var draft = fixture.rule
+        draft.keepNewest = 20
+        let summary = try DraftPreview.scan(folder: fixture.folder, rule: draft, limit: 1)
+        #expect(summary.isComplete && summary.protectedCount == 2 && summary.total == 0)
+        draft.keepNewest = 1
+        let smaller = try DraftPreview.scan(folder: fixture.folder, rule: draft)
+        #expect(smaller.protectedCount == 1 && smaller.total == 1)
+    }
+
     @Test func countsMatchesOfAnUnsavedDisabledRuleWithoutTouchingFiles() throws {
         let names = ["a.pdf", "b.txt", "c.PDF"]
         let fixture = try DraftFolder(names)

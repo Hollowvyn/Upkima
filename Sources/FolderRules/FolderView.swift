@@ -54,7 +54,7 @@ struct FolderView: View {
             } label: {
                 Label(isWatching ? (folder.includeExisting == true ? "Auto · Existing & New" : "Auto · New Files") : "Start Auto-Move",
                       systemImage: isWatching ? "bolt.fill" : "play.fill")
-            }.menuStyle(.borderedButton).fixedSize().disabled(!model.canPreview)
+            }.menuStyle(.borderedButton).fixedSize().disabled(!model.canWatch)
                 .help("Choose whether to include existing files. Undo is available in Activity.")
             Menu {
                 Button("Show in Finder") {
@@ -71,16 +71,12 @@ struct FolderView: View {
 
     @ViewBuilder private var rules: some View {
         if folder.rules.isEmpty {
-            EmptyPane(symbol: "list.bullet.rectangle", title: "Create your first rule",
-                      message: "For example, move PDFs with “invoice” in the name into an Invoices folder inside \(folder.title).") {
-                Button { model.newRule() } label: { Label("New Rule", systemImage: "plus") }
-                    .buttonStyle(ActionStyle())
-                Button("Import Rules…") { model.importRules() }.buttonStyle(ActionStyle(primary: false))
-            }
+            RuleStarters(model: model)
         } else {
             HStack {
-                Text("Rules run from top to bottom. First match wins.").font(.callout).foregroundStyle(.secondary)
+                Text("First match wins, top to bottom.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                TemplateMenu(model: model)
                 Button { model.newRule() } label: { Label("New Rule", systemImage: "plus") }
                     .buttonStyle(ActionStyle(primary: false))
             }.padding(.vertical, 16)
@@ -94,9 +90,12 @@ struct FolderView: View {
             Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(isWatching ? "Auto-move is on" : "Auto-move is off")
+                    Text(isWatching ? (folder.hasCleanup ? "Automatic cleanup is on" : "Auto-move is on") : "Auto-move is off")
                         .fontWeight(.medium).foregroundStyle(isWatching ? Color.pine : .primary)
-                    Text(isWatching ? (folder.includeExisting == true ? "Matches run on start, on rule edits and as files arrive." : "Catches up after quitting. Pause to skip new arrivals.") : "Choose Start Auto-Move to run enabled rules.")
+                    Text(isWatching ? (folder.hasCleanup
+                        ? (folder.includeExisting == true ? "Checks this folder every minute and on arrivals." : "Only new arrivals are checked as they age.")
+                        : (folder.includeExisting == true ? "Matches run on start, on rule edits and as files arrive." : "Catches up after quitting. Pause to skip new arrivals."))
+                        : "Choose Start Auto-Move to run enabled rules.")
                         .foregroundStyle(.secondary).font(.callout)
                 }
                 Spacer()
@@ -123,10 +122,10 @@ struct RuleRow: View {
                     Text(rule.name).font(.system(size: 14, weight: .semibold))
                     Text(rule.filterSummary).foregroundStyle(.secondary).help(rule.filterSummary)
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.turn.down.right")
-                        Image(systemName: "folder")
+                        Image(systemName: rule.ignore == true ? "shield" : rule.trash == true ? "trash" : "folder")
+
                         Text(rule.outputSummary).truncationMode(.middle).help(rule.outputSummary)
-                    }.foregroundStyle(Color.pine)
+                    }.foregroundStyle(rule.trash == true ? Color.orange : Color.pine)
                 }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain).opacity(rule.enabled ? 1 : 0.6).help("Edit \(rule.name)")
             Toggle("Enable \(rule.name)", isOn: Binding(get: { rule.enabled }, set: { value in
@@ -204,7 +203,13 @@ struct PreviewList: View {
                 }
             }
             HStack {
-                Text("Existing files are never replaced.").font(.callout).foregroundStyle(.secondary)
+                let trashCount = model.selectedPlans.filter(\.trash).count
+                if trashCount > 0 {
+                    Label("\(trashCount) selected for macOS Trash", systemImage: "trash")
+                        .font(.callout).foregroundStyle(.orange)
+                } else {
+                    Text("Existing files are never replaced.").font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Move \(count) Selected") { model.applySelection() }.buttonStyle(ActionStyle())
                     .disabled(count == 0).help("Move selected files (⌘↩)")
@@ -247,6 +252,7 @@ struct FileLine: View {
 extension Rule {
     var filterSummary: String {
         var parts: [String] = []
+        if let keepNewest { parts.append("Keep newest \(keepNewest)") }
         if !extensions.isEmpty { parts.append(extensions.map { "." + $0 }.joined(separator: ", ")) }
         let comparison = conditions?.nameOperator.rawValue ?? "contains"
         if !contains.isEmpty { parts.append("name \(comparison) “\(contains)”") }
@@ -255,6 +261,8 @@ extension Rule {
     }
 
     var outputSummary: String {
+        if ignore == true { return "Keep in place · Skip later rules" }
+        if trash == true { return "Move to macOS Trash" }
         if needsDestination == true { return "Edit to choose a destination" }
         return destinationLabel + "/" + (renamePattern ?? prefix + "{filename}")
     }

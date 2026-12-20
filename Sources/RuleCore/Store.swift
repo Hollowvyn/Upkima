@@ -33,7 +33,7 @@ public final class Store {
         try db.execute("PRAGMA secure_delete = ON")
         let version = try db.scalar("PRAGMA user_version")
         let isNew = version == 0
-        if version != 1 && version != 2 {
+        if version != 1 && version != 2 && version != 3 {
             guard isNew, try db.scalar("SELECT COUNT(*) FROM sqlite_schema") == 0 else {
                 throw StorageError("Unrecognized database. Check your app version or restore a backup.")
             }
@@ -59,6 +59,9 @@ public final class Store {
         }
         // Existing development builds may already have a v2 journal.
         try db.execute("CREATE TABLE IF NOT EXISTS checkpoints(id INTEGER PRIMARY KEY CHECK(id = 1), record BLOB NOT NULL)")
+        // Earlier clients would discard the meaning of keep-newest, protect
+        // and Trash fields. Refuse a downgrade after adopting these semantics.
+        if version < 3 { try db.execute("PRAGMA user_version = 3") }
     }
 
     public func load() throws -> Configuration {
@@ -308,11 +311,23 @@ extension Store {
                              destination: plan.displayDestination)
         entry.batchID = batchID
         entry.automatic = automatic
+        entry.trashed = plan.trash ? true : nil
         let staged = plan.blockedReason == nil && plan.destinationFolder == nil && plan.externalDestination == nil
         if staged { try stage(entry, plan: plan) }
         let prepared: MoveReceipt
         do {
-            prepared = try await Task.detached { try Engine.prepare(plan) }.value
+            prepared = try await Task.detached {
+                if plan.timeSensitive, plan.blockedReason == nil {
+                    // A day boundary can change the winning rule without a write.
+                    let refreshed = try Engine.preview(folder, only: [plan.source.lastPathComponent]).first
+                    guard let refreshed, refreshed.ruleID == plan.ruleID,
+                          refreshed.trash == plan.trash, refreshed.destination == plan.destination,
+                          refreshed.original == plan.original, refreshed.blockedReason == nil else {
+                        throw RuleError("The cleanup conditions changed. Preview again before moving this file.")
+                    }
+                }
+                return try Engine.prepare(plan)
+            }.value
         } catch {
             entry.error = error.localizedDescription
             try finish(entry, folder: folder, reversing: false, journaled: staged)

@@ -13,6 +13,14 @@ struct ConditionsEditor: View {
 
     var body: some View {
         let value = filters.wrappedValue
+        HStack(spacing: 10) {
+            Text("Last modified")
+            choice("Modification date", filters.age, width: 142)
+            if value.age != .any {
+                number("Days", filters.days, prompt: "30")
+                Text("days")
+            }
+        }
         DisclosureGroup(isExpanded: $expanded) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                 GridRow {
@@ -38,28 +46,14 @@ struct ConditionsEditor: View {
                         }
                     }
                 }
-                GridRow {
-                    Text("Modified")
-                    choice("Modification date", filters.age)
-                    if value.age != .any {
-                        HStack(spacing: 6) {
-                            number("Days", filters.days, prompt: "1")
-                            Text("days")
-                        }
-                    }
-                }
             }
             .controlSize(.small)
             .padding(.top, 6)
-            if value.age != .any {
-                Text("Age is checked when a file is evaluated. Crossing the cutoff alone won’t trigger a move.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
         } label: {
             HStack {
                 Text("More conditions").fixedSize()
                 if !expanded {
-                    let info = [value.nameOperator == .contains ? "" : "Name \(value.nameOperator.rawValue)", value.summary]
+                    let info = [value.nameOperator == .contains ? "" : "Name \(value.nameOperator.rawValue)", advancedSummary(value)]
                     Text(info.filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -74,6 +68,12 @@ struct ConditionsEditor: View {
         .onChange(of: value.age) {
             if value.age == .any { filters.days.wrappedValue = "" }
         }
+    }
+
+    private func advancedSummary(_ value: Conditions) -> String {
+        var advanced = value
+        advanced.age = .any
+        return advanced.summary
     }
 
     private func choice<T: RawRepresentable & CaseIterable & Hashable>(_ label: String,

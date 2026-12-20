@@ -241,7 +241,7 @@ private final class JournalFixture {
             #expect(!isNew)
             return StoreKey.testKey
         }
-        #expect(try StoreDatabase(url: legacy).scalar("PRAGMA user_version") == 2)
+        #expect(try StoreDatabase(url: legacy).scalar("PRAGMA user_version") == 3)
         let folder = try #require(try store.load().folders.first)
         #expect(folder.watching)
         #expect(folder.includeExisting != true)

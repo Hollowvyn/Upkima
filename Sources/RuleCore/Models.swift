@@ -20,6 +20,12 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
         self.rules = rules
     }
 
+    public var hasCleanup: Bool {
+        rules.contains { rule in
+            rule.enabled && (rule.keepNewest != nil || (rule.conditions?.age ?? .any) != .any || rule.trash == true)
+        }
+    }
+
     public var title: String { (path as NSString).lastPathComponent }
 
     // Persist only the identity of the directory the user chose. Device numbers
@@ -59,11 +65,19 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var contains: String
     public var destination: String
     public var prefix: String
+    /// Older rules default to ordinary moves without count-based retention.
+    public var keepNewest: Int?
+    public var ignore: Bool?
+    public var trash: Bool?
     public var conditions: Conditions?
     public var renamePattern: String?
     public var externalDestination: Destination?
     public var needsDestination: Bool?
-    public var destinationLabel: String { externalDestination?.path ?? destination }
+    public var destinationLabel: String {
+        if ignore == true { return "Keep in place" }
+        if trash == true { return "macOS Trash" }
+        return externalDestination?.path ?? destination
+    }
     public var enabled: Bool
     public init(id: UUID = UUID(), name: String, extensions: [String], contains: String = "",
                 destination: String, prefix: String = "", enabled: Bool = true) {
@@ -88,6 +102,7 @@ public struct Activity: Codable, Equatable, Identifiable, Sendable {
     public var receipt: MoveReceipt?
     public var batchID: UUID?
     public var automatic: Bool?
+    public var trashed: Bool?
     public var undoneAt: Date?
     public var undoError: String?
     public var canUndo: Bool { error == nil && undoneAt == nil && receipt?.canUndo == true }
@@ -116,13 +131,23 @@ extension Configuration {
             let target = canonical(path)
             return target == data || target.hasPrefix(data + "/")
         }
+        func insideTrash(_ path: String) -> Bool {
+            canonical(path).split(separator: "/").contains { $0 == ".trash" || $0 == ".trashes" }
+        }
         for folder in folders {
+            guard !insideTrash(folder.path) else {
+                throw RuleError("Choose a source outside macOS Trash.")
+            }
             guard !protected(folder.path) else {
                 throw RuleError("Choose a folder outside the Folder Rules data directory.")
             }
             for rule in folder.rules where rule.enabled {
                 try Engine.validate(rule)
+                if rule.ignore == true || rule.trash == true { continue }
                 let target = rule.externalDestination?.path ?? folder.path + "/" + rule.destination
+                guard !insideTrash(target) else {
+                    throw RuleError("For macOS Trash, select Move to Trash in the rule editor.")
+                }
                 guard !protected(target) else {
                     throw RuleError("Choose a destination outside the Folder Rules data directory.")
                 }
