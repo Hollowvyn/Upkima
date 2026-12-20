@@ -2,7 +2,7 @@
 
 Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
-[Comparison with Hazel 6](HAZEL-6.md) · [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
+[DMG and Homebrew updates](DISTRIBUTION.md) · [Comparison with Hazel 6](HAZEL-6.md) · [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
 ## First run
 
@@ -109,7 +109,7 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 Checks are off by default. Opting in performs an immediate check and another at each launch. **Check Now** is available while enabled. The app makes a credential-free HTTPS request to [GitHub’s latest release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives ordinary network request metadata. No folder information is sent. The app compares numeric three-part release tags with an optional leading v. It never downloads or installs an update.
 
-This personal checkout has no published release channel. By default the check follows **Forel source** releases against the upstream 1.3.0 baseline. Those releases are for reviewing upstream changes. To check your own Folder Rules builds instead, copy **.env.example** to **.env**, set **PUBLIC_RELEASE_REPO=owner/repository** to your public release repository, and rebuild. The comparison then uses the app bundle version. The script reads only that public identifier as data. Keep any local development secrets in the ignored **.env** and never put credentials in the repository name, examples or source.
+The [private Homebrew tap and DMG releases](DISTRIBUTION.md) distribute Folder Rules updates independently. The in-app check has no private GitHub credentials. By default it follows **Forel source** releases against the upstream 1.3.0 baseline. Those releases are for reviewing upstream changes. To check your own Folder Rules builds instead, copy **.env.example** to **.env**, set **PUBLIC_RELEASE_REPO=owner/repository** to your public release repository, and rebuild. The comparison then uses the app bundle version. The script reads only that public identifier as data. Keep any local development secrets in the ignored **.env** and never put credentials in the repository name, examples or source.
 
 ## Architecture and tests
 
@@ -137,6 +137,8 @@ The first command runs Swift Testing and XCTest, including real FSEvents, filesy
 Trash tests use a temporary stand-in by default. To also exercise the actual macOS Trash, run **TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip**. It creates one uniquely named disposable file, moves it to Trash and invokes the normal Undo path. It never lists or clears Trash.
 
 ## Uninstall
+
+If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#homebrew) for the app bundle and tap after completing step 1.
 
 1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Folder Rules from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
 2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its ignored **.build**, **.swiftpm** and **.env**. Keep or remove any separately saved JSON files yourself.

@@ -2,8 +2,8 @@
 # Build and open a local menu-bar application without developer credentials.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--package" ) ]]; then
-    echo "Usage: ./run.sh [--package]" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--package" && "$1" != "--dmg" && "$1" != "--stage-release" ) ]]; then
+    echo "Usage: ./run.sh [--package | --dmg | --stage-release]" >&2
     exit 2
 fi
 
@@ -14,6 +14,10 @@ if [[ -f .env ]]; then
 fi
 if [[ -n "$repo" && ! "$repo" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
     echo "Use owner/repository for PUBLIC_RELEASE_REPO in .env or leave it empty." >&2
+    exit 1
+fi
+if [[ "${1:-}" == "--stage-release" && -n "$repo" ]]; then
+    echo "Clear PUBLIC_RELEASE_REPO before staging a private Homebrew release." >&2
     exit 1
 fi
 
@@ -37,6 +41,11 @@ codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
 
 # Package an update without interrupting a running watcher or accessing its database.
+if [[ "${1:-}" == "--dmg" || "${1:-}" == "--stage-release" ]]; then
+    Packaging/make-dmg.sh "$bundle" "$1"
+    exit 0
+fi
+
 if [[ "${1:-}" == "--package" ]]; then
     mkdir -p .build
     ditto -c -k --keepParent "$bundle" "$staging/Folder Rules.zip"
