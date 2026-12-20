@@ -1,0 +1,59 @@
+import Foundation
+
+/// An export is plain JSON. Its paths are labels, never authority to access a folder.
+public struct Backup: Codable, Sendable {
+    public let version: Int
+    public let configuration: Configuration
+    public static let maximumBytes = 8 * 1024 * 1024
+
+    public init(_ configuration: Configuration) {
+        self.configuration = configuration
+        version = 1
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(self)
+        guard data.count <= Self.maximumBytes else { throw Invalid.tooLarge }
+        return data
+    }
+
+    public static func decode(_ data: Data) throws -> Backup {
+        guard data.count <= maximumBytes else { throw Invalid.tooLarge }
+        let archive: Backup
+        do { archive = try JSONDecoder().decode(Self.self, from: data) }
+        catch { throw Invalid.format }
+        guard archive.version == 1 else { throw Invalid.format }
+        let folders = archive.configuration.folders
+        guard folders.contains(where: { !$0.rules.isEmpty }) else { throw Invalid.empty }
+        for folder in folders {
+            guard folder.path.hasPrefix("/"), folder.path.utf8.count < 4096,
+                  folder.path.rangeOfCharacter(from: .controlCharacters) == nil
+            else { throw Invalid.format }
+            for rule in folder.rules { try Engine.validate(rule) }
+        }
+        return archive
+    }
+
+    public func rules(forIndex index: Int) -> [Rule] {
+        guard configuration.folders.indices.contains(index) else { return [] }
+        return configuration.folders[index].rules.map {
+            var rule = $0
+            rule.id = UUID()
+            rule.enabled = false
+            return rule
+        }
+    }
+
+    public enum Invalid: LocalizedError {
+        case tooLarge, format, empty
+        public var errorDescription: String? {
+            switch self {
+            case .tooLarge: "Configuration exceeds 8 MB. Choose a smaller file."
+            case .format: "Choose a version 1 JSON export from Folder Rules."
+            case .empty: "This backup has no rules to import."
+            }
+        }
+    }
+}

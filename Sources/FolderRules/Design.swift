@@ -1,0 +1,115 @@
+import SwiftUI
+
+extension Color {
+    static let pine = Color(nsColor: NSColor(name: nil) { mode in
+        mode.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.35, green: 0.84, blue: 0.75, alpha: 1)
+            : NSColor(srgbRed: 0.025, green: 0.41, blue: 0.36, alpha: 1)
+    })
+    static let canvas = Color(nsColor: .controlBackgroundColor)
+    static let rail = Color(nsColor: .windowBackgroundColor)
+    static let hairline = Color.primary.opacity(0.1)
+    static let buttonFill = Color(red: 0.025, green: 0.42, blue: 0.37)
+}
+
+struct ActionStyle: ButtonStyle {
+    var primary = true
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(primary ? Color.white : .primary)
+            .padding(.horizontal, 14).frame(height: 33)
+            .background(primary ? Color.buttonFill : Color.primary.opacity(0.06), in: .rect(cornerRadius: 9))
+            .contentShape(.rect(cornerRadius: 9))
+            .opacity(!enabled ? 0.42 : configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+struct KeyHint: View {
+    let keys: String
+    init(_ keys: String) { self.keys = keys }
+    var body: some View {
+        Text(keys).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 5).frame(minHeight: 18)
+            .background(.primary.opacity(0.05), in: .rect(cornerRadius: 4))
+    }
+}
+
+struct FolderArt: View {
+    let size: CGFloat
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 11).fill(Color(red: 0.04, green: 0.37, blue: 0.33))
+                .frame(width: 94, height: 61).offset(y: 9)
+            RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.04, green: 0.37, blue: 0.33))
+                .frame(width: 43, height: 25).offset(x: -25.5, y: -18)
+            paper(Color(red: 1, green: 0.77, blue: 0.38)).rotationEffect(.degrees(-10)).offset(x: -9, y: -8)
+            paper(.white).rotationEffect(.degrees(8)).offset(x: 7, y: -5)
+            RoundedRectangle(cornerRadius: 10)
+                .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.76, blue: 0.66),
+                                              Color(red: 0.03, green: 0.56, blue: 0.49)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.22), lineWidth: 1))
+                .frame(width: 100, height: 51).offset(y: 15)
+            Image(systemName: "arrow.right").font(.system(size: 27, weight: .bold))
+                .foregroundStyle(.white).offset(y: 15)
+        }
+        .frame(width: 110, height: 110).scaleEffect(size / 110).frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    func paper(_ color: Color) -> some View {
+        RoundedRectangle(cornerRadius: 6).fill(color)
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Capsule().frame(width: 25, height: 4)
+                    Capsule().frame(width: 36, height: 3)
+                }.foregroundStyle(Color.buttonFill.opacity(0.24)).padding(9)
+            }
+            .frame(width: 58, height: 70).shadow(color: .black.opacity(0.10), radius: 2, y: 1)
+    }
+}
+
+struct EmptyPane<Actions: View>: View {
+    let symbol: String?
+    let title: String
+    let message: String
+    @ViewBuilder var actions: () -> Actions
+    var body: some View {
+        VStack(spacing: 11) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(Color.pine).frame(width: 64, height: 64)
+                    .background(Color.pine.opacity(0.09), in: .circle).padding(.bottom, 5)
+            } else {
+                FolderArt(size: 106).shadow(color: .black.opacity(0.08), radius: 6, y: 6).padding(.bottom, 7)
+            }
+            Text(title).font(.system(size: symbol == nil ? 25 : 20, weight: .semibold))
+            Text(message).font(.system(size: 14)).lineSpacing(3).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) { actions() }.padding(.top, 9)
+        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct Banner: View {
+    let notice: Notice
+    var close: (() -> Void)?
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: notice.error ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(notice.error ? Color.orange : .pine)
+            Text(notice.text).font(.callout).textSelection(.enabled)
+            Spacer()
+            if let close {
+                Button(action: close) { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss")
+            }
+        }.padding(12).background((notice.error ? Color.orange : .pine).opacity(0.10), in: .rect(cornerRadius: 9))
+    }
+}
+struct Notice: Equatable {
+    let text: String
+    let error: Bool
+}

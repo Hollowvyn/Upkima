@@ -1,0 +1,111 @@
+import AppKit
+import RuleCore
+import ServiceManagement
+import UniformTypeIdentifiers
+
+extension Workspace {
+    func confirm(_ title: String, _ reason: String, _ action: String) -> Bool {
+        let dialog = NSAlert()
+        dialog.messageText = title
+        dialog.informativeText = reason
+        dialog.addButton(withTitle: action)
+        dialog.addButton(withTitle: "Cancel")
+        return dialog.runModal() == .alertFirstButtonReturn
+    }
+
+    func chooseFolder() {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Add Folder"
+        panel.message = "Folder Rules needs access to list file names and move matches into subfolders here. Watching starts paused. File contents are never read."
+        if panel.runModal() == .OK, let url = panel.url { add(url) }
+    }
+
+    func requestFileSettings() {
+        guard confirm("Review file access?", "If macOS denied access, allow Folder Rules to list and move files in the selected folder under Privacy & Security → Files & Folders. Then try again. Full Disk Access isn’t required.", "Open System Settings") else { return }
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"),
+              NSWorkspace.shared.open(url) else {
+            tell("Open Privacy & Security → Files & Folders in System Settings, then try again.", error: true)
+            return
+        }
+    }
+
+    func setLogin(_ value: Bool) {
+        guard !testing else { return }
+        do {
+            if value { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            tell("Couldn’t change login settings. Run the bundled app from a stable location and try again. \(error.localizedDescription)", error: true)
+        }
+        login = SMAppService.mainApp.status
+    }
+
+    func requestLoginSettings() {
+        if confirm("Allow launch at login?", "Allow Folder Rules under Login Items so it can watch your enabled folders after you sign in.", "Open System Settings") {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+    }
+
+    func setUpdates(_ value: Bool) {
+        guard !testing else { return }
+        var next = config
+        next.checkUpdates = value
+        if save(next) {
+            if value { updates.check() } else { updates.stop() }
+        }
+    }
+
+    func export(diagnostics: Bool) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = diagnostics ? "Folder Rules Diagnostics.json" : "Folder Rules Backup.json"
+        panel.message = diagnostics
+            ? "Includes versions, counts and service status only. No names, paths, file contents or activity entries."
+            : "This plain JSON includes folder paths, rules and preferences. Save it somewhere private outside a watched folder."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data: Data
+            if diagnostics {
+                let info: [String: Any] = [
+                    "version": Updates.version, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
+                    "folders": config.folders.count, "watching": active.count,
+                    "watchIssues": issues.count, "rules": config.folders.reduce(0) { $0 + $1.rules.count },
+                    "historyCount": history.count, "failedActions": history.filter { $0.error != nil }.count,
+                    "hotkeyRegistered": hotkeyWorks, "loginItemStatus": login.rawValue,
+                    "checksEnabled": config.checkUpdates
+                ]
+                data = try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
+            } else { data = try Backup(config).encoded() }
+            try data.write(to: url, options: .atomic)
+            tell("Saved \(url.lastPathComponent).")
+        } catch { fail(error) }
+    }
+
+    func importRules() {
+        guard folder != nil else { tell("Choose a destination folder first.", error: true); return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Select a Folder Rules backup. You’ll choose which rules to add to \(folder?.title ?? ""). Imported rules start off."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw Backup.Invalid.format }
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let data = try file.read(upToCount: Backup.maximumBytes + 1) ?? Data()
+            sheet = .restore(try Backup.decode(data))
+        } catch { fail(error) }
+    }
+
+    func clearHistory() {
+        guard confirm("Clear all activity?", "The local log for every folder will be cleared. Files and rules stay in place.", "Clear Activity") else { return }
+        do {
+            try store?.clearHistory()
+            history = []
+            tell("Activity cleared.")
+        } catch { fail(error) }
+    }
+}
