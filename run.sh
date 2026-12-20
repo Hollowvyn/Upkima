@@ -2,6 +2,10 @@
 # Build and open a local menu-bar application without developer credentials.
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--package" ) ]]; then
+    echo "Usage: ./run.sh [--package]" >&2
+    exit 2
+fi
 
 # Never source .env as shell code or include it in the bundle.
 repo=""
@@ -31,6 +35,15 @@ xattr -dr com.apple.FinderInfo "$bundle" 2>/dev/null || true
 xattr -dr com.apple.ResourceFork "$bundle" 2>/dev/null || true
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
+
+# Package an update without interrupting a running watcher or accessing its database.
+if [[ "${1:-}" == "--package" ]]; then
+    mkdir -p .build
+    ditto -c -k --keepParent "$bundle" "$staging/Folder Rules.zip"
+    mv "$staging/Folder Rules.zip" ".build/Folder Rules.zip"
+    echo "Packaged .build/Folder Rules.zip"
+    exit 0
+fi
 
 if [[ -e "$app" ]]; then
     if [[ -L "$app" || "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != local.FolderRules.app ]]; then

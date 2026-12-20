@@ -16,6 +16,7 @@
 
 // Modified for Folder Rules, 2026-12-19. Reuse the engine’s descriptor-based
 // file snapshots and readiness checks, and pin the root identity per session.
+// Adapt Forel’s fingerprint and cached path comparison for exclusions only.
 
 import Foundation
 
@@ -24,20 +25,23 @@ import Foundation
 struct WatchRoot: Sendable {
     private let path: String
     private let identity: Identity
+    let stamp: FolderStamp
 
     init(folder: WatchedFolder) throws {
+        let directory = try Directory(folder.path, expected: folder.selection)
         self.path = folder.path
-        self.identity = try Directory(folder.path, expected: folder.selection).identity
+        self.identity = directory.identity
+        self.stamp = directory.stamp
     }
 
     private func reopen() throws -> Directory {
-        let directory = try Directory(path)
+        let directory = try Directory(path, expected: stamp)
         guard directory.identity == identity else { throw WatchFailure.inaccessible }
         return directory
     }
 
-    func current(_ name: String) throws -> Snapshot? {
-        try reopen().readyFile(name)
+    func current(_ name: String, includeBusy: Bool = false) throws -> Snapshot? {
+        try reopen().readyFile(name, includeBusy: includeBusy)
     }
 
     func snapshot() throws -> [String: Snapshot] {
@@ -47,5 +51,53 @@ struct WatchRoot: Sendable {
             files[name] = try folder.readyFile(name)
         }
         return files
+    }
+}
+
+extension Snapshot {
+    /// A device number may change across mounts. The selected folder itself
+    /// is verified before this comparison, so compare inode and birth time.
+    func sameFile(as other: Snapshot) -> Bool {
+        identity.inode == other.identity.inode && birth == other.birth
+    }
+
+    /// As in Forel's FileFingerprint, an attribute change alone (e.g. a
+    /// Finder tag) shouldn't cause a failed move to run again.
+    func unchanged(as other: Snapshot) -> Bool {
+        sameFile(as: other) && size == other.size && modified == other.modified
+    }
+}
+
+/// Save names only for files involved in an undo or failed move. The separate
+/// baseline contains digests only. An exclusion doesn't affect manual runs.
+public struct WatchExclusion: Codable, Sendable, Equatable {
+    public let folderID: UUID
+    public let filename: String
+    public let restored: Bool
+    private let fingerprint: Snapshot
+
+    init(folderID: UUID, filename: String, restored: Bool, fingerprint: Snapshot) {
+        self.folderID = folderID
+        self.filename = filename
+        self.restored = restored
+        self.fingerprint = fingerprint
+    }
+
+    public static func capture(_ folder: WatchedFolder, filename: String,
+                               restored: Bool = true) throws -> WatchExclusion? {
+        let directory = try Directory(folder.path, expected: folder.selection)
+        guard let item = try directory.readyFile(filename, includeBusy: true) else { return nil }
+        return WatchExclusion(folderID: folder.id, filename: filename, restored: restored, fingerprint: item)
+    }
+
+    public func isCurrent(in folder: WatchedFolder) throws -> Bool {
+        guard folderID == folder.id else { return false }
+        let directory = try Directory(folder.path, expected: folder.selection)
+        guard let item = try directory.readyFile(filename, includeBusy: true) else { return false }
+        return matches(item)
+    }
+
+    func matches(_ item: Snapshot) -> Bool {
+        restored ? fingerprint.sameFile(as: item) : fingerprint.unchanged(as: item)
     }
 }

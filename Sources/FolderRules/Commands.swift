@@ -25,12 +25,26 @@ extension Workspace {
         if let folder {
             if canPreview {
                 result.append(Command("Preview matches", "eye", "⌘R", detail: folder.title) { self.preview() })
-                if page == .preview && !settings && !selectedPlans.isEmpty {
+                if page == .preview && !showUnmatched && !settings && !selectedPlans.isEmpty {
                     result.append(Command("Move \(selectedPlans.count) selected", "folder", "⌘↩") { self.applySelection() })
                 }
                 let watching = active.contains(folder.id)
                 result.append(Command(watching ? "Pause watching" : "Watch new arrivals",
-                                      watching ? "pause.circle" : "play.circle", detail: folder.title) { self.toggleWatch() })
+                                      watching ? "pause.circle" : "play.circle", detail: folder.title) {
+                    if watching { self.toggleWatch() }
+                    else { self.toggleWatch(includingExisting: false) }
+                })
+                if !watching || folder.includeExisting != true {
+                    result.append(Command("Auto-move existing and new files", "bolt.fill", detail: folder.title) {
+                        self.toggleWatch(includingExisting: true)
+                    })
+                }
+            }
+            if !latestBatch.isEmpty {
+                result.append(Command("Undo last move", "arrow.uturn.backward", "⌘Z",
+                                      detail: latestBatch.count == 1 ? latestBatch[0].source : "\(latestBatch.count) files") {
+                    self.undoLast()
+                })
             }
             result += [
                 Command("New rule", "plus", "⌘N", detail: folder.title) { self.newRule() },
@@ -39,7 +53,7 @@ extension Workspace {
                 Command("Import rules", "square.and.arrow.down", detail: folder.title) { self.importRules() }
             ]
             for rule in folder.rules {
-                result.append(Command("Edit \(rule.name)", "pencil", detail: rule.destination) {
+                result.append(Command("Edit \(rule.name)", "pencil", detail: rule.destinationLabel) {
                     self.settings = false
                     self.sheet = .editor(rule)
                 })
@@ -95,6 +109,7 @@ extension Workspace {
         }
         guard flags == .command, !busy, !event.isARepeat else { return false }
         switch event.charactersIgnoringModifiers {
+        case "z" where !settings && !(NSApp.keyWindow?.firstResponder is NSTextView): undoLast()
         case "k": palette()
         case "o": chooseFolder()
         case "n": newRule()

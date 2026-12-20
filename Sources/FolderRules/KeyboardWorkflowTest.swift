@@ -39,6 +39,12 @@ extension AppDelegate {
             }) else { throw TestFailure(message: "Could not set up test folder") }
             try await settle()
             try snapshot("rules")
+            model.sheet = .editor(model.folder?.rules.first)
+            try await Task.sleep(for: .milliseconds(850))
+            guard let draft = window.attachedSheet else { throw TestFailure(message: "Editor did not open") }
+            try snapshot("live-preview", target: draft)
+            try key("\u{1b}", 53, target: draft)
+            try await settle()
             try key("n", 45, .command)
             try await Task.sleep(for: .milliseconds(550))
             guard let sheet = window.attachedSheet else {
@@ -67,6 +73,18 @@ extension AppDelegate {
                   files.fileExists(atPath: original.path), !files.fileExists(atPath: output.path),
                   model.history.isEmpty else { throw TestFailure(message: "Return did not produce a read-only preview") }
             try snapshot("preview")
+            guard model.unmatched.map(\.name) == ["Unrelated.txt"] else {
+                throw TestFailure(message: "No explanation for the unmatched file")
+            }
+            model.showUnmatched = true
+            try await settle()
+            try snapshot("unmatched")
+            try key("\r", 36, .command)
+            try await settle()
+            guard model.history.isEmpty, model.selectedPlans.count == 1 else {
+                throw TestFailure(message: "The read-only list changed the pending batch")
+            }
+            model.showUnmatched = false
             try key("\r", 36, .command)
             try await settle()
             guard model.page == .activity, model.history.count == 1, model.history.first?.error == nil,
@@ -75,6 +93,16 @@ extension AppDelegate {
                   try model.store?.history() == model.history
             else { throw TestFailure(message: "⌘Return failed to move and record the selected file") }
             try snapshot("activity")
+            try key("f", 3, .command)
+            try await settle()
+            guard window.firstResponder is NSTextView else { throw TestFailure(message: "⌘F failed to focus Activity") }
+            try key("x", 7)
+            try await settle()
+            try key("z", 6, .command)
+            try await settle()
+            guard model.history.first?.undoneAt == nil, files.fileExists(atPath: output.path)
+            else { throw TestFailure(message: "Typing in Activity should use text undo") }
+            try key("\u{1b}", 53)
             try key(",", 43, .command)
             try await settle()
             guard model.settings else { throw TestFailure(message: "⌘, failed to open settings") }
@@ -92,10 +120,80 @@ extension AppDelegate {
             guard model.history.first?.source == next.lastPathComponent, model.history.first?.error == nil,
                   try Data(contentsOf: inbox.appendingPathComponent("Invoices/Filed-Invoice-043.pdf")) == bytes
             else { throw TestFailure(message: "New arrival didn’t move automatically") }
-            try await searchAndRun([("p", 35), ("a", 0), ("u", 32), ("s", 1), ("e", 14)])
+            try await settle()
+            try key("z", 6, .command)
+            try await settle()
+            guard model.history.first?.automatic == true, model.history.first?.undoneAt != nil,
+                  try Data(contentsOf: next) == bytes, model.active.count == 1,
+                  !files.fileExists(atPath: inbox.appendingPathComponent("Invoices/Filed-Invoice-043.pdf").path)
+            else { throw TestFailure(message: "⌘Z did not restore the automatic move. \(model.notice?.text ?? "No feedback"). Undoable: \(model.latestBatch.count).") }
+            try snapshot("undo")
+            let pauseKeys: [(String, UInt16)] = [("p", 35), ("a", 0), ("u", 32), ("s", 1), ("e", 14)]
+            try await searchAndRun(pauseKeys)
             guard model.active.isEmpty, try model.store?.load().folders.first?.watching == false
             else { throw TestFailure(message: "Pause did not persist") }
-            print("PASS · ⌘N → Escape → ⌘K → type prev → Return → preview → ⌘Return → move & log → ⌘, → watch → automatic move → pause")
+            // Full mode processes a backlog and must respect the earlier undo
+            // even after restarting the watcher and editing its destination.
+            let archive = folder.appendingPathComponent("Archive")
+            try files.createDirectory(at: archive, withIntermediateDirectories: false)
+            let target = try Destination.selected(path: archive.path)
+            guard model.changeRules({ rules in
+                rules[0].externalDestination = target
+                rules[0].destination = ""
+                rules[0].prefix = ""
+                rules[0].renamePattern = "Paid-{name}"
+            }) else { throw TestFailure(message: "Could not choose a separate destination") }
+            let batch = ["Invoice-044", "Invoice-045"]
+            for stem in batch { try bytes.write(to: inbox.appendingPathComponent(stem + ".pdf")) }
+            let stress = ProcessInfo.processInfo.environment["TEST_LARGE_FOLDER"] == "1"
+            if stress {
+                try await Task.detached {
+                    for index in 0..<9_995 {
+                        try Data().write(to: inbox.appending(component: "Unmatched-\(index).txt"))
+                    }
+                }.value
+                guard try files.contentsOfDirectory(atPath: inbox.path).count == 10_000 else {
+                    throw TestFailure(message: "Large test fixture incomplete")
+                }
+            }
+            try await searchAndRun([("e", 14), ("x", 7), ("i", 34), ("s", 1), ("t", 17)])
+            if stress {
+                try key("k", 40, .command)
+                try await settle()
+                guard model.showCommands, window.firstResponder is NSTextView else {
+                    throw TestFailure(message: "Could not focus search with 10,000 entries")
+                }
+                try key("\u{1b}", 53)
+                try await settle()
+                guard !model.showCommands else { throw TestFailure(message: "Could not dismiss search") }
+                print("PASS · command search while checking a 10,000-entry folder")
+            }
+            let deadline = ContinuousClock.now + .seconds(12)
+            while model.history.count < 4 && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try await settle()
+            guard model.history.count == 4, model.latestBatch.count == 2,
+                  model.folder?.includeExisting == true, try Data(contentsOf: next) == bytes
+            else { throw TestFailure(message: "Full mode missed existing files or repeated an undone move") }
+            for stem in batch {
+                guard try Data(contentsOf: archive.appendingPathComponent("Paid-" + stem + ".pdf")) == bytes
+                else { throw TestFailure(message: "The external destination or rename was incorrect") }
+            }
+            try snapshot("batch")
+            try await searchAndRun([("u", 32), ("n", 45), ("d", 2), ("o", 31)])
+            try await Task.sleep(for: .seconds(3))
+            guard model.history.count == 4, model.history.filter({ $0.undoneAt != nil }).count == 3,
+                  try model.store?.history() == model.history,
+                  try files.contentsOfDirectory(atPath: archive.path).isEmpty,
+                  try Data(contentsOf: next) == bytes, model.active.count == 1
+            else { throw TestFailure(message: "Batch undo was incomplete or automation moved a restored file") }
+            for stem in batch {
+                guard try Data(contentsOf: inbox.appendingPathComponent(stem + ".pdf")) == bytes
+                else { throw TestFailure(message: "The original filename was not restored") }
+            }
+            try await searchAndRun(pauseKeys)
+            print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")

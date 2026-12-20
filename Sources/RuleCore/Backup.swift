@@ -42,6 +42,11 @@ public struct Backup: Codable, Sendable {
             var rule = $0
             rule.id = UUID()
             rule.enabled = false
+            // A JSON file never grants permission to read or move to a path.
+            if rule.externalDestination != nil {
+                rule.externalDestination = nil
+                rule.needsDestination = true
+            }
             return rule
         }
     }

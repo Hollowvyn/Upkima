@@ -30,9 +30,13 @@ enum FileReadiness {
         let created = TimeInterval(metadata.st_birthtimespec.tv_sec)
         if abs(created - busyCreationDate.timeIntervalSince1970) <= busyTolerance { return true }
 
-        // Firefox reserves the final name with an empty file next to a .part.
-        guard metadata.st_size == 0 else { return false }
+        // Firefox can reserve an empty target. aria2 preallocates nonempty
+        // targets and keeps a sidecar until its transfer is complete. A writer
+        // can stall longer than our settling interval, even at its final size.
         var sibling = stat()
-        return fstatat(directory, name + ".part", &sibling, AT_SYMLINK_NOFOLLOW) == 0
+        for suffix in [".part", ".aria2", ".crdownload"] {
+            if fstatat(directory, name + suffix, &sibling, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+        }
+        return false
     }
 }

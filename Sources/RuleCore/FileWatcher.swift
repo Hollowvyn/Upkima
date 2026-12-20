@@ -15,7 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // Modified for Folder Rules, 2026-12-19. One stream per folder. No file event
-// paths are read or retained. A change only requests a top-level rescan.
+// paths are read or retained. Changes and a low-frequency reconciliation
+// signal request only a top-level rescan.
 
 import CoreServices
 import Foundation
@@ -35,7 +36,9 @@ final class FileWatcher {
     private let signal: ChangeSignal
     private let stream: FSEventStreamRef
 
-    init(path: String) throws {
+    private let reconciliation: Task<Void, Never>
+
+    init(path: String, reconciliationInterval: Duration = .seconds(60)) throws {
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         changes = events
         let signal = ChangeSignal(continuation)
@@ -72,6 +75,16 @@ final class FileWatcher {
             throw WatchFailure.unavailable
         }
         self.stream = stream
+
+        // The signal is coalesced with pending events. A continuous-clock sleep
+        // also expires across wake, recovering changes missed by FSEvents.
+        reconciliation = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: reconciliationInterval) }
+                catch { break }
+                signal.continuation.yield()
+            }
+        }
     }
 
     func rescan() {
@@ -79,6 +92,7 @@ final class FileWatcher {
     }
 
     deinit {
+        reconciliation.cancel()
         signal.continuation.finish()
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)

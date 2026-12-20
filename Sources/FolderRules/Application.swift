@@ -8,6 +8,15 @@ import RuleCore
 enum FolderRules {
     @MainActor static func main() {
         let app = NSApplication.shared
+        if let identifier = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .contains(where: { $0 != NSRunningApplication.current && !$0.isTerminated }) {
+            let alert = NSAlert()
+            alert.messageText = "Folder Rules is already running"
+            alert.informativeText = "Quit the other copy from its menu bar before opening this version. Only one copy can watch your folders."
+            alert.runModal()
+            return
+        }
         let delegate = AppDelegate()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
@@ -85,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model?.work != nil { NSSound.beep(); return .terminateCancel }
+        do { try model?.checkpointBeforeQuit() }
+        catch {
+            show()
+            if model.confirm("Couldn’t save watcher state",
+                "If you quit now, use Preview next time for files added while the app was closed. Existing files will stay in place in new-files-only mode.",
+                "Quit Anyway") { return .terminateNow }
+            return .terminateCancel
+        }
         return .terminateNow
     }
 
@@ -103,6 +120,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func settings() { show(); model.showSettings() }
     @objc func preview() { show(); model.preview() }
     @objc func toggle() { model.toggleWatch() }
+    @objc func undoMove() { show(); model.undoLast() }
+
+    // AppKit tries menu shortcuts before sending a key-down to the window.
+    // Leave editing undo in the responder chain whenever a field is active.
+    @objc private func dispatchUndo(_ sender: NSMenuItem) {
+        guard NSApp.keyWindow === window, window.attachedSheet == nil,
+              !(window.firstResponder is NSTextView), !model.showCommands, !model.settings else {
+            NSApp.sendAction(Selector(("undo:")), to: nil, from: sender)
+            return
+        }
+        if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
+        model.undoLast()
+    }
 
     private func setupMenu() {
         let bar = NSMenu()
@@ -113,7 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = file
         let edit = NSMenu(title: "Edit")
-        for (name, action, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"),
+        edit.addItem(withTitle: "Undo", action: #selector(dispatchUndo(_:)), keyEquivalent: "z").target = self
+        for (name, action, key) in [("Redo", "redo:", "Z"), ("Cut", "cut:", "x"),
                                     ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: name, action: Selector(action), keyEquivalent: key)
         }
@@ -151,7 +182,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let folder = model.folder, model.canPreview {
             menu.addItem(.separator())
             item("Preview \(folder.title)", #selector(preview), enabled: ready)
-            item((model.active.contains(folder.id) ? "Pause " : "Watch ") + folder.title, #selector(toggle), enabled: ready)
+            let actionTitle = model.active.contains(folder.id) ? "Pause " :
+                (folder.includeExisting == true ? "Auto-Move Existing and New in " : "Watch New Files in ")
+            item(actionTitle + folder.title, #selector(toggle), enabled: ready)
+        }
+        if let folder = model.folder, !model.latestBatch.isEmpty {
+            item("Undo Last Move in " + folder.title, #selector(undoMove), enabled: ready)
         }
         menu.addItem(.separator())
         item(model.updates.newer ? "Settings…  •  Update available" : "Settings…", #selector(settings), enabled: ready)

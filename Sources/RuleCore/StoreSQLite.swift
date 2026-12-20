@@ -65,12 +65,12 @@ final class SQLiteStatement {
         throw StorageError(database: handle)
     }
 
-    func data() throws -> Data {
-        guard sqlite3_column_type(stmt, 0) == SQLITE_BLOB,
-              let bytes = sqlite3_column_blob(stmt, 0) else {
+    func data(column: Int32 = 0) throws -> Data {
+        guard sqlite3_column_type(stmt, column) == SQLITE_BLOB,
+              let bytes = sqlite3_column_blob(stmt, column) else {
             throw StorageError("A local record is damaged. Restore a backup before continuing.")
         }
-        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, column)))
     }
 
     func integer() -> Int { Int(sqlite3_column_int64(stmt, 0)) }

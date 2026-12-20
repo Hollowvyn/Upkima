@@ -20,7 +20,7 @@ extension Workspace {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Add Folder"
-        panel.message = "Folder Rules needs access to list file names and move matches into subfolders here. Watching starts paused. File contents are never read."
+        panel.message = "Folder Rules needs access to check names and move matches to destinations you choose. Watching starts paused. File contents are never read."
         if panel.runModal() == .OK, let url = panel.url { add(url) }
     }
 
@@ -101,7 +101,7 @@ extension Workspace {
     }
 
     func clearHistory() {
-        guard confirm("Clear all activity?", "The local log for every folder will be cleared. Files and rules stay in place.", "Clear Activity") else { return }
+        guard confirm("Clear all activity?", "Clearing the log removes undo history for every folder. Files and rules stay in place.", "Clear Activity") else { return }
         do {
             try store?.clearHistory()
             history = []

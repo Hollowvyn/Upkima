@@ -3,7 +3,7 @@ import Observation
 
 @Observable @MainActor
 final class Updates {
-    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
     private let repo = Bundle.main.infoDictionary?["PublicReleaseRepository"] as? String ?? ""
     private var upstream: Bool { repo.isEmpty }
     var repository: String { upstream ? "lab421/forel" : repo }

@@ -171,7 +171,7 @@ struct EngineTests {
         }
     }
 
-    @Test func unsafeRuleInputsAreRejected() {
+    @Test func unsafeRuleInputsAreRejected() throws {
         for badName in ["", "..", ".", ".Hidden", "/absolute", "a/b", "../x", "a:b", "a\\b", "with\nnewline",
                         "null\0x", "end ", " name", "x\u{202E}txt", String(repeating: "é", count: 128)] {
             var rule = invoices
@@ -183,7 +183,12 @@ struct EngineTests {
             rule.prefix = badPrefix
             #expect(throws: (any Error).self) { try Engine.validate(rule) }
         }
-        for extensions in [[], [""], [".pdf"], ["*"], ["jpg", "JPG"], ["tar.gz"], ["p/ng"]] {
+        var unrestricted = invoices
+        unrestricted.extensions = []
+        try Engine.validate(unrestricted) // The name alone is a usable condition.
+        unrestricted.contains = ""
+        #expect(throws: (any Error).self) { try Engine.validate(unrestricted) }
+        for extensions in [[""], [".pdf"], ["*"], ["jpg", "JPG"], ["tar.gz"], ["p/ng"]] {
             var rule = invoices
             rule.extensions = extensions
             #expect(throws: (any Error).self) { try Engine.validate(rule) }

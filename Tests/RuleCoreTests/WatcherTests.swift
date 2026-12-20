@@ -1,9 +1,9 @@
 import Foundation
-import RuleCore
+@testable import RuleCore
 import Testing
 
 @MainActor
-private final class WatchFixture {
+final class WatchFixture {
     let folder: WatchedFolder
     let directory: URL
     var deliveries: [Set<String>] = []
@@ -182,4 +182,136 @@ private final class WatchFixture {
     #expect(fixture.deliveries == [[name], [name]])
     let second = try #require(try Engine.preview(fixture.folder).first)
     #expect(second.blockedReason != nil)
+}
+
+@Test @MainActor func autoCatchUpRunsExistingAndOfflineArrivalsOnlyWhenEnabled() async throws {
+    let fixture = try WatchFixture()
+    defer { try? fixture.cleanup() }
+    let folder = fixture.folder
+    let old = "old.pdf"
+    try fixture.write(old)
+    try await fixture.watcher.start(folder)
+    fixture.watcher.rescan(folderID: folder.id)
+    try fixture.write("fresh.pdf")
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    #expect(fixture.deliveries == [["fresh.pdf"]])
+    fixture.watcher.stop(folder.id)
+    try fixture.write("offline.pdf")
+    fixture.deliveries.removeAll()
+    let start = ContinuousClock.now
+    try await fixture.watcher.start(folder, includingExisting: true)
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    #expect(start.duration(to: .now) >= .milliseconds(1500))
+    #expect(fixture.deliveries == [[old, "fresh.pdf", "offline.pdf"]])
+    let plans = try Engine.preview(folder, only: fixture.deliveries[0])
+    #expect(plans.count == 3)
+    for plan in plans {
+        try #require(fixture.watcher.isCurrent(folderID: folder.id, filename: plan.source.lastPathComponent))
+        try Engine.apply(plan)
+        #expect(FileManager.default.fileExists(atPath: plan.destination.path))
+    }
+}
+
+@Test @MainActor func undoSuppressesQueuedMovesAndSurvivesChangedRulesAndRestart() async throws {
+    let fixture = try WatchFixture()
+    defer { try? fixture.cleanup() }
+    let folder = fixture.folder
+    let restored = "restored.pdf"
+    try fixture.write(restored)
+    try await fixture.watcher.start(folder, includingExisting: true)
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    let plan = try #require(try Engine.preview(folder).first)
+    let receipt = try Engine.perform(Engine.prepare(plan))
+    fixture.watcher.didMove(folderID: folder.id, names: [restored])
+    try Engine.undo(receipt)
+    fixture.watcher.didRestore(folderID: folder.id, names: [restored])
+    #expect(!fixture.watcher.isCurrent(folderID: folder.id, filename: restored))
+    let exclusion = try #require(try WatchExclusion.capture(folder, filename: restored))
+    let encoded = try JSONEncoder().encode(exclusion)
+    let decoded = try JSONDecoder().decode(WatchExclusion.self, from: encoded)
+    #expect(decoded == exclusion)
+    fixture.deliveries.removeAll()
+    try fixture.write(restored, value: "edited after undo")
+    try fixture.write("second.pdf")
+    fixture.watcher.rescan(folderID: folder.id)
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    #expect(fixture.deliveries == [["second.pdf"]])
+    #expect(try decoded.isCurrent(in: folder))
+    #expect(try Engine.preview(folder).contains { $0.source.lastPathComponent == restored })
+
+    fixture.watcher.stop(folder.id)
+    fixture.deliveries.removeAll()
+    try await fixture.watcher.start(folder, includingExisting: true, excluding: [decoded])
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    #expect(fixture.deliveries == [["second.pdf"]])
+
+    // Reusing the name for a different file should not inherit an undo.
+    let file = fixture.directory.appending(component: restored)
+    try Data("new download".utf8).write(to: file, options: .atomic)
+    #expect(try !decoded.isCurrent(in: folder))
+    try await fixture.wait { fixture.deliveries.count == 2 }
+    #expect(fixture.deliveries.last == [restored])
+}
+
+@Test @MainActor func failedFileWaitsForChangeOrRuleEdit() async throws {
+    let fixture = try WatchFixture()
+    defer { try? fixture.cleanup() }
+    let failed = "failed.pdf"
+    let folder = fixture.folder
+    try fixture.write(failed)
+    try fixture.write("new.pdf")
+    let exclusion = try #require(try WatchExclusion.capture(folder, filename: failed, restored: false))
+    try await fixture.watcher.start(folder, includingExisting: true, excluding: [exclusion])
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    #expect(fixture.deliveries == [["new.pdf"]])
+    try fixture.write(failed, value: "revision 2")
+    #expect(try !exclusion.isCurrent(in: folder))
+    try await fixture.wait { fixture.deliveries.count == 2 }
+    #expect(fixture.deliveries.last == [failed])
+    try fixture.write("another.pdf")
+    try await fixture.wait { fixture.deliveries.count == 3 }
+    #expect(fixture.deliveries.last == ["another.pdf"])
+    fixture.watcher.rescan(folderID: folder.id)
+    try await fixture.wait { fixture.deliveries.count == 4 }
+    #expect(fixture.deliveries.last == ["new.pdf", "another.pdf", failed])
+}
+
+@Test @MainActor func sidecarBlocksPartialOrPreallocatedTransfersUntilCompletion() async throws {
+    let fixture = try WatchFixture()
+    defer { try? fixture.cleanup() }
+    let folder = fixture.folder
+    let names = ["partial.pdf": ".part", "allocated.pdf": ".aria2", "chrome.pdf": ".crdownload"]
+    for (name, suffix) in names {
+        try fixture.write(name, value: "non-empty placeholder")
+        try fixture.write(name + suffix)
+    }
+    try fixture.write("ready.pdf")
+    #expect(try Engine.preview(folder).map(\.source.lastPathComponent) == ["ready.pdf"])
+    try await fixture.watcher.start(folder, includingExisting: true)
+    try await fixture.wait { !fixture.deliveries.isEmpty }
+    #expect(fixture.deliveries == [["ready.pdf"]])
+    for (name, suffix) in names {
+        try FileManager.default.removeItem(at: fixture.directory.appending(component: name + suffix))
+    }
+    try await fixture.wait { Set(fixture.deliveries.dropFirst().flatMap { $0 }) == Set(names.keys) }
+}
+
+@Test @MainActor func periodicReconciliationSignalsWithoutFileEvents() async throws {
+    let fixture = try WatchFixture()
+    defer { try? fixture.cleanup() }
+    let watcher = try FileWatcher(path: fixture.folder.path, reconciliationInterval: .milliseconds(200))
+    let stream = watcher.changes
+    let signalled = await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            for await _ in stream { return true }
+            return false
+        }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(2))
+            return false
+        }
+        defer { group.cancelAll() }
+        return await group.next() ?? false
+    }
+    withExtendedLifetime(watcher) { #expect(signalled) }
 }
