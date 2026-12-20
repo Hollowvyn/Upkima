@@ -2,23 +2,61 @@
 
 Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
-[DMG and Homebrew updates](DISTRIBUTION.md) · [Comparison with Hazel 6](HAZEL-6.md) · [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
+[Installation](#installation) · [First run](#first-run) · [Comparison with Hazel 6](HAZEL-6.md) · [Private project board](https://github.com/users/tobiolutimehin/projects/7/views/1) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
-## First run
+## Installation
 
-Use a Mac with macOS 14 or later, Xcode 16 or later with Swift 6 and a selected macOS SDK. Open Terminal in the repository and run one command.
+Folder Rules requires **macOS 14 or later**. The [Homebrew cask](#homebrew) and [DMG](#dmg) are for **Apple silicon**. Both use the same private release. Choose one method and run only one copy at a time.
+
+> **Signing notice for 1.2.0** — The app is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected the downloaded Homebrew copy during testing. If macOS blocks the app, leave security protections enabled and [build from source](#build-from-source).
+
+**Before upgrading or switching methods**, export your settings, quit Folder Rules from its menu bar icon and [back up your history](#backup-and-restore). Closing the window leaves the watcher running. Version 1.2 upgrades the local database on first launch. Use the new version with that database going forward.
+
+### Homebrew
+
+Your Git credentials must have read access to this private repository. If you already have a manually installed `/Applications/Folder Rules.app`, move that app bundle aside first. Keep your Application Support folder and Keychain item.
+
+```sh
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew install --cask tobiolutimehin/folderrules/folder-rules
+```
+
+Open **Folder Rules** from Applications. For future updates, quit the app, run the following commands and reopen it. Homebrew manages these updates separately from the optional in-app Forel release check.
+
+```sh
+brew update
+brew upgrade --cask tobiolutimehin/folderrules/folder-rules
+```
+
+### DMG
+
+1. Sign in to GitHub and download the `.dmg` and matching `.dmg.sha256` from the [latest private release](https://github.com/tobiolutimehin/FolderRules/releases/latest).
+2. Open Terminal in the folder containing both downloads. For version 1.2.0, run the command below. For later versions, substitute the downloaded checksum filename.
+
+   ```sh
+   shasum -a 256 -c FolderRules-1.2.0-arm64.dmg.sha256
+   ```
+
+3. Proceed only if the result says **OK**. Open the DMG, drag **Folder Rules.app** onto **Applications**, eject the image and launch the app from Applications.
+4. To update a manual installation, repeat these steps with the new release. If Homebrew installed your copy, use `brew upgrade` instead.
+
+### Build from source
+
+With Xcode 16 or later, Swift 6 and a selected macOS SDK, open Terminal in a trusted checkout of this repository and run one command.
 
 ```sh
 ./run.sh
 ```
 
-This builds a native release with Swift Package Manager, assembles and ad-hoc signs **Folder Rules.app** beside the script, verifies it and opens it. No downloads, account, API key or environment file are required. The app is for local use and has no Developer ID notarization. The build performs strict verification in a temporary directory because file providers can attach Finder metadata in Documents. It checks the signature again at the destination.
+The script creates **Folder Rules.app** in the repository, signs it locally, verifies it and opens it. Once you have the source and toolchain, the build needs no downloads, account, API key or environment file.
 
 Double-click the app on subsequent launches. Keep it in a stable location when using launch at login. Quit before rebuilding a changed binary. A rebuild can cause macOS to ask again for Keychain or folder access. Use a local checkout outside a synced directory if you want to keep the source and builds off your file provider.
 
-### Updating a running copy
+To update a source build, quit the app and run `./run.sh` in the updated checkout. To package without launching, use `./run.sh --dmg` or `./run.sh --package` for a ZIP. Both write to `.build/`. See the [distribution guide](DISTRIBUTION.md#build-and-publish) for publishing a new Homebrew version.
 
-Quit the old version from its menu bar, then run **./run.sh** in the updated checkout. The app keeps the same Keychain service and upgrades its SQLite database in place. Back up the application support folder before upgrading if you may need to return to a previous version. Version 1.2 upgrades the local schema to prevent earlier versions from silently dropping protections or count limits. After the first upgraded launch, use the new version with the migrated database. To create a signed archive without interrupting a live watch, run **./run.sh --package**. It writes **.build/Folder Rules.zip** and does not start a second watcher.
+## First run
+
+Open the folder icon in the menu bar and press **⌘O** to choose a folder. It starts paused. Pick an editable [rule template](#make-one-folder-self-cleaning), press **⌘N** to write your own, or choose **Import Rules** to load a [Folder Rules JSON backup](#backup-and-restore). Imported rules start disabled. Review their destinations, enable the rules you want, then press **⌘R** to preview the folder before starting automatic moves.
 
 ## Try it with a disposable folder
 
