@@ -8,8 +8,8 @@
     <key>CFBundleDisplayName</key><string>Folder Rules</string>
     <key>CFBundleIconFile</key><string>FolderRules.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.2.0</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>1.2.1</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -18,6 +18,5 @@
     <key>NSDesktopFolderUsageDescription</key><string>Check names and move matching files in your selected Desktop folder.</string>
     <key>NSRemovableVolumesUsageDescription</key><string>List and organize files in the folder you chose on this drive.</string>
     <key>NSNetworkVolumesUsageDescription</key><string>List and organize files in the folder you chose on this volume.</string>
-    <key>PublicReleaseRepository</key><string></string>
 </dict>
 </plist>

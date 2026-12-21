@@ -1,6 +1,6 @@
 # Folder Rules
 
-Folder Rules is a macOS menu-bar app that organizes files on your Mac. Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
+Folder Rules organizes files from the macOS menu bar. Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
 [Installation](#installation) · [First run](#first-run) · [Comparison with Hazel 6](HAZEL-6.md) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
@@ -8,7 +8,7 @@ Folder Rules is a macOS menu-bar app that organizes files on your Mac. Choose fo
 
 Folder Rules requires **macOS 14 or later**. The [Homebrew cask](#homebrew) and [DMG](#dmg) are for **Apple silicon**. Both use the same public release. Choose one method and run only one copy at a time.
 
-> **Signing notice for 1.2.0** — The app is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected the downloaded Homebrew copy during testing. If macOS blocks the app, leave security protections enabled and [build from source](#build-from-source).
+> **Signing notice** — These builds are ad-hoc signed and lack Apple notarization. Gatekeeper rejected the downloaded Homebrew copy of 1.2.0 during testing. If macOS blocks the app, leave security protections enabled and [build from source](#build-from-source).
 
 **Before upgrading or switching methods**, export your settings, quit Folder Rules from its menu bar icon and [back up your history](#backup-and-restore). Closing the window leaves the watcher running. Version 1.2 upgrades the local database on first launch. Use the new version with that database going forward.
 
@@ -21,7 +21,7 @@ brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRule
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
-Open **Folder Rules** from Applications. For future updates, quit the app, run the following commands and reopen it. The optional in-app check tells you when a release is available. Homebrew handles installation.
+Open **Folder Rules** from Applications. For future updates, quit the app, run the following commands and reopen it. Starting with 1.2.1, the optional in-app check tells you when a new Folder Rules release is available. Homebrew handles installation.
 
 ```sh
 brew update
@@ -31,10 +31,10 @@ brew upgrade --cask tobiolutimehin/folderrules/folder-rules
 ### DMG
 
 1. Download the `.dmg` and matching `.dmg.sha256` from the [latest release](https://github.com/tobiolutimehin/FolderRules/releases/latest).
-2. Open Terminal in the folder containing both downloads. For version 1.2.0, run the command below. For later versions, substitute the downloaded checksum filename.
+2. Open Terminal in the folder containing both downloads. The example below uses 1.2.1. Substitute the exact checksum filename you downloaded.
 
    ```sh
-   shasum -a 256 -c FolderRules-1.2.0-arm64.dmg.sha256
+   shasum -a 256 -c FolderRules-1.2.1-arm64.dmg.sha256
    ```
 
 3. Proceed only if the result says **OK**. Open the DMG, drag **Folder Rules.app** onto **Applications**, eject the image and launch the app from Applications.
@@ -147,7 +147,7 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 Checks are off by default. Opting in performs an immediate check and another at each launch. **Check Now** is available while enabled. The app makes a credential-free HTTPS request to [GitHub’s latest release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives ordinary network request metadata. No folder information is sent. The app compares numeric three-part release tags with an optional leading v. It never downloads or installs an update.
 
-Folder Rules checks the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest) against the version of the installed app. The same repository supplies the [Homebrew tap and DMG releases](DISTRIBUTION.md). Source builds use the same update channel. A development executable without app metadata shows the latest released version only.
+Starting with version 1.2.1, the app checks the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest) against the version of the installed app. The same repository supplies the [Homebrew tap and DMG releases](DISTRIBUTION.md). Source builds use the same update channel. A development executable without app metadata shows the latest released version only.
 
 ## Architecture and tests
 

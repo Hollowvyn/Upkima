@@ -2,7 +2,7 @@
 
 The [releases](https://github.com/tobiolutimehin/FolderRules/releases) and [Homebrew cask](Casks/folder-rules.rb) distribute the same **Apple silicon** build for macOS 14 or later. Use one installation method for the copy in Applications. Before switching or upgrading, export the configuration and **quit from the menu bar**. Closing the window leaves the watcher running. See [backup and restore](README.md#backup-and-restore) before opening a newer database format.
 
-**Signing limitation.** Version 1.2.0 is ad-hoc signed. We verified the app signature and file checksums, but Gatekeeper rejected the quarantined Homebrew copy in testing. Apple normally expects [Developer ID signing and notarization](https://support.apple.com/en-us/102445) for downloads. If macOS blocks the download, leave security protections enabled and use `./run.sh` in a trusted source checkout to build locally. A local build is independent of the Homebrew-managed copy. Run only one copy at a time.
+**Signing limitation.** The builds are ad-hoc signed. Gatekeeper rejected the quarantined Homebrew copy of 1.2.0 in testing despite a valid signature and matching checksum. Apple normally expects [Developer ID signing and notarization](https://support.apple.com/en-us/102445) for downloads. If macOS blocks the download, leave security protections enabled and use `./run.sh` in a trusted source checkout to build locally. A local build is independent of the Homebrew-managed copy. Run only one copy at a time.
 
 ## Homebrew
 
@@ -40,10 +40,10 @@ brew untap tobiolutimehin/folderrules
 
 ## Drag-and-drop DMG
 
-Download the DMG and its matching `.sha256` file from the same release. In their directory, check the checksum before opening the disk image. For version 1.2.0, run
+Download the DMG and its matching `.sha256` file from the same release. In their directory, check the checksum before opening the disk image. For version 1.2.1, run
 
 ```sh
-shasum -a 256 -c FolderRules-1.2.0-arm64.dmg.sha256
+shasum -a 256 -c FolderRules-1.2.1-arm64.dmg.sha256
 ```
 
 After a successful check, open the DMG, drag **Folder Rules.app** onto **Applications**, eject the image and open the copy in Applications. Use the same steps to replace it with a newer release. Do not drag a manual update over a Homebrew-managed copy.
@@ -65,7 +65,7 @@ git add -- Packaging/Info.plist Casks/folder-rules.rb "Releases/$image" "Release
 git diff --cached --stat
 ```
 
-Staging builds the DMG once, pins that exact file in the cask and refuses to replace an existing version. Each release adds one compressed image to Git history. Disk image metadata can change between builds. Publish the staged pair from **Releases/** so direct downloads match Homebrew.
+Staging builds the DMG once, pins that exact file in the cask and refuses to replace an existing version. Keep the previous installer in its original release tag. Once that copy is verified, the current branch only needs the installer and checksum referenced by its cask. Disk image metadata can change between builds. Publish the staged pair from **Releases/** so direct downloads match Homebrew.
 
 After reviewing the staged diff and confirming that all staged files are safe to publish publicly, publish from the default branch. Pushing the cask to main makes the version available to Homebrew. Creating the [GitHub release](https://cli.github.com/manual/gh_release_create) also makes the files downloadable through the Releases page.
 

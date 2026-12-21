@@ -1,6 +1,6 @@
 cask "folder-rules" do
-  version "1.2.0"
-  sha256 "f00b5d870037b200451dfd1a5e904e79fed44b46a786386bbefe1e873d3bb81e"
+  version "1.2.1"
+  sha256 "0abceb62eedfba989b74e893ac6680d6465f35c6639758de2c97499d7deec655"
 
   url "file://#{__dir__}/../Releases/FolderRules-#{version}-arm64.dmg"
   name "Folder Rules"
