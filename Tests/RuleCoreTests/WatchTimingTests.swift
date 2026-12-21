@@ -1,222 +1,127 @@
-// Forel - A native macOS file-automation app
-// Copyright (C) 2026  Lab421
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-// Modified for Folder Rules, 2026-12-19. Adapt Forel’s
-// RelativeDateConditionTests to a simulated calendar and a live watcher.
-
 import Foundation
-@testable import RuleCore
 import Testing
+@testable import RuleCore
 
-@Suite @MainActor struct WatchTimingTests {
-    @MainActor private final class Clock {
-        let start = Date(timeIntervalSince1970: 1_785_600_000.25)
-        var now: Date
-        var pulses = 0
+@Suite @MainActor
+struct WatchTimingTests {
+    private func ageRule(_ age: Conditions.Age, days: Int) -> Rule {
+        var rule = Rule(name: "Age check", extensions: ["pdf"], destination: "Archive")
+        var constraint = Conditions()
+        constraint.age = age
+        constraint.days = String(days)
+        rule.conditions = constraint
+        return rule
+    }
 
-        init() { now = start }
-
-        func watcher(_ fixture: WatchFixture) -> ArrivalWatcher {
-            ArrivalWatcher(now: { self.pulses += 1; return self.now },
-                           reconciliationInterval: .milliseconds(120),
-                           onArrival: { _, names in fixture.deliveries.append(names) },
-                           onIssue: { _, issue in fixture.issues.append(issue) })
+    @Test(arguments: [Conditions.Age.older, .within])
+    func calendarBoundaryProducesExactlyOneChange(age: Conditions.Age) throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        let pdf = "age.pdf"
+        try inbox.write(pdf)
+        try inbox.write("unrelated.txt")
+        let files = try WatchRoot(folder: inbox.folder).snapshot()
+        let modified = try #require(files[pdf]?.modificationDate)
+        let boundary = try #require(Calendar.current.date(byAdding: .day, value: 7, to: modified))
+        var rule = ageRule(age, days: 7)
+        if age == .within {
+            rule.ignore = true
+            rule.destination = ""
         }
-
-        func write(_ name: String, in fixture: WatchFixture, seconds: TimeInterval = 0) throws {
-            try fixture.write(name)
-            try FileManager.default.setAttributes([.modificationDate: start.addingTimeInterval(seconds)],
-                                                  ofItemAtPath: fixture.directory.appending(component: name).path)
-        }
-
-        func advance(days: Int, seconds: TimeInterval = 0) throws {
-            let date = try #require(Calendar.current.date(byAdding: .day, value: days, to: start))
-            now = date.addingTimeInterval(seconds)
-        }
-
-        func waitForPulses(in fixture: WatchFixture) async throws {
-            let count = pulses
-            try await fixture.wait { self.pulses >= count + 4 }
-        }
+        var schedule = TimeEvaluation([rule])
+        let all = Set(files.keys)
+        #expect(schedule.ready(all, among: files, now: modified) == all)
+        #expect(schedule.ready([], among: files, now: boundary).isEmpty)
+        let later = boundary.addingTimeInterval(1)
+        #expect(schedule.ready([], among: files, now: later) == [pdf])
+        #expect(schedule.ready([], among: files, now: later).isEmpty)
+        rule.enabled = false
+        schedule = TimeEvaluation([rule])
+        #expect(!schedule.awaitsChange(pdf))
+        _ = schedule.ready(all, among: files, now: modified)
+        #expect(schedule.ready([], among: files, now: later).isEmpty)
     }
 
-    private func age(_ kind: Conditions.Age, days: Int = 7) -> Conditions {
-        var filter = Conditions()
-        filter.age = kind
-        filter.days = String(days)
-        return filter
+    @Test func periodicAgeCheckSurvivesQuitButLeavesInitialFilesAlone() async throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        var folder = inbox.folder
+        folder.rules = [ageRule(.older, days: 2)]
+        try inbox.write("initial.pdf")
+
+        @MainActor final class WallClock { var time = Date() }
+        let clock = WallClock()
+        let watch = ArrivalWatcher(
+            now: { clock.time }, reconciliationInterval: .milliseconds(125),
+            onArrival: { _, names in inbox.deliveries.append(names) },
+            onIssue: { _, description in inbox.issues.append(description) }
+        )
+        defer { watch.stop(folder.id) }
+        try await watch.start(folder)
+        try inbox.write("later.pdf")
+        try await inbox.wait { !inbox.deliveries.isEmpty }
+        let saved = try #require(watch.checkpoint(folderID: folder.id))
+        watch.stop(folder.id)
+        inbox.deliveries = []
+        try await watch.start(folder, restoring: saved)
+        try await inbox.wait { !inbox.deliveries.isEmpty }
+        #expect(try Engine.preview(folder, now: clock.time).isEmpty)
+        clock.time = try #require(Calendar.current.date(byAdding: .day, value: 3, to: clock.time))
+        try await inbox.wait { inbox.deliveries.count >= 2 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(inbox.deliveries == [["later.pdf"], ["later.pdf"]])
+        let moves = try Engine.preview(folder, only: inbox.deliveries.last, now: clock.time)
+        #expect(moves.map(\.source.lastPathComponent) == ["later.pdf"])
+        let plan = try #require(moves.first)
+        #expect(watch.isCurrent(plan))
     }
 
-    @Test func sevenDayBoundaryNeedsNoFileEventAndRepeatedWakeOnlyMovesOnce() async throws {
-        let fixture = try WatchFixture()
-        let time = Clock()
-        let watcher = time.watcher(fixture)
-        var folder = fixture.folder
-        defer { watcher.stop(folder.id); try? fixture.cleanup() }
-        folder.rules[0].conditions = age(.older)
-        try time.write("invoice.pdf", in: fixture)
-        try time.write("ordinary.txt", in: fixture)
-        try await watcher.start(folder, includingExisting: true)
-        try await fixture.wait { !fixture.deliveries.isEmpty }
-        #expect(try Engine.preview(folder, now: time.now).isEmpty)
-        try time.advance(days: 7)
-        try await time.waitForPulses(in: fixture)
-        #expect(fixture.deliveries.count == 1)
-        #expect(try Engine.preview(folder, now: time.now).isEmpty)
-        try time.advance(days: 7, seconds: 1)
-        try await fixture.wait { fixture.deliveries.count == 2 }
-        #expect(fixture.deliveries.last == ["invoice.pdf"])
-        let plans = try Engine.preview(folder, only: fixture.deliveries.last, now: time.now)
-        try #require(plans.count == 1)
-        try #require(watcher.isCurrent(folderID: folder.id, filename: "invoice.pdf"))
-        try Engine.apply(plans[0])
-        watcher.didMove(folderID: folder.id, names: ["invoice.pdf"])
-        try time.advance(days: 30)
-        try await time.waitForPulses(in: fixture)
-        #expect(fixture.deliveries.count == 2)
-        #expect(FileManager.default.fileExists(atPath: plans[0].destination.path))
-    }
-
-    @Test func ignoreExpiresOnceAndDisabledDateRulesDoNotWakeFiles() async throws {
-        let fixture = try WatchFixture()
-        let time = Clock()
-        let watcher = time.watcher(fixture)
-        var folder = fixture.folder
-        defer { watcher.stop(folder.id); try? fixture.cleanup() }
-        var ignore = Rule(name: "Recent", extensions: ["pdf"], destination: "")
-        ignore.ignore = true
-        ignore.conditions = age(.within)
-        var disabled = Rule(name: "Disabled", extensions: ["txt"], destination: "Notes", enabled: false)
-        disabled.conditions = age(.older)
-        folder.rules.insert(contentsOf: [ignore, disabled], at: 0)
-        try time.write("invoice.pdf", in: fixture)
-        try time.write("ordinary.txt", in: fixture)
-        try await watcher.start(folder, includingExisting: true)
-        try await fixture.wait { !fixture.deliveries.isEmpty }
-        #expect(try Engine.preview(folder, now: time.now).isEmpty)
-        try time.advance(days: 8)
-        try await fixture.wait { fixture.deliveries.count == 2 }
-        #expect(fixture.deliveries.last == ["invoice.pdf"])
-        #expect(try Engine.preview(folder, now: time.now).count == 1)
-        try await time.waitForPulses(in: fixture)
-        #expect(fixture.deliveries.count == 2)
-        try time.advance(days: 3) // A backward clock adjustment restores the ignore.
-        try await fixture.wait { fixture.deliveries.count == 3 }
-        #expect(fixture.deliveries.last == ["invoice.pdf"])
-        #expect(try Engine.preview(folder, now: time.now).isEmpty)
-    }
-
-    @Test func editedRulesAndCleanRelaunchKeepOldBaselineOutOfAgeChecks() async throws {
-        let fixture = try WatchFixture()
-        let time = Clock()
-        let watcher = time.watcher(fixture)
-        var folder = fixture.folder
-        defer { watcher.stop(folder.id); try? fixture.cleanup() }
-        folder.rules[0].conditions = age(.older, days: 30)
-        try time.write("before.pdf", in: fixture)
-        try await watcher.start(folder)
-        try time.write("arrival.pdf", in: fixture)
-        try await fixture.wait { !fixture.deliveries.isEmpty }
-        folder.rules[0].conditions = age(.older)
-        watcher.updateRules(folder)
-        try await fixture.wait { fixture.deliveries.count == 2 }
-        #expect(fixture.deliveries == [["arrival.pdf"], ["arrival.pdf"]])
-        let saved = try #require(watcher.checkpoint(folderID: folder.id))
-        watcher.stop(folder.id)
-        try time.advance(days: 8)
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(fixture.deliveries.count == 2)
-        try await watcher.start(folder, restoring: saved)
-        try await fixture.wait { fixture.deliveries.count == 3 }
-        #expect(fixture.deliveries.last == ["arrival.pdf"])
-        #expect(try Engine.preview(folder, only: fixture.deliveries.last, now: time.now).count == 1)
-    }
-
-    @Test func unobservedAndStillChangingPeersCannotDisplaceProtectedFiles() async throws {
-        let fixture = try WatchFixture()
-        let time = Clock()
-        let watcher = time.watcher(fixture)
-        var folder = fixture.folder
-        defer { watcher.stop(folder.id); try? fixture.cleanup() }
+    @Test func aNewerPeerMustSettleBeforeDisplacingAnArrival() async throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        var folder = inbox.folder
         folder.rules[0].keepNewest = 1
-        try time.write("baseline.pdf", in: fixture, seconds: -10)
-        try await watcher.start(folder)
-        try time.write("kept.pdf", in: fixture)
-        try await fixture.wait { !fixture.deliveries.isEmpty }
-        #expect(try Engine.preview(folder, only: fixture.deliveries.last, now: time.now).isEmpty)
-
-        // A ranking scan can see a file before its arrival event is delivered.
-        try time.write("incoming.pdf", in: fixture, seconds: 1)
-        let early = try #require(try Engine.preview(folder, only: ["kept.pdf"], now: time.now).first)
-        #expect(!watcher.isCurrent(early))
-        try await Task.sleep(for: .milliseconds(600))
-        try time.write("incoming.pdf", in: fixture, seconds: 2)
-        let lastEdit = ContinuousClock.now
-        try await fixture.wait { fixture.deliveries.count == 2 }
-        #expect(lastEdit.duration(to: .now) >= .milliseconds(1500))
-        #expect(fixture.deliveries.last == ["kept.pdf", "incoming.pdf"])
-        let ready = try #require(try Engine.preview(folder, only: fixture.deliveries.last, now: time.now).first)
-        #expect(ready.source.lastPathComponent == "kept.pdf")
-        #expect(watcher.isCurrent(ready))
-
-        // A file from the original baseline may influence the rank, while
-        // remaining out of scope for automatic movement itself.
-        try time.write("baseline.pdf", in: fixture, seconds: 3)
-        let changed = try Engine.preview(folder, only: fixture.deliveries.last, now: time.now)
-        try #require(changed.count == 2)
-        #expect(!watcher.isCurrent(changed[0]))
-        try await fixture.wait { fixture.deliveries.count == 3 }
-        #expect(fixture.deliveries.last == ["kept.pdf", "incoming.pdf"])
-        #expect(watcher.isCurrent(changed[0]))
+        let watch = inbox.watcher
+        try await watch.start(folder)
+        try inbox.write("first.pdf")
+        try await inbox.wait { !inbox.deliveries.isEmpty }
+        #expect(try Engine.preview(folder).isEmpty)
+        try inbox.write("second.pdf")
+        let early = try #require(try Engine.preview(folder).first)
+        #expect(!watch.isCurrent(early))
+        try await Task.sleep(for: .milliseconds(550))
+        let edit = ContinuousClock.now
+        try inbox.write("second.pdf", value: "still downloading")
+        let updated = try #require(try Engine.preview(folder).first)
+        #expect(!watch.isCurrent(updated))
+        try await inbox.wait { inbox.deliveries.count >= 2 }
+        #expect(edit.duration(to: .now) >= .milliseconds(1500))
+        #expect(inbox.deliveries.last == ["first.pdf", "second.pdf"])
+        #expect(watch.isCurrent(updated))
+        watch.didFail(folderID: folder.id, names: ["first.pdf"])
+        watch.didRestore(folderID: folder.id, names: ["second.pdf"])
+        try inbox.write("third.pdf")
+        try await inbox.wait { inbox.deliveries.count >= 3 }
+        #expect(inbox.deliveries.last == ["third.pdf"])
+        #expect(!watch.isCurrent(updated))
     }
 
-    @Test func rankingRechecksPriorArrivalsOnNewOrEditedFilesButSkipsUndoAndFailures() async throws {
-        let fixture = try WatchFixture()
-        let time = Clock()
-        let watcher = time.watcher(fixture)
-        var folder = fixture.folder
-        defer { watcher.stop(folder.id); try? fixture.cleanup() }
-        folder.rules[0].keepNewest = 1
-        try time.write("before.pdf", in: fixture, seconds: -10)
-        try await watcher.start(folder)
-        try time.write("first.pdf", in: fixture)
-        try time.write("returned.pdf", in: fixture, seconds: 1)
-        try await fixture.wait { !fixture.deliveries.isEmpty }
-        #expect(fixture.deliveries.last == ["first.pdf", "returned.pdf"])
-        watcher.didRestore(folderID: folder.id, names: ["returned.pdf"])
-        try time.write("second.pdf", in: fixture, seconds: 2)
-        try await fixture.wait { fixture.deliveries.count == 2 }
-        #expect(fixture.deliveries.last == ["first.pdf", "second.pdf"])
-        let first = try Engine.preview(folder, only: fixture.deliveries.last, now: time.now)
-        #expect(first.map(\.source.lastPathComponent) == ["first.pdf"])
-        watcher.didFail(folderID: folder.id, names: ["first.pdf"])
-        try time.write("third.pdf", in: fixture, seconds: 3)
-        try await fixture.wait { fixture.deliveries.count == 3 }
-        #expect(fixture.deliveries.last == ["second.pdf", "third.pdf"])
-        try time.write("second.pdf", in: fixture, seconds: 4)
-        try await fixture.wait { fixture.deliveries.count == 4 }
-        #expect(fixture.deliveries.last == ["second.pdf", "third.pdf"])
-        let edited = try Engine.preview(folder, only: fixture.deliveries.last, now: time.now)
-        #expect(edited.map(\.source.lastPathComponent) == ["third.pdf"])
-        try time.advance(days: 30)
-        try await time.waitForPulses(in: fixture)
-        #expect(fixture.deliveries.count == 4)
-        folder.rules[0].keepNewest = 2
-        watcher.updateRules(folder)
-        try await fixture.wait { fixture.deliveries.count == 5 }
-        #expect(fixture.deliveries.last == ["first.pdf", "second.pdf", "third.pdf"])
+    @Test func editingRulesOnlyReplaysArrivalsAndRetriesFailures() async throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        var folder = inbox.folder
+        try inbox.write("before.pdf")
+        let watch = inbox.watcher
+        try await watch.start(folder)
+        let admitted: Set<String> = ["eligible.pdf", "failed.pdf", "restored.pdf"]
+        for name in admitted { try inbox.write(name) }
+        try await inbox.wait { Set(inbox.deliveries.joined()) == admitted }
+        watch.didFail(folderID: folder.id, names: ["failed.pdf"])
+        watch.didRestore(folderID: folder.id, names: ["restored.pdf"])
+        folder.rules = [ageRule(.within, days: 5)]
+        inbox.deliveries = []
+        watch.updateRules(folder)
+        try await inbox.wait { !inbox.deliveries.isEmpty }
+        #expect(inbox.deliveries == [["failed.pdf", "eligible.pdf"]])
     }
 }

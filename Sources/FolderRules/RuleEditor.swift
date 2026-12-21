@@ -38,13 +38,6 @@ struct RuleEditor: View {
         effect == .trash || limit || (draft.conditions?.age ?? .any) != .any
     }
 
-    private func previewFolder(_ folder: WatchedFolder) -> WatchedFolder {
-        guard effect == .protect, original == nil else { return folder }
-        var test = folder
-        test.rules.insert(parsedRule, at: 0)
-        return test
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -72,7 +65,7 @@ struct RuleEditor: View {
                             .frame(width: 260, height: 402)
                             .background(Color.canvas, in: .rect(cornerRadius: 10))
                     } else {
-                        RuleDraftPreview(folder: previewFolder(folder), rule: parsedRule).frame(width: 260, height: 402)
+                        RuleSampleView(folder: folder, rule: parsedRule).frame(width: 260, height: 402)
                     }
                 }
             }
@@ -259,11 +252,7 @@ struct RuleEditor: View {
         let result = parsedRule
         do {
             try Engine.validate(result)
-            guard model.changeRules({ rules in
-                if let index = rules.firstIndex(where: { $0.id == result.id }) { rules[index] = result }
-                else if result.ignore == true { rules.insert(result, at: 0) }
-                else { rules.append(result) }
-            }) else {
+            guard model.changeRules({ result.place(in: &$0) }) else {
                 problem = model.notice?.text ?? "Couldn’t save the rule. Try again."
                 return
             }

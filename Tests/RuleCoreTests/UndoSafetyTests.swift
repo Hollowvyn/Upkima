@@ -1,337 +1,328 @@
-// Forel - A native macOS file-automation app
-// Copyright (C) 2026  Lab421
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-// Modified for Folder Rules, 2026-12-19. Exercise the Forel move-undo cases
-// using actual journal receipts, plus race, collision and recovery tests.
-
 import Foundation
 import Testing
 @testable import RuleCore
 
-private struct Scenario {
-    let root: URL
-    var inbox: URL { root.appending(component: "Inbox") }
-    var source: URL { inbox.appending(component: "Résumé #1.pdf") }
-    var archive: URL { inbox.appending(component: "Receipts") }
-    var moved: URL { archive.appending(component: "Filed - " + source.lastPathComponent) }
-    let bytes = Data("Test receipt".utf8)
-    let fm = FileManager.default
+private var fm: FileManager { .default }
 
-    func prepare() throws -> MoveReceipt {
+private final class Workspace {
+    let base = fm.temporaryDirectory.appending(component: UUID().uuidString)
+    var inbox: URL { base.appending(component: "To file") }
+    var archive: URL { (separate ? base : inbox).appending(component: "Catalog") }
+    var input: URL { inbox.appending(component: "Exhibit %2F #3.txt") }
+    var output: URL { archive.appending(component: "Saved " + input.lastPathComponent) }
+    let original = Data([2, 0, 7])
+    let separate: Bool
+
+    init(separate: Bool) throws {
+        self.separate = separate
         try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
-        try bytes.write(to: source)
+        try fm.createDirectory(at: archive, withIntermediateDirectories: false)
+        try original.write(to: input)
+    }
+
+    deinit { try? fm.removeItem(at: base) }
+
+    func select() throws -> WatchedFolder {
         var folder = try WatchedFolder.selected(path: inbox.path)
-        folder.rules = [.init(name: "File PDFs", extensions: ["pdf"], destination: "Receipts", prefix: "Filed - ")]
-        let plan = try #require(try Engine.preview(folder).first)
-        let receipt = try Engine.prepare(plan)
-        #expect(receipt.matches(folder))
-        #expect(receipt.source == source.lastPathComponent)
-        #expect(receipt.destination == "Receipts/" + moved.lastPathComponent)
-        return receipt
-    }
-
-    func move() throws -> MoveReceipt {
-        let receipt = try Engine.perform(prepare())
-        #expect(receipt.canUndo)
-        return receipt
-    }
-
-    func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
-}
-
-private func withScenario(_ test: (Scenario) throws -> Void) throws {
-    let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    try test(Scenario(root: root))
-}
-
-private func roundTrip(_ receipt: MoveReceipt) throws -> MoveReceipt {
-    try JSONDecoder().decode(MoveReceipt.self, from: JSONEncoder().encode(receipt))
-}
-
-@Suite struct UndoSafetyTests {
-    @Test func safeMoveUndoIsAllowedAfterReload() throws {
-        try withScenario { s in
-            let prepared = try roundTrip(s.prepare())
-            #expect(!prepared.canUndo)
-            #expect(throws: (any Error).self) { try Engine.undo(prepared) }
-            #expect(try Engine.recover(prepared) == nil)
-            #expect(try Data(contentsOf: s.source) == s.bytes)
-            #expect(!s.exists(s.moved))
-            let completed = try roundTrip(Engine.perform(prepared))
-            #expect(completed.canUndo)
-            #expect(try !Engine.recoveredUndo(completed))
-            #expect(try Engine.recover(prepared) == completed)
-            #expect(throws: (any Error).self) { try Engine.perform(completed) }
-            try Engine.undo(completed)
-            #expect(try Engine.recoveredUndo(completed))
-            #expect(try Data(contentsOf: s.source) == s.bytes)
-            #expect(!s.exists(s.moved))
-            #expect(throws: (any Error).self) { try Engine.undo(completed) }
-        }
-    }
-
-    @Test func moveUndoBlockedWhenOriginalPathIsOccupied() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            let other = Data("Another file".utf8)
-            try other.write(to: s.source)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(throws: (any Error).self) { try Engine.recoveredUndo(receipt) }
-            #expect(try Data(contentsOf: s.moved) == s.bytes)
-            #expect(try Data(contentsOf: s.source) == other)
-            try s.fm.removeItem(at: s.source)
-            try Engine.undo(receipt)
-            #expect(try Data(contentsOf: s.source) == s.bytes)
-        }
-    }
-
-    @Test func moveUndoBlockedWhenResultFileIdentityChanged() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            try s.bytes.write(to: s.moved, options: .atomic)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(throws: (any Error).self) { try Engine.recoveredUndo(receipt) }
-            #expect(!s.exists(s.source))
-            #expect(try Data(contentsOf: s.moved) == s.bytes)
-        }
-    }
-
-    @Test func changedInPlaceOrMissingFilesAreNeverRestored() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            let handle = try FileHandle(forWritingTo: s.moved)
-            try handle.seekToEnd()
-            try handle.write(contentsOf: Data([1]))
-            try handle.close()
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(try Data(contentsOf: s.moved) == s.bytes + Data([1]))
-            try s.fm.removeItem(at: s.moved)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(!s.exists(s.source))
-        }
-    }
-
-    @Test func danglingLinkAtOriginalNameStillBlocksRestore() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            try s.fm.createSymbolicLink(atPath: s.source.path, withDestinationPath: "missing")
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(try s.fm.destinationOfSymbolicLink(atPath: s.source.path) == "missing")
-            #expect(try Data(contentsOf: s.moved) == s.bytes)
-        }
-    }
-
-    @Test func symbolicLinkOrMovedChildCannotRedirectUndo() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            let replacement = s.root.appending(component: "Old")
-            try s.fm.moveItem(at: s.archive, to: replacement)
-            try s.fm.createSymbolicLink(at: s.archive, withDestinationURL: replacement)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(!s.exists(s.source))
-            try s.fm.removeItem(at: s.archive)
-            try s.fm.createDirectory(at: s.archive, withIntermediateDirectories: false)
-            try s.fm.moveItem(at: replacement.appending(component: s.moved.lastPathComponent), to: s.moved)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(!s.exists(s.source))
-            #expect(try Data(contentsOf: s.moved) == s.bytes)
-        }
-    }
-
-    @Test func replacementRootRequiresNewAuthority() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            let old = s.root.appending(component: "Old")
-            try s.fm.moveItem(at: s.inbox, to: old)
-            try s.fm.createDirectory(at: s.inbox, withIntermediateDirectories: false)
-            try s.fm.moveItem(at: old.appending(component: s.archive.lastPathComponent), to: s.archive)
-            #expect(try !receipt.matches(WatchedFolder.selected(path: s.inbox.path)))
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(!s.exists(s.source))
-            #expect(try Data(contentsOf: s.moved) == s.bytes)
-        }
-    }
-
-    @Test func resultLinkIsNeverFollowed() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            let unrelated = s.root.appending(component: "Unrelated")
-            try s.fm.moveItem(at: s.moved, to: unrelated)
-            try s.fm.createSymbolicLink(at: s.moved, withDestinationURL: unrelated)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(!s.exists(s.source))
-            #expect(try Data(contentsOf: unrelated) == s.bytes)
-        }
-    }
-
-    @Test func stalePreparedMoveCannotExecute() throws {
-        try withScenario { s in
-            let prepared = try s.prepare()
-            try Data("late changes".utf8).write(to: s.source)
-            #expect(throws: (any Error).self) { try Engine.perform(prepared) }
-            #expect(throws: (any Error).self) { try Engine.recover(prepared) }
-            #expect(!s.exists(s.moved))
-        }
-    }
-
-    @Test func interruptedMovesNeverReplayOrGuess() throws {
-        try withScenario { s in
-            let prepared = try s.prepare()
-            try Data("occupied".utf8).write(to: s.moved)
-            #expect(throws: (any Error).self) { try Engine.perform(prepared) }
-            #expect(throws: (any Error).self) { try Engine.recover(prepared) }
-            #expect(try Data(contentsOf: s.source) == s.bytes)
-            #expect(try String(contentsOf: s.moved, encoding: .utf8) == "occupied")
-            try s.fm.removeItem(at: s.moved)
-            let done = try Engine.perform(prepared)
-            try Data("changed after move".utf8).write(to: s.moved)
-            #expect(throws: (any Error).self) { try Engine.recover(prepared) }
-            try s.fm.removeItem(at: s.moved)
-            #expect(throws: (any Error).self) { try Engine.recover(prepared) }
-            #expect(throws: (any Error).self) { try Engine.recoveredUndo(done) }
-            #expect(!s.exists(s.source))
-        }
-    }
-
-    @Test func journalNeverAcceptsUnsafePathComponents() throws {
-        try withScenario { s in
-            let receipt = try s.move()
-            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(receipt))
-            var fields = try #require(json as? [String: Any])
-            for key in ["source", "folder", "target"] {
-                let previous = fields[key]
-                for bad in [".", "..", "../outside", "unsafe/child", "/tmp", "name\0"] {
-                    fields[key] = bad
-                    let forged = try JSONDecoder().decode(MoveReceipt.self, from: JSONSerialization.data(withJSONObject: fields))
-                    #expect(throws: (any Error).self) { try Engine.undo(forged) }
-                }
-                fields[key] = previous
-            }
-            #expect(!s.exists(s.source))
-            #expect(try Data(contentsOf: s.moved) == s.bytes)
-        }
-    }
-}
-
-private extension Scenario {
-    var selected: URL { root.appending(component: "Finance #1").appending(component: "Invoices") }
-    var selectedFile: URL { selected.appending(component: moved.lastPathComponent) }
-
-    func makeExternalRule() throws -> WatchedFolder {
-        try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
-        try fm.createDirectory(at: selected, withIntermediateDirectories: true)
-        try bytes.write(to: source)
-        var folder = try WatchedFolder.selected(path: inbox.path)
-        var rule = Rule(name: "File PDFs", extensions: ["pdf"], destination: "", prefix: "Filed - ")
-        rule.externalDestination = try Destination.selected(path: selected.path)
+        var rule = Rule(name: "Exhibits", extensions: ["txt"], destination: "Catalog", prefix: "Saved ")
+        if separate { rule.externalDestination = try Destination.selected(path: archive.path) }
         folder.rules = [rule]
         return folder
     }
+
+    func preview() throws -> Plan {
+        try #require(Engine.preview(select()).first)
+    }
+
+    func read(_ file: URL) throws -> Data { try Data(contentsOf: file) }
 }
 
-@Suite struct UndoSelectedFolderTests {
-    @Test func externalMovePreviewAndRecoveryRoundTrip() throws {
-        try withScenario { s in
-            let folder = try s.makeExternalRule()
-            let plan = try #require(try Engine.preview(folder).first)
-            #expect(plan.blockedReason == nil)
-            #expect(plan.displayDestination == s.selectedFile.path)
-            let pending = try roundTrip(Engine.prepare(plan))
-            #expect(pending.destination == plan.displayDestination)
-            #expect(try Engine.recover(pending) == nil)
-            let completed = try roundTrip(Engine.perform(pending))
-            #expect(try Data(contentsOf: s.selectedFile) == s.bytes)
-            #expect(!s.exists(s.source))
-            #expect(try Engine.recover(pending) == completed)
-            #expect(try !Engine.recoveredUndo(completed))
-            try Engine.undo(completed)
-            #expect(try Engine.recoveredUndo(completed))
-            #expect(!s.exists(s.selectedFile))
-            #expect(try Data(contentsOf: s.source) == s.bytes)
+private func reloaded(_ receipt: MoveReceipt, patch: [String: Any] = [:]) throws -> MoveReceipt {
+    let saved = try JSONEncoder().encode(receipt)
+    var fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    for (key, value) in patch { fields[key] = value }
+    return try JSONDecoder().decode(MoveReceipt.self, from: JSONSerialization.data(withJSONObject: fields))
+}
+
+@Suite struct UndoSafetyTests {
+    @Test(arguments: [true, false])
+    func interruptedOperationsOnlyObserveTheTwoNames(separate: Bool) throws {
+        let w = try Workspace(separate: separate)
+        let preview = try w.preview()
+        let pending = try Engine.prepare(preview)
+        let intent = try reloaded(pending)
+        #expect(try intent.matches(w.select()))
+        #expect(intent.destination == preview.displayDestination)
+        #expect(!intent.canUndo)
+        #expect(throws: RuleError.self) { try Engine.undo(intent) }
+        #expect(try Engine.recover(intent) == nil)
+        #expect(try w.read(w.input) == w.original)
+
+        let moved = try reloaded(Engine.perform(pending))
+        #expect(moved.canUndo)
+        #expect(try Engine.recover(intent) == moved)
+        #expect(throws: RuleError.self) { try Engine.perform(moved) }
+        #expect(try !Engine.recoveredUndo(moved))
+        #expect(try w.read(w.output) == w.original)
+        #expect(!fm.fileExists(atPath: w.input.path))
+
+        try Engine.undo(moved)
+        #expect(try Engine.recoveredUndo(moved))
+        #expect(try w.read(w.input) == w.original)
+        #expect(try fm.contentsOfDirectory(atPath: w.archive.path).isEmpty)
+        #expect(throws: RuleError.self) { try Engine.undo(moved) }
+    }
+
+    enum Collision: CaseIterable {
+        case document, directory, brokenLink
+
+        func install(at path: URL) throws {
+            switch self {
+            case .document: try Data([42]).write(to: path)
+            case .directory: try fm.createDirectory(at: path, withIntermediateDirectories: false)
+            case .brokenLink: try fm.createSymbolicLink(atPath: path.path, withDestinationPath: "absent")
+            }
+        }
+
+        func verify(at path: URL) throws {
+            switch self {
+            case .document: #expect(try Data(contentsOf: path) == Data([42]))
+            case .directory: #expect(try fm.contentsOfDirectory(atPath: path.path).isEmpty)
+            case .brokenLink: #expect(try fm.destinationOfSymbolicLink(atPath: path.path) == "absent")
+            }
         }
     }
 
-    @Test func replacementDestinationBlocksPreviewPreparationAndMove() throws {
-        try withScenario { s in
-            let folder = try s.makeExternalRule()
-            let plan = try #require(try Engine.preview(folder).first)
-            let pending = try Engine.prepare(plan)
-            let previous = s.root.appending(component: "Old")
-            try s.fm.moveItem(at: s.selected, to: previous)
-            try s.fm.createDirectory(at: s.selected, withIntermediateDirectories: false)
-            #expect(try Engine.preview(folder).first?.blockedReason != nil)
-            #expect(throws: (any Error).self) { try Engine.prepare(plan) }
-            #expect(throws: (any Error).self) { try Engine.perform(pending) }
-            #expect(throws: (any Error).self) { try Engine.recover(pending) }
-            #expect(try Data(contentsOf: s.source) == s.bytes)
-            #expect(!s.exists(s.selectedFile))
+    @Test(arguments: Collision.allCases)
+    func aNewOccupantWinsInEitherDirection(_ collision: Collision) throws {
+        let w = try Workspace(separate: true)
+        let pending = try Engine.prepare(w.preview())
+        try collision.install(at: w.output)
+        #expect(throws: RuleError.self) { try Engine.perform(pending) }
+        #expect(throws: RuleError.self) { try Engine.recover(pending) }
+        try collision.verify(at: w.output)
+        #expect(try w.read(w.input) == w.original)
+
+        try fm.removeItem(at: w.output)
+        let moved = try Engine.perform(pending)
+        try collision.install(at: w.input)
+        #expect(throws: RuleError.self) { try Engine.undo(moved) }
+        #expect(throws: RuleError.self) { try Engine.recoveredUndo(moved) }
+        try collision.verify(at: w.input)
+        #expect(try w.read(w.output) == w.original)
+
+        try fm.removeItem(at: w.input)
+        try Engine.undo(moved)
+        #expect(try w.read(w.input) == w.original)
+    }
+
+    enum Change: CaseIterable {
+        case newInode, edit, missing, symbolicLink, download
+    }
+
+    @Test(arguments: Change.allCases, [true, false])
+    func aChangedFileStopsThePendingOperation(_ change: Change, reversing: Bool) throws {
+        let w = try Workspace(separate: false)
+        let prepared = try Engine.prepare(w.preview())
+        let receipt = try reversing ? Engine.perform(prepared) : prepared
+        let file = reversing ? w.output : w.input
+        let other = reversing ? w.input : w.output
+        let parked = w.base.appending(component: "Original")
+        switch change {
+        case .newInode: try w.original.write(to: file, options: .atomic)
+        case .edit: try Data([1, 4, 1, 4]).write(to: file)
+        case .missing: try fm.removeItem(at: file)
+        case .symbolicLink:
+            try fm.moveItem(at: file, to: parked)
+            try fm.createSymbolicLink(at: file, withDestinationURL: parked)
+        case .download: try Data().write(to: file.appendingPathExtension("part"))
+        }
+        if reversing {
+            #expect(throws: RuleError.self) { try Engine.undo(receipt) }
+            #expect(throws: RuleError.self) { try Engine.recoveredUndo(receipt) }
+        } else {
+            #expect(throws: RuleError.self) { try Engine.perform(receipt) }
+            #expect(throws: RuleError.self) { try Engine.recover(receipt) }
+        }
+        #expect(!fm.fileExists(atPath: other.path))
+        if change == .symbolicLink { #expect(try w.read(parked) == w.original) }
+        if change != .missing {
+            #expect(try w.read(file) == (change == .edit ? Data([1, 4, 1, 4]) : w.original))
         }
     }
 
-    @Test func replacementDestinationBlocksUndoAndRecovery() throws {
-        try withScenario { s in
-            let folder = try s.makeExternalRule()
-            let plan = try #require(try Engine.preview(folder).first)
-            let pending = try Engine.prepare(plan)
-            let receipt = try Engine.perform(pending)
-            let previous = s.root.appending(component: "Old")
-            try s.fm.moveItem(at: s.selected, to: previous)
-            try s.fm.createSymbolicLink(at: s.selected, withDestinationURL: previous)
-            #expect(throws: (any Error).self) { try Engine.undo(receipt) }
-            #expect(throws: (any Error).self) { try Engine.recover(pending) }
-            #expect(throws: (any Error).self) { try Engine.recoveredUndo(receipt) }
-            #expect(!s.exists(s.source))
-            #expect(try Data(contentsOf: previous.appending(component: s.moved.lastPathComponent)) == s.bytes)
+    @Test(arguments: [true, false])
+    func replacingASelectedDirectoryInvalidatesEveryEarlierPlan(separate: Bool) throws {
+        let w = try Workspace(separate: separate)
+        let selection = try w.select()
+        let plan = try #require(Engine.preview(selection).first)
+        let intent = try Engine.prepare(plan)
+        let old = w.base.appending(component: "Previous")
+        try fm.moveItem(at: w.archive, to: old)
+        try fm.createDirectory(at: w.archive, withIntermediateDirectories: false)
+        if separate {
+            #expect(try Engine.preview(selection).first?.blockedReason != nil)
+        }
+        #expect(throws: RuleError.self) { try Engine.prepare(plan) }
+        #expect(throws: RuleError.self) { try Engine.perform(intent) }
+        #expect(throws: RuleError.self) { try Engine.recover(intent) }
+        #expect(try w.read(w.input) == w.original)
+        #expect(try fm.contentsOfDirectory(atPath: w.archive.path).isEmpty)
+        #expect(try fm.contentsOfDirectory(atPath: old.path).isEmpty)
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func evenALinkToTheOriginalDirectoryCannotStandInForIt(separate: Bool, replaceRoot: Bool) throws {
+        let w = try Workspace(separate: separate)
+        let intent = try Engine.prepare(w.preview())
+        let moved = try Engine.perform(intent)
+        let path = replaceRoot ? w.inbox : w.archive
+        let parked = w.base.appending(component: "Parked")
+        try fm.moveItem(at: path, to: parked)
+        try fm.createSymbolicLink(at: path, withDestinationURL: parked)
+        #expect(throws: RuleError.self) { try Engine.undo(moved) }
+        #expect(throws: RuleError.self) { try Engine.recoveredUndo(moved) }
+        #expect(throws: RuleError.self) { try Engine.recover(intent) }
+        #expect(try w.read(w.output) == w.original)
+
+        try fm.removeItem(at: path)
+        try fm.createDirectory(at: path, withIntermediateDirectories: false)
+        if replaceRoot {
+            #expect(try !moved.matches(WatchedFolder.selected(path: path.path)))
+        }
+        #expect(throws: RuleError.self) { try Engine.undo(moved) }
+        #expect(throws: RuleError.self) { try Engine.recoveredUndo(moved) }
+        #expect(try fm.contentsOfDirectory(atPath: path.path).isEmpty)
+    }
+
+    @Test func aNewChildIsPrivateAndAnExistingChildKeepsItsPermissions() throws {
+        let w = try Workspace(separate: false)
+        try fm.removeItem(at: w.archive)
+        let plan = try w.preview()
+        _ = try Engine.prepare(plan)
+        let created = try fm.attributesOfItem(atPath: w.archive.path)
+        #expect(created[.posixPermissions] as? Int == 0o700)
+
+        try fm.setAttributes([.posixPermissions: 0o750], ofItemAtPath: w.archive.path)
+        _ = try Engine.prepare(plan)
+        let reused = try fm.attributesOfItem(atPath: w.archive.path)
+        #expect(reused[.posixPermissions] as? Int == 0o750)
+    }
+
+    @Test func serializedPathsAreCheckedBeforeAnyRename() throws {
+        let w = try Workspace(separate: false)
+        let pending = try Engine.prepare(w.preview())
+        let invalid = [
+            "source": "../escaped.txt",
+            "target": "renamed.txt\u{0}tail",
+            "folder": "./Catalog",
+            "rootPath": w.inbox.path + "/../To file"
+        ]
+        for (field, path) in invalid {
+            let corrupt = try reloaded(pending, patch: [field: path])
+            #expect(throws: RuleError.self) { try Engine.perform(corrupt) }
+            #expect(throws: RuleError.self) { try Engine.recover(corrupt) }
+        }
+        let done = try Engine.perform(pending)
+        for (field, path) in invalid {
+            let corrupt = try reloaded(done, patch: [field: path])
+            #expect(throws: RuleError.self) { try Engine.undo(corrupt) }
+            #expect(throws: RuleError.self) { try Engine.recoveredUndo(corrupt) }
+        }
+        #expect(!fm.fileExists(atPath: w.base.appending(component: "escaped.txt").path))
+        #expect(try w.read(w.output) == w.original)
+    }
+
+    @Test(arguments: [true, false])
+    func folderIdentityAndBirthTimeMustBothAgree(separate: Bool) throws {
+        let w = try Workspace(separate: separate)
+        let intent = try Engine.prepare(w.preview())
+        let directory = try Directory(w.inbox.path)
+        let output = try Directory(w.archive.path)
+        func invalidStamp(_ stamp: FolderStamp) -> [String: Any] {
+            ["inode": stamp.inode, "seconds": stamp.seconds + 1, "nanos": stamp.nanos]
+        }
+        let changes: [String: Any] = [
+            "rootStamp": invalidStamp(directory.stamp),
+            "destinationStamp": invalidStamp(output.stamp),
+            "rootID": ["device": directory.identity.device, "inode": output.identity.inode],
+            "destinationID": ["device": output.identity.device, "inode": directory.identity.inode]
+        ]
+        for (field, value) in changes {
+            let wrong = try reloaded(intent, patch: [field: value])
+            #expect(throws: RuleError.self) { try Engine.perform(wrong) }
+        }
+        let moved = try Engine.perform(intent)
+        for (field, value) in changes {
+            let pending = try reloaded(intent, patch: [field: value])
+            let done = try reloaded(moved, patch: [field: value])
+            #expect(throws: RuleError.self) { try Engine.recover(pending) }
+            #expect(throws: RuleError.self) { try Engine.undo(done) }
+            #expect(throws: RuleError.self) { try Engine.recoveredUndo(done) }
+        }
+        #expect(try w.read(w.output) == w.original)
+        #expect(!fm.fileExists(atPath: w.input.path))
+    }
+
+    @Test func anUnverifiedMoveGrantsNoRestoreAuthority() throws {
+        let w = try Workspace(separate: true)
+        let done = try Engine.perform(Engine.prepare(w.preview()))
+        let unknown = try reloaded(done, patch: ["state": ["moved": [String: Any]()]])
+        #expect(!unknown.canUndo)
+        #expect(throws: RuleError.self) { try Engine.undo(unknown) }
+        #expect(throws: RuleError.self) { try Engine.recoveredUndo(unknown) }
+        #expect(try w.read(w.output) == w.original)
+    }
+}
+
+@Suite struct StoreSQLiteTests {
+    private func withDatabase(_ test: (StoreDatabase) throws -> Void) throws {
+        let directory = fm.temporaryDirectory.appending(component: UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: directory) }
+        let path = try #require(realpath(directory.path, nil))
+        defer { free(path) }
+        let file = URL(filePath: String(cString: path)).appending(component: "scratch.sqlite")
+        try test(StoreDatabase(url: file))
+    }
+
+    @Test func deferredConstraintErrorAtCommitReleasesTheTransaction() throws {
+        try withDatabase { db in
+            try db.execute("PRAGMA foreign_keys = ON")
+            try db.execute("CREATE TABLE owners (id INTEGER PRIMARY KEY)")
+            try db.execute("CREATE TABLE files (owner REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED)")
+            do {
+                try db.transaction {
+                    try db.execute("INSERT INTO files VALUES (9)")
+                    #expect(try db.scalar("SELECT COUNT(*) FROM files") == 1)
+                }
+                Issue.record("The deferred constraint should prevent commit")
+            } catch is StorageError {}
+            #expect(try db.scalar("SELECT COUNT(*) FROM files") == 0)
+            try db.transaction {
+                try db.execute("INSERT INTO owners VALUES (9)")
+                try db.execute("INSERT INTO files VALUES (9)")
+            }
+            #expect(try db.scalar("SELECT owner FROM files") == 9)
         }
     }
 
-    @Test func existingFileAndSameFolderCannotBeTargets() throws {
-        try withScenario { s in
-            var folder = try s.makeExternalRule()
-            let plan = try #require(try Engine.preview(folder).first)
-            let pending = try Engine.prepare(plan)
-            try Data("unchanged".utf8).write(to: s.selectedFile)
-            #expect(try Engine.preview(folder).first?.blockedReason != nil)
-            #expect(throws: (any Error).self) { try Engine.prepare(plan) }
-            #expect(throws: (any Error).self) { try Engine.perform(pending) }
-            #expect(try String(contentsOf: s.selectedFile, encoding: .utf8) == "unchanged")
-            folder.rules[0].externalDestination = try Destination.selected(path: s.inbox.path)
-            #expect(try Engine.preview(folder).first?.blockedReason != nil)
-            #expect(try Data(contentsOf: s.source) == s.bytes)
-        }
-    }
-
-    @Test func backupCannotAuthorizeAnUnselectedPath() throws {
-        try withScenario { s in
-            var folder = try s.makeExternalRule()
-            let prior = try #require(folder.rules[0].externalDestination)
-            let neverChosen = s.root.appending(component: "Never chosen")
-            folder.rules[0].externalDestination = Destination(path: neverChosen.path, stamp: prior.stamp)
-            var config = Configuration()
-            config.folders = [folder]
-            let backup = try Backup.decode(Backup(config).encoded())
-            var imported = try #require(backup.rules(forIndex: 0).first)
-            #expect(imported.externalDestination == nil)
-            #expect(imported.needsDestination == true)
-            try Engine.validate(imported)
-            imported.enabled = true
-            #expect(throws: (any Error).self) { try Engine.validate(imported) }
-            #expect(!s.exists(neverChosen))
-            #expect(try Data(contentsOf: s.source) == s.bytes)
+    @Test func blobBindingsAndFetchedBytesAreIndependentAcrossRows() throws {
+        try withDatabase { db in
+            try db.execute("CREATE TABLE batch (value BLOB NOT NULL UNIQUE)")
+            let write = try SQLiteStatement(db.handle, "INSERT INTO batch VALUES (?)")
+            let bytes = Data([0, 48, 0, 255])
+            try write.run(bytes)
+            #expect(throws: StorageError.self) { try write.run(bytes) }
+            try write.run(Data())
+            let read = try SQLiteStatement(db.handle, "SELECT value, NULL FROM batch ORDER BY rowid")
+            try #require(try read.step())
+            let saved = try read.data()
+            #expect(throws: StorageError.self) { try read.data(column: 1) }
+            try #require(try read.step())
+            #expect(try read.data().isEmpty)
+            #expect(try !read.step())
+            #expect(saved == bytes)
         }
     }
 }

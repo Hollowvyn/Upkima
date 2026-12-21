@@ -1,6 +1,6 @@
 # Folder Rules
 
-Folder Rules is a personal macOS menu-bar utility based on [Forel](https://github.com/lab421/forel). Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
+Folder Rules is a macOS menu-bar app that organizes files on your Mac. Choose folders, preview rules, automatically organize new arrivals or clean up older files, and undo individual moves or a batch. File organization works offline. Closing the window leaves the watcher running. Quit from the folder icon in the menu bar.
 
 [Installation](#installation) · [First run](#first-run) · [Comparison with Hazel 6](HAZEL-6.md) · [Milestones](https://github.com/tobiolutimehin/FolderRules/milestones) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
@@ -21,7 +21,7 @@ brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRule
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
-Open **Folder Rules** from Applications. For future updates, quit the app, run the following commands and reopen it. Homebrew manages these updates separately from the optional in-app Forel release check.
+Open **Folder Rules** from Applications. For future updates, quit the app, run the following commands and reopen it. The optional in-app check tells you when a release is available. Homebrew handles installation.
 
 ```sh
 brew update
@@ -143,22 +143,22 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB. Configurations using Protect, keep-newest limits or Trash use backup format 2. Simpler backups remain compatible with format 1.
 3. To preserve history as well, quit and back up the entire application support directory with the original login Keychain using an encrypted Mac backup. Restore both together while the app is closed. A copied database alone cannot be opened without the original key. If the key is lost, preserve the old database separately before starting fresh and importing a JSON backup.
 
-## Update checks and environment
+## Update checks
 
 Checks are off by default. Opting in performs an immediate check and another at each launch. **Check Now** is available while enabled. The app makes a credential-free HTTPS request to [GitHub’s latest release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives ordinary network request metadata. No folder information is sent. The app compares numeric three-part release tags with an optional leading v. It never downloads or installs an update.
 
-The [Homebrew tap and DMG releases](DISTRIBUTION.md) distribute Folder Rules updates independently. By default the in-app check follows **Forel source** releases against the upstream 1.3.0 baseline. Those releases are for reviewing upstream changes. To check your own Folder Rules builds instead, copy **.env.example** to **.env**, set **PUBLIC_RELEASE_REPO=owner/repository** to your public release repository, and rebuild. The comparison then uses the app bundle version. The script reads only that public identifier as data. Keep any local development secrets in the ignored **.env** and never put credentials in the repository name, examples or source.
+Folder Rules checks the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest) against the version of the installed app. The same repository supplies the [Homebrew tap and DMG releases](DISTRIBUTION.md). Source builds use the same update channel. A development executable without app metadata shows the latest released version only.
 
 ## Architecture and tests
 
 | Component | Responsibility |
 | --- | --- |
 | Sources/RuleCore/Engine.swift | Shared first-match planner, immutable previews and metadata checks |
-| Conditions.swift, RenameTemplate.swift, DraftPreview.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
+| Conditions.swift, RenameTemplate.swift, RuleSample.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
 | UndoSafety.swift | Verified move receipts, exclusive moves, reversal and interruption recovery |
 | FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift, TimeEvaluation.swift | Native FSEvents, settling, time-based reevaluation, ranking and catch-up |
 | Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
-| Backup.swift, Models.swift, RuleTemplate.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
+| Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
 | Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
 | Workspace.swift | Main-actor ownership of the store and UI, serialized work, off-main planning and file operations |
 | Packaging | App metadata, original icon and its SwiftUI source |
@@ -179,11 +179,11 @@ Trash tests use a temporary stand-in by default. To also exercise the actual mac
 If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#homebrew) for the app bundle and tap after completing step 1.
 
 1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Folder Rules from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
-2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its ignored **.build**, **.swiftpm** and **.env**. Keep or remove any separately saved JSON files yourself.
+2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
 3. Remove **~/Library/Application Support/Folder Rules/**, including SQLite sidecars. If present, remove **~/Library/Preferences/local.FolderRules.app.plist**, **~/Library/Caches/local.FolderRules.app/** and **~/Library/Saved Application State/local.FolderRules.app.savedState/**.
 4. In Keychain Access, find **Folder Rules database key** in the login keychain. Verify service **local.FolderRules.storage** and account **database-key-v1** before deleting it. Deleting this key makes remaining encrypted backups unreadable without a separately backed-up key.
 5. The app installs no helper or launch daemon. Previously moved files and created subfolders stay in place. Items already sent to Trash stay there until restored or emptied. Review them in Finder before deleting anything.
 
-## License and origin
+## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). This independent build adapts [Forel at a9c4ce6](https://github.com/lab421/forel/tree/a9c4ce6211cde6327ee44fb15ade52d4d44c1a8c), copyright 2026 Lab421. Adapted files retain notices and modification dates. The adaptations cover FSEvents and settling, identity and catch-up checks, transfer readiness, system-file filtering, SQLite statements, undo safety, conditions, rename token handling, the editor preview, onboarding templates, relative date evaluation and their tests. Reference implementations include Forel’s WatcherCoordinator, UndoSafety, ConditionEvaluator, ActionExecutor, RenamePatternTokens, RuleMatchPreview and RuleEditorView. The related issues link to pinned upstream sources and test cases. The command window, icon, focused move engine, local data model and application are independent of Forel’s branding, database and licensing service. This project is unaffiliated with Lab421.
+Folder Rules is distributed under [GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/FolderRules/tags).

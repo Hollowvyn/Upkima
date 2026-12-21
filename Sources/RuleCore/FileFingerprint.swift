@@ -1,80 +1,79 @@
-// Forel - A native macOS file-automation app
-// Copyright (C) 2026  Lab421
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-// Modified for Folder Rules, 2026-12-19. Reuse the engine’s descriptor-based
-// file snapshots and readiness checks, and pin the root identity per session.
-// Adapt Forel’s fingerprint and cached path comparison for exclusions only.
-
 import Foundation
 
-/// A replaced or remounted folder needs an explicit new session. Never treat
-/// the entire contents of its replacement as new arrivals.
+/// Reopen by path for every scan so replacing a folder cannot silently
+/// redirect the watch to a different directory.
 struct WatchRoot: Sendable {
+    let stamp: FolderStamp
     private let path: String
     private let identity: Identity
-    let stamp: FolderStamp
 
     init(folder: WatchedFolder) throws {
-        let directory = try Directory(folder.path, expected: folder.selection)
-        self.path = folder.path
-        self.identity = directory.identity
-        self.stamp = directory.stamp
+        path = folder.path
+        let chosen = try Directory(path, expected: folder.selection)
+        stamp = chosen.stamp
+        identity = chosen.identity
     }
 
-    private func reopen() throws -> Directory {
-        let directory = try Directory(path, expected: stamp)
-        guard directory.identity == identity else { throw WatchFailure.inaccessible }
-        return directory
+    private func open() throws -> Directory {
+        let dir = try Directory(path, expected: stamp)
+        guard dir.identity == identity else { throw WatchFailure.inaccessible }
+        return dir
     }
 
     func current(_ name: String, includeBusy: Bool = false) throws -> Snapshot? {
-        try reopen().readyFile(name, includeBusy: includeBusy)
+        try open().readyFile(name, includeBusy: includeBusy)
+    }
+
+    func verifies(_ plan: Plan) throws -> Bool {
+        let dir = try open()
+        guard plan.root == dir.identity,
+              try dir.readyFile(plan.source.lastPathComponent) == plan.original else { return false }
+        for (name, expected) in plan.retained {
+            if try dir.readyFile(name) != expected { return false }
+        }
+        return true
+    }
+
+    struct Inventory: Sendable {
+        let present: Set<String>
+        let ready: [String: Snapshot]
     }
 
     func snapshot() throws -> [String: Snapshot] {
-        let folder = try reopen()
-        var files = [String: Snapshot]()
-        for name in try folder.list() {
-            files[name] = try folder.readyFile(name)
+        try inventory().ready
+    }
+
+    func inventory() throws -> Inventory {
+        let dir = try open()
+        let children = try dir.list()
+        var files: [String: Snapshot] = [:]
+        files.reserveCapacity(children.count)
+        for name in children {
+            try Task.checkCancellation()
+            if let file = try dir.readyFile(name) {
+                files[name] = file
+            }
         }
-        return files
+        _ = try open()
+        return Inventory(present: Set(children), ready: files)
     }
 }
 
 extension Snapshot {
-    /// A device number may change across mounts. The selected folder itself
-    /// is verified before this comparison, so compare inode and birth time.
     func sameFile(as other: Snapshot) -> Bool {
         identity.inode == other.identity.inode && birth == other.birth
     }
 
-    /// As in Forel's FileFingerprint, an attribute change alone (e.g. a
-    /// Finder tag) shouldn't cause a failed move to run again.
     func unchanged(as other: Snapshot) -> Bool {
-        sameFile(as: other) && size == other.size && modified == other.modified
+        sameFile(as: other) && size == other.size && modified == other.modified && changed == other.changed
     }
 }
 
-/// Save names only for files involved in an undo or failed move. The separate
-/// baseline contains digests only. An exclusion doesn't affect manual runs.
 public struct WatchExclusion: Codable, Sendable, Equatable {
     public let folderID: UUID
     public let filename: String
     public let restored: Bool
-    private let fingerprint: Snapshot
+    let fingerprint: Snapshot
 
     init(folderID: UUID, filename: String, restored: Bool, fingerprint: Snapshot) {
         self.folderID = folderID
@@ -85,19 +84,19 @@ public struct WatchExclusion: Codable, Sendable, Equatable {
 
     public static func capture(_ folder: WatchedFolder, filename: String,
                                restored: Bool = true) throws -> WatchExclusion? {
-        let directory = try Directory(folder.path, expected: folder.selection)
-        guard let item = try directory.readyFile(filename, includeBusy: true) else { return nil }
-        return WatchExclusion(folderID: folder.id, filename: filename, restored: restored, fingerprint: item)
+        let root = try WatchRoot(folder: folder)
+        guard let file = try root.current(filename, includeBusy: true) else { return nil }
+        return Self(folderID: folder.id, filename: filename, restored: restored, fingerprint: file)
     }
 
     public func isCurrent(in folder: WatchedFolder) throws -> Bool {
-        guard folderID == folder.id else { return false }
-        let directory = try Directory(folder.path, expected: folder.selection)
-        guard let item = try directory.readyFile(filename, includeBusy: true) else { return false }
-        return matches(item)
+        guard folder.id == folderID else { return false }
+        return try WatchRoot(folder: folder).current(filename, includeBusy: true).map(matches) ?? false
     }
 
     func matches(_ item: Snapshot) -> Bool {
-        restored ? fingerprint.sameFile(as: item) : fingerprint.unchanged(as: item)
+        // Edits to an undone file preserve the user's choice. Edits to a
+        // failed file allow a retry as soon as the new version settles.
+        restored ? item.sameFile(as: fingerprint) : item.unchanged(as: fingerprint)
     }
 }

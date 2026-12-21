@@ -1,185 +1,164 @@
-// Forel - A native macOS file-automation app
-// Copyright (C) 2026  Lab421
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-// Modified for Folder Rules, 2026-12-19. Adapted from Forel's
-// RenamePatternTokensTests.swift and RenameTokenTests.swift. Resolve dates
-// from modification time and reject unknown or missing substitutions.
-
 import Foundation
 import Testing
 @testable import RuleCore
 
 @Suite struct RenameTemplateTests {
-    private func modificationDate(month: Int = 3) throws -> Date {
+    private func localDate(month: Int = 2, day: Int = 9) throws -> Date {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        let parts = DateComponents(year: 2026, month: month, day: 7, hour: 8, minute: 30)
-        return try #require(calendar.date(from: parts))
+        let components = DateComponents(year: 2024, month: month, day: day, hour: 23, minute: 6, second: 47)
+        return try #require(calendar.date(from: components))
     }
 
-    @Test func everyTokenHasAnEditorButtonAndRenders() throws {
-        let tokens = RenamePatternTokens.groups.flatMap(\.tokens)
-        #expect(tokens.map(\.placeholder).sorted() == [
-            "{date_modified}", "{day}", "{extension}", "{hour}", "{kind}",
-            "{minute}", "{month}", "{name}", "{quarter}", "{year}"
-        ])
-        for token in tokens {
-            #expect(!token.label.isEmpty)
-            let pattern = RenamePatternTokens.inserting(token.placeholder, into: "")
+    @Test func menuTokensProduceSpecificValuesForALeapDayRecording() throws {
+        let date = try localDate(day: 29)
+        let menu = RenamePatternTokens.groups.flatMap(\.tokens)
+        let outputs = [
+            "{name}": "Take.007", "{kind}": "Audio", "{extension}": "Take.007",
+            "{date_modified}": "2024-02-29", "{year}": "2024", "{month}": "02",
+            "{day}": "29", "{hour}": "23", "{minute}": "06", "{quarter}": "1"
+        ]
+        #expect(menu.count == outputs.count)
+        #expect(Set(menu.map(\.placeholder)) == Set(outputs.keys))
+        for item in menu {
+            let pattern = RenamePatternTokens.inserting(item.placeholder, into: "")
             try RenameTemplate.validate(pattern)
-            let output = try RenameTemplate.render(pattern, filename: "scan.pdf", modified: modificationDate())
-            #expect(!output.contains("{"))
+            let actual = try RenameTemplate.render(pattern, filename: "Take.007.WaV", modified: date)
+            let expected = try #require(outputs[item.placeholder])
+            #expect(actual == expected + ".WaV")
         }
     }
 
-    @Test(arguments: [
-        ("", "{year}", "{year}"),
-        ("{name}", "{year}", "{name}-{year}"),
-        ("Invoice ", "{year}", "Invoice-{year}"),
-        ("{year}-", "{month}", "{year}-{month}"),
-        ("{name}", "{extension}", "{name}.{extension}"),
-        ("{name}.", "{extension}", "{name}.{extension}"),
-        ("{name}.{extension}", "{year}", "{name}-{year}.{extension}"),
-        ("{name}.{extension}", "{extension}", "{name}.{extension}")
-    ])
-    func insertingAddsASeparator(pattern: String, token: String, expected: String) {
-        #expect(RenamePatternTokens.inserting(token, into: pattern) == expected)
+    @Test func quarterAndDateAreLocalToTheFile() throws {
+        for month in 1...12 {
+            let stamp = try localDate(month: month)
+            let result = try RenameTemplate.render("Q{quarter}-{day}-{hour}{minute}", filename: "x.txt", modified: stamp)
+            let quarter = "111222333444".map(String.init)[month - 1]
+            #expect(result == "Q\(quarter)-09-2306.txt")
+        }
     }
 
-    @Test(arguments: [
-        ("{year}-{month}-{day} {name}", "2026-03-07 scan.PDF"),
-        ("{name} {hour}h{minute}", "scan 08h30.PDF"),
-        ("{year} - Q{quarter} - {name}", "2026 - Q1 - scan.PDF"),
-        ("{kind} {name}.{extension}", "PDF scan.PDF"),
-        ("{date_modified} {name}", "2026-03-07 scan.PDF")
-    ])
-    func dateAndKindTokensResolve(pattern: String, expected: String) throws {
-        #expect(try RenameTemplate.render(pattern, filename: "scan.PDF", modified: modificationDate()) == expected)
+    @Test func insertionKeepsTheExtensionLastAndRespectsTypedSeparators() {
+        let samples = [
+            ("", "{extension}", "{name}.{extension}"),
+            ("  Team  ", "{year}", "Team-{year}"),
+            ("{name}_", "{month}", "{name}_{month}"),
+            ("{name}.", "{day}", "{name}.{day}"),
+            ("{name}.", "{extension}", "{name}.{extension}"),
+            ("{name}-", "{kind}", "{name}-{kind}"),
+            ("{year}.{extension}", "{month}", "{year}-{month}.{extension}"),
+            ("{name}.{extension}", "{extension}", "{name}.{extension}"),
+            ("Set .{extension}", "{name}", "Set {name}.{extension}")
+        ]
+        for (original, added, expected) in samples {
+            #expect(RenamePatternTokens.inserting(added, into: original) == expected)
+        }
     }
 
-    @Test(arguments: [(1, "1"), (4, "2"), (9, "3"), (12, "4")])
-    func quarterFollowsTheModificationMonth(month: Int, quarter: String) throws {
-        let output = try RenameTemplate.render("Q{quarter}", filename: "scan.pdf", modified: modificationDate(month: month))
-        #expect(output == "Q\(quarter).pdf")
+    @Test func interpolatedTextIsNeverReadAsMoreTemplateSyntax() throws {
+        let file = "Draft.{year}-{missing}-{name}.{extension}.txt"
+        let result = try RenameTemplate.render("{name}_{kind}_{name}", filename: file, modified: localDate())
+        let stem = "Draft.{year}-{missing}-{name}.{extension}"
+        #expect(result == stem + "_Text_" + stem + ".txt")
     }
 
-    @Test func tokensInTheFileNameAreKeptLiterally() throws {
-        let name = "draft {year}.{extension} $(echo) {{kind}}.txt"
-        let output = try RenameTemplate.render("{year} {name}", filename: name, modified: modificationDate())
-        #expect(output == "2026 " + name)
+    @Test func stemNormalizationDoesNotRewriteExtensionBytes() throws {
+        let file = "Cafe\u{301}.ne\u{301}w"
+        let expected = "Café-2024.ne\u{301}w"
+        for pattern in ["{name}-{year}", "{name}-{year}.{extension}"] {
+            let target = try RenameTemplate.render(pattern, filename: file, modified: localDate())
+            #expect(Array(target.utf8) == Array(expected.utf8))
+        }
+        #expect(!RenameTemplate.keepsExtension(of: "A.TXT", in: "B.txt"))
+        #expect(!RenameTemplate.keepsExtension(of: "LICENSE", in: "B.txt"))
     }
 
-    @Test func generatedStemIsNFCAndOriginalExtensionIsPreserved() throws {
-        let name = "Cafe\u{301}.final.PDF"
-        let output = try RenameTemplate.render("Re\u{301}sume\u{301}-{name}", filename: name, modified: modificationDate())
-        #expect(output.utf8.elementsEqual("Résumé-Café.final.PDF".utf8))
+    @Test func sourceAndPatternBothHaveToBeSafe() {
+        let patterns = [
+            "", ".", " ../x", ".{name}", "a/b", "a\\b", "x:y", "{name}\n", "{name} ", " .{extension}",
+            "{", "a}", "a{}b", "{year", "}}", "{{name}}", "{capture:1}", "{0}", "{unknown}",
+            "{extension}", "{extension}.txt", "a{extension}", "a..{extension}", "a.{extension}.{extension}",
+            "a.{extension}-{kind}", "x.", "{name}.part", "a\u{0}b", String(repeating: "é", count: 128)
+        ]
+        for pattern in patterns {
+            #expect(throws: RuleError.self) { try RenameTemplate.validate(pattern) }
+            #expect(throws: RuleError.self) {
+                try RenameTemplate.render(pattern, filename: "File.txt", modified: .now)
+            }
+        }
+        for source in ["", ".hidden", "dir/file.txt", "x:photo.png", "x.part"] {
+            #expect(throws: RuleError.self) {
+                try RenameTemplate.render("replacement", filename: source, modified: .now)
+            }
+        }
     }
 
-    @Test(arguments: [
-        "", " ", " leading", "trailing ", "trailing.", "{name}/{kind}", "..\\{year}", ".{name}", "{name}:bad",
-        "{name}\0", "{name}\n", "{capture1}", "{capture:1}", "{unknown}", "{{year}}", "name}", "{name", "{}",
-        "{name}{extension}", "{extension}.{name}", ".{extension}", "{name}.{extension}.{extension}",
-        String(repeating: "X", count: 256)
-    ])
-    func invalidPatternsAndMissingCapturesAreRejected(pattern: String) {
-        #expect(throws: RuleError.self) { try RenameTemplate.validate(pattern) }
+    @Test func aMissingFieldOrNewExtensionBlocksOnlyThatRendering() throws {
+        let stamp = try localDate()
+        let pattern = "{year}-{name}"
+        #expect(try RenameTemplate.render(pattern, filename: "LICENSE", modified: stamp) == "2024-LICENSE")
+        for (template, file) in [("{kind}", "a.opaque"), ("{name}.{extension}", "LICENSE"), ("new.txt", "LICENSE")] {
+            try RenameTemplate.validate(template)
+            #expect(throws: RuleError.self) { try RenameTemplate.render(template, filename: file, modified: stamp) }
+        }
+        #expect(try RenameTemplate.render("new.txt", filename: "a.PDF", modified: stamp) == "new.txt.PDF")
     }
 
-    @Test(arguments: [
-        ("{kind}", "document.unknown"), ("{name}.{extension}", "README"), ("{name}.txt", "README"),
-        ("{name}", "../escape.pdf"), ("{name}", "bad:name.pdf"), ("{name}", ".hidden")
-    ])
-    func unsafeOrEmptyValuesBlockTheMove(pattern: String, filename: String) {
+    @Test func outputLengthUsesUTF8AfterExpansion() throws {
+        let filename = String(repeating: "ø", count: 124) + ".PNG"
+        let exact = try RenameTemplate.render("OK-{name}", filename: filename, modified: .now)
+        #expect(exact.utf8.count == 255)
         #expect(throws: RuleError.self) {
-            try RenameTemplate.render(pattern, filename: filename, modified: modificationDate())
+            try RenameTemplate.render("YES-{name}", filename: filename, modified: .now)
         }
     }
 
-    @Test func extensionlessNamesStayExtensionless() throws {
-        let output = try RenameTemplate.render("{year}-{name}", filename: "README", modified: modificationDate())
-        #expect(output == "2026-README")
+    @Test func mutuallyExclusiveRenameStylesAreRejectedWhenSaving() {
+        var mixed = Rule(name: "Tax", extensions: ["pdf"], destination: "Tax", prefix: "Filed ")
+        mixed.renamePattern = "{year} {name}"
+        #expect(throws: RuleError.self) { try Engine.validate(mixed) }
     }
 
-    @Test func lengthIncludesExpandedNameAndExtensionInUTF8Bytes() throws {
-        let filename = String(repeating: "é", count: 125) + ".pdf"
-        let output = try RenameTemplate.render("x{name}", filename: filename, modified: modificationDate())
-        #expect(output.utf8.count == 255)
-        #expect(throws: RuleError.self) {
-            try RenameTemplate.render("xx{name}", filename: filename, modified: modificationDate())
+    @Test @MainActor func journalAndUndoFollowTheSamePlanAsTheEditorAndAutomaticRun() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appending(component: UUID().uuidString)
+        let inbox = root.appending(component: "Inbox")
+        try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let stamp = try localDate(month: 10)
+        for name in ["A.csv", "B.csv", "C.unknown"] {
+            let source = inbox.appending(component: name)
+            try Data(name.utf8).write(to: source)
+            try manager.setAttributes([.modificationDate: stamp], ofItemAtPath: source.path)
         }
-    }
-}
-
-extension RenameTemplateTests {
-    @Test func previewWatcherAndJournalUseTheSameNameAndUndoRestoresTheOriginal() throws {
-        let fm = FileManager.default
-        let inbox = fm.temporaryDirectory.appending(component: UUID().uuidString)
-        try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: inbox) }
-        let source = inbox.appending(component: "Invoice {year}.PDF")
-        let bytes = Data("hello".utf8)
-        try bytes.write(to: source)
-        try fm.setAttributes([.modificationDate: modificationDate()], ofItemAtPath: source.path)
+        var rule = Rule(name: "Monthly", extensions: ["csv", "unknown"], destination: "Reports")
+        rule.renamePattern = "{month}-{kind}"
         var folder = try WatchedFolder.selected(path: inbox.path)
-        var rule = Rule(name: "Invoices", extensions: ["pdf"], destination: "Archive")
-        rule.renamePattern = "{date_modified} Q{quarter} {kind} {name}.{extension}"
         folder.rules = [rule]
-        let plan = try #require(try Engine.preview(folder).first)
-        let watcher = try #require(try Engine.preview(folder, only: [source.lastPathComponent]).first)
-        #expect(plan == watcher)
+        var config = Configuration()
+        config.folders = [folder]
+        let store = try Store(directory: root, testing: true)
+        try store.save(config)
+
+        let review = try Engine.preview(folder)
+        #expect(review.filter { $0.blockedReason != nil }.map(\.source.lastPathComponent) == ["B.csv", "C.unknown"])
+        let arrivals = try Engine.preview(folder, only: ["A.csv", "B.csv", "C.unknown"])
+        #expect(arrivals == review)
+        let plan = try #require(arrivals.first)
         #expect(plan.blockedReason == nil)
-        #expect(plan.displayDestination == "Archive/2026-03-07 Q1 PDF Invoice {year}.PDF")
-        #expect(!fm.fileExists(atPath: plan.destination.path))
-        let prepared = try Engine.prepare(watcher)
-        let receipt = try Engine.perform(prepared)
-        #expect(receipt.destination == plan.displayDestination)
-        #expect(try Engine.recover(prepared) == receipt)
-        #expect(try Data(contentsOf: plan.destination) == bytes)
-        try Engine.undo(receipt)
-        #expect(try Engine.recoveredUndo(receipt))
-        #expect(try Data(contentsOf: source) == bytes)
-        #expect(!fm.fileExists(atPath: plan.destination.path))
-    }
+        #expect(plan.displayDestination == "Reports/10-Spreadsheet.csv")
+        #expect(!manager.fileExists(atPath: plan.destination.deletingLastPathComponent().path))
 
-    @Test func missingMetadataAndCollisionsAreBlockedIndividually() throws {
-        let fm = FileManager.default
-        let inbox = fm.temporaryDirectory.appending(component: UUID().uuidString)
-        try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: inbox) }
-        for name in ["a.pdf", "b.pdf", "c.unknown"] {
-            try Data(name.utf8).write(to: inbox.appending(component: name))
+        let entry = try await store.move(plan, in: folder, batchID: UUID(), automatic: true)
+        #expect(entry.error == nil)
+        #expect(entry.destination == plan.displayDestination)
+        #expect(try Data(contentsOf: plan.destination) == Data("A.csv".utf8))
+        #expect(try store.history().first == entry)
+        let restored = try await store.undo(entry.id, in: folder)
+        #expect(restored.undoneAt != nil)
+        #expect(!manager.fileExists(atPath: plan.destination.path))
+        for name in ["A.csv", "B.csv", "C.unknown"] {
+            #expect(try Data(contentsOf: inbox.appending(component: name)) == Data(name.utf8))
         }
-        var folder = try WatchedFolder.selected(path: inbox.path)
-        var rule = Rule(name: "By kind", extensions: ["pdf", "unknown"], destination: "Archive")
-        rule.renamePattern = "{kind}"
-        folder.rules = [rule]
-        let plans = try Engine.preview(folder)
-        #expect(plans.count == 3)
-        #expect(plans.filter { $0.blockedReason == nil }.map(\.displayDestination) == ["Archive/PDF.pdf"])
-        #expect(plans.filter { $0.blockedReason != nil }.map(\.source.lastPathComponent) == ["b.pdf", "c.unknown"])
-        for plan in plans where plan.blockedReason != nil {
-            #expect(throws: RuleError.self) { try Engine.prepare(plan) }
-            #expect(fm.fileExists(atPath: plan.source.path))
-        }
-        #expect(!fm.fileExists(atPath: inbox.appending(component: "Archive").path))
-    }
-
-    @Test func mixedPrefixAndTemplateIsRejected() {
-        var rule = Rule(name: "Invoices", extensions: ["pdf"], destination: "Archive", prefix: "paid-")
-        rule.renamePattern = "{name}"
-        #expect(throws: RuleError.self) { try Engine.validate(rule) }
     }
 }

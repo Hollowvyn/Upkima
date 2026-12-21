@@ -7,20 +7,6 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--package" && "$1" != "--dmg" && "$1" !
     exit 2
 fi
 
-# Never source .env as shell code or include it in the bundle.
-repo=""
-if [[ -f .env ]]; then
-    repo="$(sed -n 's/^PUBLIC_RELEASE_REPO=//p' .env)"
-fi
-if [[ -n "$repo" && ! "$repo" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
-    echo "Use owner/repository for PUBLIC_RELEASE_REPO in .env or leave it empty." >&2
-    exit 1
-fi
-if [[ "${1:-}" == "--stage-release" && -n "$repo" ]]; then
-    echo "Clear PUBLIC_RELEASE_REPO before staging a Homebrew release." >&2
-    exit 1
-fi
-
 swift build -c release --product FolderRules
 bin="$(swift build -c release --show-bin-path)"
 app="$PWD/Folder Rules.app"
@@ -33,7 +19,6 @@ mkdir -p "$bundle/Contents/"{MacOS,Resources}
 cp -X "$bin/FolderRules" "$bundle/Contents/MacOS/"
 cp -X Packaging/FolderRules.icns LICENSE "$bundle/Contents/Resources/"
 cp -X Packaging/Info.plist "$bundle/Contents/"
-plutil -replace PublicReleaseRepository -string "$repo" "$bundle/Contents/Info.plist"
 # Strip signing-incompatible metadata only on this newly assembled copy.
 xattr -dr com.apple.FinderInfo "$bundle" 2>/dev/null || true
 xattr -dr com.apple.ResourceFork "$bundle" 2>/dev/null || true

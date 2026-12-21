@@ -1,121 +1,105 @@
-// Forel - A native macOS file-automation app
-// Copyright (C) 2026  Lab421
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-// Adapted from Forel's ActionExecutor.swift date and rename substitutions,
-// 2026-12-19. Use one supplied modification date and a single parsing pass.
-// Inserted filenames are literal values and are never parsed as templates.
-
 import Foundation
 
 public enum RenameTemplate {
-    private enum Part {
-        case literal(String)
-        case token(String)
-    }
-
     public static func validate(_ pattern: String) throws {
-        _ = try parse(pattern)
-    }
-
-    private static func parse(_ pattern: String) throws -> [Part] {
-        let suffix = RenamePatternTokens.suffix
-        let body = pattern.hasSuffix(suffix) ? String(pattern.dropLast(suffix.count)) : pattern
-        guard pattern.utf8.count <= 255, Engine.safeName(body), !body.hasSuffix(".") else {
-            throw RuleError("Use a visible filename template of up to 255 bytes, without path separators or a final dot.")
-        }
-        var parts: [Part] = []
-        var buffer = ""
-        var insideToken = false
-        let bracesError = RuleError("Surround each filename token with one pair of braces.")
-        for scalar in body.unicodeScalars {
-            switch scalar {
-            case "{":
-                guard !insideToken else { throw bracesError }
-                if !buffer.isEmpty { parts.append(.literal(buffer)) }
-                insideToken = true
-                buffer = "{"
-            case "}":
-                guard insideToken else { throw bracesError }
-                buffer += "}"
-                guard buffer != "{extension}" else {
-                    throw RuleError("The extension is kept automatically. Use .{extension} only at the end.")
-                }
-                guard RenamePatternTokens.placeholders.contains(buffer) else {
-                    throw RuleError("Unknown token \(buffer). Choose a token from the menu.")
-                }
-                parts.append(.token(buffer))
-                insideToken = false
-                buffer = ""
-            default:
-                buffer.unicodeScalars.append(scalar)
-            }
-        }
-        guard !insideToken else { throw bracesError }
-        if !buffer.isEmpty { parts.append(.literal(buffer)) }
-        return parts
+        _ = try expand(pattern) { $0.rawValue }
     }
 
     static func keepsExtension(of filename: String, in target: String) -> Bool {
-        (filename as NSString).pathExtension == (target as NSString).pathExtension
+        let expected = (filename as NSString).pathExtension
+        let actual = (target as NSString).pathExtension
+        return expected.utf8.elementsEqual(actual.utf8)
     }
 
     public static func render(_ pattern: String, filename: String, modified: Date) throws -> String {
-        let parts = try parse(pattern)
-        guard Engine.safeName(filename) else { throw RuleError("The source filename is unsafe.") }
-        let ext = (filename as NSString).pathExtension
-        if ext.isEmpty && pattern.hasSuffix(RenamePatternTokens.suffix) {
-            throw RuleError("This file has no extension. Omit .{extension} in the template.")
+        guard Engine.safeName(filename) else {
+            throw RuleError("Choose a visible file with a valid name.")
         }
-        var values = try dateValues(modified)
-        values["{name}"] = (filename as NSString).deletingPathExtension
-        values["{kind}"] = Conditions.Kind.detect(filename)?.rawValue
-        var output = ""
-        for part in parts {
-            switch part {
-            case .literal(let text): output += text
-            case .token(let token):
-                guard let value = values[token], !value.isEmpty else {
-                    throw RuleError("This file has no value for \(token). Choose another token.")
+        let original = filename as NSString
+        let ext = original.pathExtension
+        lazy var local = Calendar(identifier: .gregorian).dateComponents(in: .current, from: modified)
+
+        let base = try expand(pattern) { field in
+            switch field {
+            case .name:
+                return ext.isEmpty ? filename : original.deletingPathExtension
+            case .fileExtension:
+                guard !ext.isEmpty else {
+                    throw RuleError("Remove .{extension} to include files without an extension.")
                 }
-                output += value
+                return ""
+            case .kind:
+                guard let kind = Conditions.Kind.detect(filename) else {
+                    throw RuleError("This file’s extension has no known kind. Remove {kind} to include it.")
+                }
+                return kind.rawValue
+            case .date, .year, .month, .day, .hour, .minute, .quarter:
+                return try dateValue(field, local)
             }
         }
-        // Normalize the generated stem once, preserving the extension's bytes and case.
-        output = output.precomposedStringWithCanonicalMapping
-        if !ext.isEmpty { output += "." + ext }
-        guard Engine.safeName(output), keepsExtension(of: filename, in: output) else {
-            throw RuleError("The result would change the extension or create an unsafe name. Keep it under 256 bytes.")
+
+        // Normalize only the new stem. Keep every byte of the source extension,
+        // including its spelling and any decomposed Unicode characters.
+        let stem = base.precomposedStringWithCanonicalMapping
+        let result = ext.isEmpty ? stem : stem + "." + ext
+        guard Engine.safeName(result), keepsExtension(of: filename, in: result) else {
+            throw RuleError("The new name must be visible, keep its extension and fit in 255 UTF-8 bytes.")
+        }
+        return result
+    }
+
+    /// Walk only the original template. Text emitted by a field can contain
+    /// braces, including strings that look like other fields.
+    private static func expand(_ pattern: String, value: (RenameField) throws -> String) throws -> String {
+        guard Engine.safeName(pattern), !pattern.hasSuffix(".") else {
+            throw RuleError("Use a visible filename template of at most 255 UTF-8 bytes without a final period.")
+        }
+        var output = ""
+        var input = pattern.unicodeScalars[...]
+        while let scalar = input.popFirst() {
+            switch scalar {
+            case "}":
+                throw RuleError("Remove the unmatched closing brace from the filename template.")
+            case "{":
+                guard let end = input.firstIndex(of: "}") else {
+                    throw RuleError("Close the filename token with a matching brace.")
+                }
+                let spelling = "{" + String(input[...end])
+                input = input[input.index(after: end)...]
+                guard let field = RenameField(rawValue: spelling) else {
+                    throw RuleError("Select a token from Insert token in place of \(spelling).")
+                }
+                if field == .fileExtension {
+                    guard input.isEmpty, pattern.hasSuffix(RenamePatternTokens.suffix),
+                          !pattern.hasSuffix("." + RenamePatternTokens.suffix) else {
+                        throw RuleError("Use .{extension} only once at the end of the template.")
+                    }
+                    // The renderer supplies the original dot and extension exactly once.
+                    output.removeLast()
+                }
+                output += try value(field)
+            default:
+                output.unicodeScalars.append(scalar)
+            }
         }
         return output
     }
 
-    private static func dateValues(_ date: Date) throws -> [String: String] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        guard let year = parts.year, let month = parts.month, let day = parts.day,
-              let hour = parts.hour, let minute = parts.minute else {
-            throw RuleError("The file's modification date is unavailable.")
+    private static func dateValue(_ field: RenameField, _ local: DateComponents) throws -> String {
+        guard let year = local.year, let month = local.month, let day = local.day,
+              let hour = local.hour, let minute = local.minute else {
+            throw RuleError("The modification date is unavailable for this file.")
         }
-        let yyyy = String(format: "%04d", year)
-        func padded(_ value: Int) -> String { String(format: "%02d", value) }
-        return [
-            "{date_modified}": "\(yyyy)-\(padded(month))-\(padded(day))",
-            "{year}": yyyy, "{month}": padded(month), "{day}": padded(day),
-            "{hour}": padded(hour), "{minute}": padded(minute), "{quarter}": String((month - 1) / 3 + 1)
-        ]
+
+        switch field {
+        case .date: return String(format: "%04d-%02d-%02d", year, month, day)
+        case .year: return String(format: "%04d", year)
+        case .month: return String(format: "%02d", month)
+        case .day: return String(format: "%02d", day)
+        case .hour: return String(format: "%02d", hour)
+        case .minute: return String(format: "%02d", minute)
+        case .quarter: return String(1 + (month - 1) / 3)
+        default: throw RuleError("Choose a modification date token.")
+        }
     }
 }

@@ -144,8 +144,8 @@ public final class Store {
     }
 }
 
-/// Move history, result identity and batch grouping follow Forel's action
-/// history design. Keep all identifying fields inside the encrypted payload.
+/// The journal stores one encrypted operation until its history entry and
+/// watcher exclusions have committed together.
 extension Store {
     struct Intent: Codable {
         let entry: Activity

@@ -3,12 +3,11 @@ import Observation
 
 @Observable @MainActor
 final class Updates {
-    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-    private let repo = Bundle.main.infoDictionary?["PublicReleaseRepository"] as? String ?? ""
-    private var upstream: Bool { repo.isEmpty }
-    var repository: String { upstream ? "lab421/forel" : repo }
-    var subject: String { upstream ? "Forel source" : "Folder Rules" }
-    var current: String { upstream ? "1.3.0" : Self.version }
+    private static let repository = "tobiolutimehin/FolderRules"
+    static let endpoint = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
+    static let releasePage = URL(string: "https://github.com/\(repository)/releases/latest")!
+    private static let installedVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    static let version = installedVersion ?? "Development build"
     var status = ""
     var isChecking = false
     var newer = false
@@ -22,26 +21,36 @@ final class Updates {
         status = ""
     }
 
+    static func result(for tag: String, installed: String?) throws -> (newer: Bool, status: String) {
+        let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        guard latest.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil else {
+            throw URLError(.cannotParseResponse)
+        }
+        // A bare SwiftPM executable has no app bundle version to compare.
+        guard let installed else { return (false, "Latest Folder Rules release: \(latest).") }
+        if latest.compare(installed, options: .numeric) == .orderedDescending {
+            return (true, "Folder Rules \(latest) is available.")
+        }
+        return (false, "Folder Rules \(installed) is up to date.")
+    }
+
     func check() {
-        guard !isChecking, let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else { return }
+        guard !isChecking else { return }
         status = ""
+        newer = false
         isChecking = true
         request = Task {
             struct Release: Decodable { let tag_name: String }
             let session = URLSession(configuration: .ephemeral)
             defer { session.finishTasksAndInvalidate() }
             do {
-                var query = URLRequest(url: url, timeoutInterval: 15)
+                var query = URLRequest(url: Self.endpoint, timeoutInterval: 15)
                 query.setValue("FolderRules", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await session.data(for: query)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 let tag = try JSONDecoder().decode(Release.self, from: data).tag_name
-                let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-                guard version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
-                else { throw URLError(.cannotParseResponse) }
                 guard !Task.isCancelled else { return }
-                newer = version.compare(current, options: .numeric) == .orderedDescending
-                status = newer ? "\(subject) \(version) is available." : "\(subject) \(current) is up to date."
+                (newer, status) = try Self.result(for: tag, installed: Self.installedVersion)
             } catch {
                 guard !Task.isCancelled else { return }
                 status = "Couldn’t check releases. Check your connection and try again."

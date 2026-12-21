@@ -1,92 +1,85 @@
-// Forel - A native macOS file-automation app
-// Copyright (C) 2026  Lab421
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-// Modified for Folder Rules, 2026-12-19. Adapted from Forel's UndoSafety.swift.
-// Keep the move checks. Resolve names relative to pinned directories and
-// compare the file's metadata as well as its identity. Watcher suppression
-// is handled by the caller so a restored arrival can stay in a watched folder.
-
 import Darwin
 import Foundation
 
-/// Internal journal payload. Only replay receipts from the authenticated local
-/// store. A configuration backup never contains or supplies undo authority.
 public struct MoveReceipt: Codable, Equatable, Sendable {
     public let rootPath: String
     public let source: String
     public let folder: String
     public let target: String
-    public var destination: String { (folder as NSString).appendingPathComponent(target) }
     fileprivate let isExternal: Bool
-
     let original: Snapshot
-    fileprivate let rootID, destinationID: Identity
-    fileprivate let rootStamp, destinationStamp: FolderStamp
-    fileprivate enum State: Codable, Equatable, Sendable {
+    fileprivate let rootID: Identity
+    fileprivate let destinationID: Identity
+    fileprivate let rootStamp: FolderStamp
+    fileprivate let destinationStamp: FolderStamp
+    fileprivate var state: Phase = .prepared
+    fileprivate let retainedCount: Int?
+
+    // The journal needs to distinguish a ranked move from an ordinary one.
+    // Only the live preview knows which peers to verify before execution.
+    fileprivate var retained: [String: Snapshot] = [:]
+
+    fileprivate enum Phase: Codable, Equatable, Sendable {
         case prepared
         case moved(Snapshot?)
     }
-    fileprivate var state: State = .prepared
 
-    // Peer names are needed only during execution. A recovered operation
-    // never replays the rename, so keep them out of both journal and history.
-    fileprivate var retainedCount: Int?
-    fileprivate var retained: [String: Snapshot] = [:]
-    private enum CodingKeys: String, CodingKey {
-        case rootPath, source, folder, target, isExternal, original, rootID, destinationID
-        case rootStamp, destinationStamp, state, retainedCount
+    private enum CodingKeys: CodingKey {
+        case rootPath, source, folder, target, isExternal, original
+        case rootID, destinationID, rootStamp, destinationStamp, state, retainedCount
     }
 
-    public var canUndo: Bool {
-        guard case .moved(let result?) = state else { return false }
-        return original.matchesAcrossRename(result)
+    public var destination: String {
+        folder + (folder.hasSuffix("/") ? "" : "/") + target
     }
 
     public func matches(_ folder: WatchedFolder) -> Bool {
-        folder.path == rootPath && (folder.selection == nil || rootStamp == folder.selection)
+        guard Engine.validDirectoryPath(folder.path),
+              URL(filePath: folder.path, directoryHint: .isDirectory).path == rootPath else { return false }
+        return folder.selection == nil || folder.selection == rootStamp
     }
 
-    fileprivate func openDirectories() throws -> (Directory, Directory) {
-        guard Engine.safeName(source), Engine.safeName(target), RenameTemplate.keepsExtension(of: source, in: target) else {
-            throw RuleError("Invalid move paths. Check the files in Finder.")
-        }
-        let root = try Directory(rootPath, expected: rootStamp)
-        guard root.identity == rootID else { throw RuleError("The watched folder changed. Check its location.") }
-        let child = try isExternal
-            ? root.selectedDestination(Destination(path: folder, stamp: destinationStamp))
-            : Directory(parent: root, child: folder)
-        guard child.identity == destinationID, child.stamp == destinationStamp else {
-            throw RuleError("The destination folder changed. Check its location.")
-        }
-        return (root, child)
+    fileprivate var result: Snapshot? {
+        guard case let .moved(snapshot?) = state, original.matchesAcrossRename(snapshot) else { return nil }
+        return snapshot
     }
 
-    fileprivate func completed(with snapshot: Snapshot?) -> Self {
+    public var canUndo: Bool { result != nil }
+
+    fileprivate func completed(_ observation: Snapshot?) -> Self {
         var copy = self
-        copy.state = .moved(snapshot)
         copy.retained = [:]
+        copy.state = .moved(observation)
         return copy
+    }
+
+    /// Resolve both names anew at each operation. A receipt can outlive the
+    /// process, the mounted volume and either of the selected directories.
+    fileprivate func endpoints() throws -> (from: Entry, to: Entry) {
+        guard Engine.safeName(source), Engine.safeName(target) else {
+            throw RuleError("The recorded filenames are invalid.")
+        }
+        let origin = try Directory(rootPath, expected: rootStamp)
+        guard origin.identity == rootID else {
+            throw RuleError("The watched folder has changed. Select the original folder.")
+        }
+        let output: Directory
+        if isExternal {
+            output = try origin.selectedDestination(Destination(path: folder, stamp: destinationStamp))
+        } else {
+            output = try Directory(parent: origin, child: folder)
+        }
+        guard output.identity == destinationID, output.stamp == destinationStamp else {
+            throw RuleError("The destination folder has changed. Check both locations in Finder.")
+        }
+        return (Entry(parent: origin, name: source), Entry(parent: output, name: target))
     }
 }
 
-private extension Snapshot {
-    // renameatx_np can advance ctime. Compare every other field across a
-    // rename and require full equality (including ctime) before any mutation.
+extension Snapshot {
+    /// Renaming can advance ctime. All preflight checks use full equality.
     func matchesAcrossRename(_ other: Snapshot) -> Bool {
-        identity == other.identity && size == other.size && birth == other.birth && modified == other.modified
+        identity == other.identity && birth == other.birth && size == other.size && modified == other.modified
     }
 }
 
@@ -94,143 +87,117 @@ private extension Directory {
     func verifyRetained(_ files: [String: Snapshot]) throws {
         for (name, expected) in files {
             guard try readyFile(name) == expected else {
-                throw RuleError("The newest files changed. Preview again to check which files should stay.")
+                throw RuleError("A file this rule keeps has changed or is unavailable. Preview again.")
             }
         }
     }
+}
 
-    func move(_ name: String, to destination: Directory, as target: String) throws {
+/// A validated single filename in a pinned directory. Undo reverses these
+/// endpoints, so the same conflict and recovery rules apply in both directions.
+private struct Entry {
+    let parent: Directory
+    let name: String
+
+    func rename(to end: Entry, expecting file: Snapshot) throws -> Snapshot? {
+        let conflict = RuleError("Another item already uses that name. Resolve the conflict and retry.")
+        guard try end.parent.vacant(end.name) else { throw conflict }
+        guard try parent.readyFile(name) == file else {
+            throw RuleError("The file changed, is busy or is no longer available. Check it in Finder.")
+        }
         let flags = UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)
-        guard renameatx_np(fd, name, destination.fd, target, flags) == 0 else {
-            throw fileError("Couldn’t move the file. Check access and filename conflicts")
+        guard renameatx_np(parent.fd, name, end.parent.fd, end.name, flags) == 0 else {
+            if errno == EEXIST { throw conflict }
+            throw fileError("Couldn’t move the file")
         }
+
+        // The rename committed. Even a failed stat must be logged as a move.
+        guard let observed = try? end.parent.readyFile(end.name, includeBusy: true),
+              file.matchesAcrossRename(observed) else { return nil }
+        return observed
     }
-}
 
-private enum UndoSafety {
-    case safe
-    case unsafe(reason: String)
-}
-
-/// Forel's move-only safety gate, against live directory descriptors.
-private enum UndoChecker {
-    static func evaluate(_ receipt: MoveReceipt, root: Directory, child: Directory) throws -> UndoSafety {
-        guard receipt.canUndo, case .moved(let expected?) = receipt.state else {
-            return .unsafe(reason: "There’s no verified move to undo.")
+    /// A nil result means the original file is still in place. An unavailable
+    /// or ineligible item (including a dangling link) never proves vacancy.
+    func reconcile(to end: Entry, expecting file: Snapshot) throws -> Snapshot? {
+        if try parent.vacant(name) {
+            if let observed = try end.parent.readyFile(end.name), file.matchesAcrossRename(observed) {
+                return observed
+            }
+        } else if try end.parent.vacant(end.name), try parent.readyFile(name) == file {
+            return nil
         }
-        guard try root.vacant(receipt.source) else {
-            return .unsafe(reason: "The original name is occupied. Move the other item and retry.")
-        }
-        guard let actual = try child.readyFile(receipt.target) else {
-            return .unsafe(reason: "The moved file is missing or busy. Check its location and retry.")
-        }
-        guard actual.identity == expected.identity else {
-            return .unsafe(reason: "A different file is now at the destination. Check it in Finder.")
-        }
-        guard actual == expected else {
-            return .unsafe(reason: "The file changed after the move. Review it in Finder.")
-        }
-        return .safe
+        throw RuleError("Couldn’t verify the file at exactly one of the recorded locations.")
     }
 }
 
 public extension Engine {
-    /// Pin the destination identity. Only a direct child may be created.
-    /// Persist this receipt before calling perform.
     static func prepare(_ plan: Plan) throws -> MoveReceipt {
         if let reason = plan.blockedReason { throw RuleError(reason) }
-        let path = plan.source.deletingLastPathComponent().path
-        let root = try Directory(path)
+
+        let rootPath = plan.source.deletingLastPathComponent().path
         let source = plan.source.lastPathComponent
-        let parent = plan.destination.deletingLastPathComponent()
-        let external = plan.externalDestination
-        let folder = external == nil ? parent.lastPathComponent : parent.path
         let target = plan.destination.lastPathComponent
-        let stale = RuleError("The file or folder changed. Preview again before moving it.")
-        guard root.identity == plan.root, try root.readyFile(source) == plan.original,
-              safeName(target), RenameTemplate.keepsExtension(of: source, in: target) else { throw stale }
+        guard safeName(source), safeName(target) else { throw RuleError("Check the filenames and preview again.") }
 
-        try root.verifyRetained(plan.retained)
-        guard !plan.trash || (external != nil && target == source) else {
-            throw RuleError("Couldn’t verify this file’s Trash location. The original was left in place.")
+        let root = try Directory(rootPath)
+        guard root.identity == plan.root, try root.readyFile(source) == plan.original else {
+            throw RuleError("The source changed or is busy. Preview again.")
         }
+        try root.verifyRetained(plan.retained)
 
-        let child: Directory
-        if let external {
-            child = try root.selectedDestination(external)
-            guard try child.vacant(target) else { throw RuleError("A file now occupies the destination. Preview again.") }
+        let folder: String
+        let output: Directory
+        if let selected = plan.externalDestination {
+            folder = selected.path
+            output = try root.selectedDestination(selected)
         } else {
-            guard safeName(folder) else { throw stale }
-            let existing = try root.inspectTarget(folder, target, external: nil)
-            if plan.destinationFolder != nil && existing == nil { throw stale }
-            if existing == nil, mkdirat(root.fd, folder, 0o700) != 0 {
+            folder = plan.destination.deletingLastPathComponent().lastPathComponent
+            guard !plan.trash, safeName(folder) else { throw RuleError("Choose a valid destination.") }
+            // An earlier file in the same preview may already have created it.
+            if plan.destinationFolder == nil, mkdirat(root.fd, folder, 0o700) != 0, errno != EEXIST {
                 throw fileError("Couldn’t create the destination folder")
             }
-            child = try Directory(parent: root, child: folder)
-            if let existing, child.identity != existing { throw stale }
+            output = try Directory(parent: root, child: folder)
         }
-        if let prior = plan.destinationFolder, child.identity != prior { throw stale }
-        return MoveReceipt(rootPath: path, source: source, folder: folder, target: target,
-                           isExternal: external != nil, original: plan.original,
-                           rootID: root.identity, destinationID: child.identity, rootStamp: root.stamp,
-                           destinationStamp: child.stamp, retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
+        if let previewed = plan.destinationFolder, output.identity != previewed {
+            throw RuleError("The destination changed after preview. Check it and preview again.")
+        }
+        guard try output.vacant(target) else { throw RuleError("The destination name is already taken.") }
+        return MoveReceipt(rootPath: rootPath, source: source, folder: folder, target: target,
+                           isExternal: plan.externalDestination != nil, original: plan.original,
+                           rootID: root.identity, destinationID: output.identity,
+                           rootStamp: root.stamp, destinationStamp: output.stamp,
+                           retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
                            retained: plan.retained)
     }
 
-    /// Once a rename succeeds, it is always reported as a move. If metadata is
-    /// unavailable after the rename, the completed receipt won't offer Undo.
     static func perform(_ receipt: MoveReceipt) throws -> MoveReceipt {
-        guard case .prepared = receipt.state else { throw RuleError("This move already ran.") }
-        let (root, child) = try receipt.openDirectories()
-        guard receipt.retained.count == (receipt.retainedCount ?? 0) else {
-            throw RuleError("This retention preview expired. Preview again before moving files.")
+        guard case .prepared = receipt.state, receipt.retainedCount ?? 0 == receipt.retained.count else {
+            throw RuleError("This move needs a new preview.")
         }
-        try root.verifyRetained(receipt.retained)
-        guard try root.readyFile(receipt.source) == receipt.original else {
-            throw RuleError("The file changed. Preview again before moving it.")
-        }
-        try root.move(receipt.source, to: child, as: receipt.target)
-        return receipt.completed(with: try? child.readyFile(receipt.target, includeBusy: true))
+        let (from, to) = try receipt.endpoints()
+        try from.parent.verifyRetained(receipt.retained)
+        return try receipt.completed(from.rename(to: to, expecting: receipt.original))
     }
 
     static func undo(_ receipt: MoveReceipt) throws {
-        let (root, child) = try receipt.openDirectories()
-        switch try UndoChecker.evaluate(receipt, root: root, child: child) {
-        case .unsafe(let reason): throw RuleError(reason)
-        case .safe: try child.move(receipt.target, to: root, as: receipt.source)
+        guard let expected = receipt.result else { throw RuleError("No verified move is available to undo.") }
+        let (from, to) = try receipt.endpoints()
+        guard try to.rename(to: from, expecting: expected) != nil else {
+            throw RuleError("The file was returned but couldn’t be verified. Check it in Finder.")
         }
     }
 
-    /// Reconcile a pending move without ever replaying it. Exactly one of the
-    /// two names must exist, and its metadata must agree with the journal.
     static func recover(_ receipt: MoveReceipt) throws -> MoveReceipt? {
-        guard case .prepared = receipt.state else { throw RuleError("Expected a pending move.") }
-        let (root, child) = try receipt.openDirectories()
-        if try root.vacant(receipt.source) {
-            if let result = try child.readyFile(receipt.target, includeBusy: true),
-               receipt.original.matchesAcrossRename(result) {
-                return receipt.completed(with: result)
-            }
-        } else if try child.vacant(receipt.target),
-                  try root.readyFile(receipt.source, includeBusy: true) == receipt.original {
-            return nil
-        }
-        throw RuleError("Couldn’t verify the interrupted move. Check both locations in Finder.")
+        guard case .prepared = receipt.state else { throw RuleError("This move was already recorded.") }
+        let (from, to) = try receipt.endpoints()
+        return try from.reconcile(to: to, expecting: receipt.original).map { receipt.completed($0) }
     }
 
-    /// Reconcile an interrupted reversal by the same rule in the other direction.
     static func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool {
-        guard receipt.canUndo, case .moved(let expected?) = receipt.state else {
-            throw RuleError("Expected a verified move to reverse.")
-        }
-        let (root, child) = try receipt.openDirectories()
-        if try child.vacant(receipt.target) {
-            if let result = try root.readyFile(receipt.source, includeBusy: true),
-               expected.matchesAcrossRename(result) { return true }
-        } else if try root.vacant(receipt.source),
-                  try child.readyFile(receipt.target, includeBusy: true) == expected {
-            return false
-        }
-        throw RuleError("Couldn’t verify the interrupted undo. Check both locations in Finder.")
+        guard let expected = receipt.result else { throw RuleError("No verified move is available to reconcile.") }
+        let (from, to) = try receipt.endpoints()
+        return try to.reconcile(to: from, expecting: expected) != nil
     }
 }

@@ -29,7 +29,7 @@ brew upgrade --cask tobiolutimehin/folderrules/folder-rules
 brew list --cask --versions folder-rules
 ```
 
-Homebrew installs a new version when you run the upgrade command. There is no background upgrade job. The app's optional upstream release check is separate from Homebrew. If login launch was enabled for a different copy, turn it off there and re-enable it with the installed copy.
+Homebrew installs a new version when you run the upgrade command. There is no background upgrade job. The optional in-app check looks for Folder Rules releases on GitHub and leaves installation to you. If login launch was enabled for a different copy, turn it off there and re-enable it with the installed copy.
 
 To remove the Homebrew app and this tap, quit first, then run the following. Configuration and history remain available. The [uninstall guide](README.md#uninstall) covers deleting them.
 
@@ -52,7 +52,7 @@ After a successful check, open the DMG, drag **Folder Rules.app** onto **Applica
 
 `./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the signature, compares the binary and property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
 
-For the next release, build on Apple silicon, leave `PUBLIC_RELEASE_REPO` empty and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
+For the next release, build on Apple silicon and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
 
 ```sh
 swift test

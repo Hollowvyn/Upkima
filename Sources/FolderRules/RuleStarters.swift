@@ -8,7 +8,7 @@ struct TemplateMenu: View {
     var body: some View {
         Menu {
             Section("Clean up") {
-                ForEach([RuleTemplate.cleanup, .keepNewest, .downloads, .screenshots], id: \.rawValue) {
+                ForEach([RuleTemplate.cleanup, .keepNewest, .downloads, .screenshots]) {
                     choice($0)
                 }
             }
@@ -44,8 +44,7 @@ struct RuleStarters: View {
                 Text("Pick a template to edit and preview it. You choose when this folder runs.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
-                    ForEach([RuleTemplate.cleanup, .keepNewest, .downloads, .screenshots, .protect, .invoices],
-                            id: \.rawValue) { item in
+                    ForEach(RuleTemplate.allCases) { item in
                         Button { model.startTemplate(item) } label: {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: item.symbol).font(.title3)

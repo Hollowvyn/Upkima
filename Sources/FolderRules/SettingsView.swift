@@ -19,7 +19,7 @@ struct SettingsView: View {
                     releases
                     Divider()
                     localData
-                    Text("Folder Rules \(Updates.version)   ·   Based on Forel 1.3.0   ·   GPLv3+")
+                    Text("Folder Rules \(Updates.version)   ·   GPLv3+")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 6).padding(.bottom, 20)
             }
@@ -49,7 +49,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Updates").font(.headline)
             HStack {
-                Toggle("Check for \(model.updates.subject) updates at launch", isOn:
+                Toggle("Check for Folder Rules updates at launch", isOn:
                         Binding(get: { model.config.checkUpdates }, set: model.setUpdates))
                     .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
                 Spacer()
@@ -58,13 +58,13 @@ struct SettingsView: View {
                     Button("Check Now") { model.updates.check() }.disabled(model.updates.isChecking)
                 }
             }
-            Text("Opting in contacts GitHub for the latest \(model.updates.repository) release. No folder data is sent. Nothing is installed automatically.")
+            Text("Folder Rules checks GitHub for new releases. It never sends folder data or installs updates automatically.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !model.updates.status.isEmpty {
                 HStack {
                     Text(model.updates.status)
-                    if model.updates.newer, let url = URL(string: "https://github.com/\(model.updates.repository)/releases/latest") {
-                        Link("View release", destination: url)
+                    if model.updates.newer {
+                        Link("View release", destination: Updates.releasePage)
                     }
                 }
             }
