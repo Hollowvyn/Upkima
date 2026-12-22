@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import LocalStore
 import MacFileSystem
+import os
 import RuleApplication
 import RuleCore
 import Testing
@@ -43,7 +44,7 @@ struct AutomationIntegrationTests {
         let inbox = root.appending(component: "Inbox")
         let folder = try watch(inbox)
         let files = PausedFileEffects(blockUndo: false)
-        defer { files.release.signal() }
+        defer { files.resume() }
         let session = try await open(root, folders: [folder], files: files)
         defer { session.runtime?.shutdown() }
         let repository = try #require(session.repository)
@@ -56,7 +57,7 @@ struct AutomationIntegrationTests {
         try await waitFor { session.work != nil }
         #expect(session.runtime?.executing == folder.id)
         #expect(try repository.records.read().intent != nil)
-        files.release.signal()
+        files.resume()
         await retry.value
         #expect(session.failure == nil)
         #expect(session.history.first?.canUndo == true)
@@ -74,7 +75,7 @@ struct AutomationIntegrationTests {
         let folder = try watch(inbox)
         for name in ["First.pdf", "Second.pdf"] { try Data([1]).write(to: inbox.appending(component: name)) }
         let files = PausedFileEffects(blockUndo: undo)
-        defer { files.release.signal() }
+        defer { files.resume() }
         let session = try await open(root, folders: [folder], files: files)
         let runtime = try #require(session.runtime)
         let plans = try Engine.preview(folder)
@@ -91,7 +92,7 @@ struct AutomationIntegrationTests {
         }
         try await waitFor { files.isPaused }
         session.stopForRecovery("Test storage failure.")
-        files.release.signal()
+        files.resume()
         #expect(try await batch.value.count == 1)
         #expect(FileManager.default.fileExists(atPath: inbox.appending(component: "Second.pdf").path) == !undo)
     }
@@ -104,7 +105,7 @@ struct AutomationIntegrationTests {
         let a = try watch(inbox)
         let b = try watch(other)
         let files = PausedFileEffects(blockUndo: false)
-        defer { files.release.signal() }
+        defer { files.resume() }
         let session = try await open(root, folders: [a, b], files: files)
         defer { session.runtime?.shutdown() }
         let repository = try #require(session.repository)
@@ -122,7 +123,7 @@ struct AutomationIntegrationTests {
         let runtime = try #require(session.runtime)
         session.undoLast()
         try await waitFor { runtime.manual == a.id }
-        files.release.signal()
+        files.resume()
         try await waitFor { session.work == nil }
         #expect(session.failure == nil && session.active == [a.id, b.id])
         #expect(session.notice?.error == true)
@@ -138,7 +139,7 @@ struct AutomationIntegrationTests {
         trash.trash = true
         folder.rules.append(trash)
         let files = PausedFileEffects(blockUndo: false)
-        defer { files.release.signal() }
+        defer { files.resume() }
         let session = try await open(root, folders: [folder], files: files)
         defer { session.runtime?.shutdown() }
         let runtime = try #require(session.runtime)
@@ -151,7 +152,7 @@ struct AutomationIntegrationTests {
         session.updateRule(trash, at: 1, in: folder.id, change: .enabled(true))
         #expect(session.notice?.text.contains("Trash") == true)
         #expect(try repository.load().folders.first?.rules.last?.enabled == false)
-        files.release.signal()
+        files.resume()
         try await waitFor { session.folder?.watching == false }
         session.updateRule(trash, at: 1, in: folder.id, change: .enabled(true))
         #expect(try repository.load().folders.first?.rules.last?.enabled == true)
@@ -339,34 +340,52 @@ struct AutomationIntegrationTests {
     }
 }
 
-private final class PausedFileEffects: FileEffects, @unchecked Sendable {
+private final class PausedFileEffects: FileEffects {
+    private enum Pause: Sendable {
+        case waiting, paused(CheckedContinuation<Void, Never>), released
+    }
+
     private let live = LiveFileOperations()
     private let blockUndo: Bool
-    private let lock = NSLock()
-    private var paused = false
-    let release = DispatchSemaphore(value: 0)
+    private let pause = OSAllocatedUnfairLock(initialState: Pause.waiting)
 
     init(blockUndo: Bool) { self.blockUndo = blockUndo }
-    var isPaused: Bool { lock.withLock { paused } }
 
-    private func pauseFirstOperation() throws {
-        let shouldWait = lock.withLock {
-            guard !paused else { return false }
-            paused = true
-            return true
+    var isPaused: Bool {
+        pause.withLock {
+            if case .paused = $0 { return true }
+            return false
         }
-        if shouldWait, release.wait(timeout: .now() + 15) == .timedOut {
-            throw StorageError("The test did not release the file operation.")
+    }
+
+    func resume() {
+        let continuation = pause.withLock { state -> CheckedContinuation<Void, Never>? in
+            defer { state = .released }
+            guard case .paused(let continuation) = state else { return nil }
+            return continuation
+        }
+        continuation?.resume()
+    }
+
+    private func pauseFirstOperation() async {
+        // The test owns the release even when the automation task is cancelled.
+        await withCheckedContinuation { continuation in
+            let alreadyStarted = pause.withLock { state in
+                guard case .waiting = state else { return true }
+                state = .paused(continuation)
+                return false
+            }
+            if alreadyStarted { continuation.resume() }
         }
     }
 
     func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt { try live.prepare(plan, in: folder) }
-    func perform(_ receipt: MoveReceipt) throws -> MoveReceipt {
-        if !blockUndo { try pauseFirstOperation() }
+    func perform(_ receipt: MoveReceipt) async throws -> MoveReceipt {
+        if !blockUndo { await pauseFirstOperation() }
         return try live.perform(receipt)
     }
-    func undo(_ receipt: MoveReceipt) throws {
-        if blockUndo { try pauseFirstOperation() }
+    func undo(_ receipt: MoveReceipt) async throws {
+        if blockUndo { await pauseFirstOperation() }
         try live.undo(receipt)
     }
     func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool { try live.recoveredUndo(receipt) }

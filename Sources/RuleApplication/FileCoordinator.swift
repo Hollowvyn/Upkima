@@ -203,7 +203,7 @@ package struct FileCoordinator: Sendable {
         guard prepared.matches(folder) else { throw StorageError("The selected folder changed. Preview again.") }
         entry.receipt = prepared
         try promote(entry)
-        do { entry.receipt = try files.perform(prepared) }
+        do { entry.receipt = try await files.perform(prepared) }
         catch {
             entry.error = error.localizedDescription
             entry.receipt = nil
@@ -219,7 +219,7 @@ package struct FileCoordinator: Sendable {
         }
         try stage(entry, reversing: true, expected: folder)
         do {
-            try files.undo(receipt)
+            try await files.undo(receipt)
             entry.undoneAt = Date()
             entry.undoError = nil
         } catch { entry.undoError = error.localizedDescription }

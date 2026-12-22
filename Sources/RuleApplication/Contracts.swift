@@ -40,8 +40,8 @@ package protocol RecordStore: Sendable {
 
 package protocol FileEffects: Sendable {
     func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt
-    func perform(_ receipt: MoveReceipt) throws -> MoveReceipt
-    func undo(_ receipt: MoveReceipt) throws
+    func perform(_ receipt: MoveReceipt) async throws -> MoveReceipt
+    func undo(_ receipt: MoveReceipt) async throws
     func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool
     func recover(_ receipt: MoveReceipt) throws -> MoveReceipt?
     func matches(_ original: Snapshot, _ name: String, in folder: WatchedFolder) -> Bool
