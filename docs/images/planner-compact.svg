@@ -1,0 +1,86 @@
+<svg id="dark" width="368" height="432" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 368 432" role="img" aria-labelledby="planner-compact-title planner-compact-desc">
+  <title id="planner-compact-title">How Folder Rules plans a move</title>
+  <desc id="planner-compact-desc">Preview and Auto-Move both use Engine.scan, then the user confirms selected rows or the watcher verifies file snapshots before Store.move journals each move.</desc>
+  <style>
+    text { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; text-anchor: middle; fill: #142f2b; }
+    .note { font-size: 13px; font-weight: 400; fill: #445952; }
+    .method { font: 500 13px "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; }
+    .paper { fill: #fbfaf5; }
+    .step { fill: #fff; stroke: #bacdc4; }
+    .lines { fill: none; stroke: #526961; stroke-width: 1.6; marker-end: url(#planner-compact-arrow); }
+    .head { fill: #526961; }
+    .symbol { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    .engine rect { fill: #006f60; }
+    .engine text { fill: #fff; }
+    .engine .method { fill: #d8f8eb; }
+    .engine .symbol { stroke: #fff; }
+    .check { stroke: #ffcb64; }
+    .store rect { fill: #e4f3e9; stroke: #93bdac; }
+    .store .symbol { stroke: #006f60; }
+    .store .method { fill: #006252; }
+    /* The README selects #dark for dark themes. */
+    svg:target text { fill: #eaf5ef; }
+    svg:target .note { fill: #b6ccc4; }
+    svg:target .paper { fill: #101c1b; }
+    svg:target .step { fill: #192a28; stroke: #41615a; }
+    svg:target .lines { stroke: #93b9ac; }
+    svg:target .head { fill: #93b9ac; }
+    svg:target .engine rect { fill: #006f60; stroke: #45b49f; }
+    svg:target .store rect { fill: #143b35; stroke: #448779; }
+    svg:target .store .symbol { stroke: #59d6bf; }
+    svg:target .store .method { fill: #9ce9d7; }
+  </style>
+  <defs>
+    <marker id="planner-compact-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path class="head" d="M0 0L6 3 0 6Z"/>
+    </marker>
+  </defs>
+  <rect class="paper" width="368" height="432" rx="12"/>
+  <g class="lines">
+    <path d="M88 88V114"/>
+    <path d="M88 200V226"/>
+    <path d="M88 304V330"/>
+    <path d="M280 88V114"/>
+    <path d="M280 200V226"/>
+    <path d="M280 304V330"/>
+  </g>
+  <g>
+    <rect class="step" x="16" y="16" width="144" height="72" rx="8"/>
+    <text x="88" y="48">Preview</text>
+    <text class="note" x="88" y="69">All eligible files</text>
+  </g>
+  <g>
+    <rect class="step" x="208" y="16" width="144" height="72" rx="8"/>
+    <text x="280" y="48">Auto-Move</text>
+    <text class="note" x="280" y="69">Stable files</text>
+  </g>
+  <g class="engine">
+    <rect x="16" y="120" width="336" height="80" rx="8"/>
+    <g class="symbol" transform="translate(96 160)">
+      <path d="M-5-10H13M-5 0H13M-5 10H13"/>
+      <path class="check" d="M-15-10l2 2 4-5"/>
+      <path d="M-13 0h1m-1 10h1"/>
+    </g>
+    <text x="200" y="156">Shared planner</text>
+    <text class="method" x="200" y="177">Engine.scan</text>
+  </g>
+  <g>
+    <rect class="step" x="16" y="232" width="144" height="72" rx="8"/>
+    <text x="88" y="264">You confirm</text>
+    <text class="note" x="88" y="285">Checked rows only</text>
+  </g>
+  <g>
+    <rect class="step" x="208" y="232" width="144" height="72" rx="8"/>
+    <text x="280" y="264">Watcher verifies</text>
+    <text class="note" x="280" y="285">File unchanged</text>
+  </g>
+  <g class="store">
+    <rect x="16" y="336" width="336" height="80" rx="8"/>
+    <g class="symbol" transform="translate(96 376)">
+      <path d="M-16 9V-9a3 3 0 0 1 3-3h8l4 4h14a3 3 0 0 1 3 3V9a3 3 0 0 1-3 3h-26a3 3 0 0 1-3-3Z"/>
+      <path d="M-6 2H6M2-2l4 4-4 4"/>
+    </g>
+    <text x="200" y="372">Move &amp; log</text>
+    <text class="method" x="200" y="393">Store.move</text>
+  </g>
+</svg>

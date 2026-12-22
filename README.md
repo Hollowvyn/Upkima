@@ -1,139 +1,160 @@
-<img src="docs/images/folder-rules.png" align="right" width="92" alt="">
+<h1 align="center">
+  <img src="docs/images/folder-rules.png" width="88" alt=""><br>
+  Folder Rules
+</h1>
 
-# Folder Rules
+<p align="center">
+  Preview, automate, and undo file moves from the macOS menu bar.<br>
+  <sub>Swift 6 &nbsp;·&nbsp; SwiftUI &nbsp;·&nbsp; AppKit &nbsp;·&nbsp; SQLite</sub>
+</p>
 
-Folder Rules is a macOS menu bar app for organizing files automatically. It can file invoices as they arrive in Downloads, archive screenshots after a week or keep the newest 20 files in a folder. You can preview every move before turning on automation.
-
-[Download page](https://tobiolutimehin.github.io/FolderRules/) · [User guide](GUIDE.md) · [Compare with Hazel 6](HAZEL-6.md) · [Build and test](#build-and-test) · [Releases](https://github.com/tobiolutimehin/FolderRules/releases) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
+<p align="center">
+  <a href="https://tobiolutimehin.github.io/FolderRules/">Download</a> &nbsp;·&nbsp;
+  <a href="GUIDE.md">Guide</a> &nbsp;·&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
+  <a href="#build-and-test">Build</a>
+</p>
 
 ## Installation
 
-**Apple silicon · macOS 14 or later** · [Install without Homebrew](#without-homebrew)
-
-### Homebrew (recommended)
-
-With [Homebrew](https://brew.sh/) installed, run these commands in Terminal once. If you already installed from a disk image, [switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) first.
+Install with [Homebrew](https://brew.sh/) on **Apple silicon** running **macOS 14 or later**.
 
 ```sh
 brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
+open "/Applications/Folder Rules.app"
 ```
 
-Open **Folder Rules** from **Applications**. [Try your first rule with one PDF](GUIDE.md#try-it-with-one-pdf).
+For Homebrew updates, open **Settings → Check Now**. When a new version is available, click **Update & Restart**. Folder Rules reopens after the upgrade.
 
-> Apple hasn’t notarized this build. macOS may block the first launch with either installation method. [What to do if you see a warning](GUIDE.md#if-your-mac-blocks-folder-rules)
+> Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-folder-rules)
 
-**Next time there’s an update**, open **Settings → Check Now** and click **Update & Restart**. Homebrew installs the new version and Folder Rules reopens. You can also [check at launch](GUIDE.md#update-checks).
+[Download the 1.3.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
 
-Already on 1.2.1 or earlier? [Upgrade once to get the button](DISTRIBUTION.md#upgrading-from-121-or-earlier).
+## Architecture
 
-### Without Homebrew
+The [current source](Package.swift) uses MVVM. SwiftUI views send actions to an observable [`Workspace`](Sources/FolderRules/Workspace.swift) view model. It coordinates [RuleCore](Sources/RuleCore) for matching and file operations, and [RuleStorage](Sources/RuleStorage) for persistence.
 
-[Download Folder Rules 1.3.0 for Mac](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg) (2.1 MB). Open the `.dmg`, drag **Folder Rules** into **Applications**, then open it from there. [Step-by-step setup](GUIDE.md#install-without-homebrew)
+Closing the [AppKit window](Sources/FolderRules/Application.swift) releases its SwiftUI views. The workspace keeps watching folders, finishes pending work, and remembers preview selections.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 940px) and (prefers-color-scheme: dark)" srcset="docs/images/planner-compact.svg#dark">
+    <source media="(max-width: 940px)" srcset="docs/images/planner-compact.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/planner.svg#dark">
+    <img src="docs/images/planner.svg" alt="Preview and Auto-Move share Engine.scan. You confirm selected rows in Preview. Auto-Move rechecks file snapshots. Both paths call Store.move for each file.">
+  </picture>
+</p>
+
+The [editor’s live sample](Sources/RuleCore/RuleSample.swift), Preview, and Auto-Move share one read-only planner. [`Engine.scan`](Sources/RuleCore/Engine.swift) returns a `Plan` for each proposed move, with a snapshot of the source, the destination, and any conflict.
+
+- **Preview** explains skipped files and submits only [checked, unblocked rows](Sources/FolderRules/Folder/PreviewSelection.swift).
+- **Auto-Move** waits for at least 1.5 seconds of stable metadata, then [rechecks each file](Sources/RuleCore/Watcher.swift) before moving it.
+
+The [workspace](Sources/FolderRules/Workspace+Moves.swift) serializes previews, moves, and undo on the main actor. Scans and renames run off the UI thread.
+
+### When does one new file require a full scan?
+
+The [FSEvents watcher](Sources/RuleCore/FileWatcher.swift) normally checks only changed names. It combines up to 1,024 distinct names per pending request. Overflow, dropped events, renames, hard links, and transfer markers [trigger a full scan](Tests/RuleCoreTests/ScanRequestTests.swift).
+
+Rules based on age or rank also need a full inventory. Suppose a rule keeps the 20 newest screenshots. When you take a 21st, **the oldest of the original 20** becomes eligible for archiving. The planner [ranks eligible files](Tests/RuleCoreTests/RetentionTests.swift) by modification time, excluding files claimed by earlier rules.
+
+One shared timer handles the settling period and checks every minute for missed events and files that [qualify as they age](Sources/RuleCore/TimeEvaluation.swift).
+
+### What if the app quits mid-move?
+
+A filesystem rename and a SQLite write can’t share a transaction. Folder Rules journals each move separately.
+
+1. [`Store.move`](Sources/RuleStorage/Store.swift) writes the intended move to SQLite.
+2. [`Engine.perform`](Sources/RuleCore/UndoSafety.swift) rechecks file and directory identities, then uses `renameatx_np` for an exclusive, same-volume move. It rejects symlinks and never overwrites files.
+3. The store saves the result to Activity and clears the pending move in one transaction.
+
+On relaunch, [recovery](Tests/RuleCoreTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Folder Rules pauses automation for that folder.
+
+### Local storage and updates
+
+Rules run offline and inspect only files directly inside selected folders. They never read file contents. There’s no account or telemetry.
+
+[SQLite records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
+
+Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdate](Sources/HomebrewUpdate) checks that Homebrew manages this copy and that the [cask](Casks/folder-rules.rb) offers the requested version. [FolderRulesUpdater](Sources/FolderRulesUpdater) waits for the app to quit, upgrades the cask, verifies the installed version, and reopens the app.
+
+<details>
+<summary>Where to start in the source</summary>
+
+The [FolderRules app](Sources/FolderRules) depends on RuleCore, RuleStorage, and HomebrewUpdate. RuleStorage uses RuleCore. Both run independently of SwiftUI and AppKit. For the build distributed through Homebrew, see the [1.3.0 source](https://github.com/tobiolutimehin/FolderRules/tree/v1.3.0).
+
+- **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderRules/Editor), [rule changes and imports](Sources/FolderRules/Workspace+Rules.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
+- **Watching** · [File identity](Sources/RuleCore/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).
+- **Persistence** · [SQLite access](Sources/RuleStorage/StoreSQLite.swift), [Keychain access](Sources/RuleStorage/StoreKey.swift), and [portable backups](Sources/RuleCore/Backup.swift).
+- **Interface** · [Folder views](Sources/FolderRules/Folder), [keyboard shortcuts](Sources/FolderRules/Commands.swift), and [command search](Sources/FolderRules/Palette.swift).
+
+</details>
 
 ## What moves and why
 
-In this Downloads folder, four of six files match a rule. Only three will move.
+Rules match files by name, extension, kind, size, and modification date. **The first enabled match wins**, even if its destination is blocked. A rule can move a file, rename it during the move, send it to Trash, or protect it from later rules.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
-  <img src="docs/images/preview.png" alt="Preview of Downloads with three moves selected. Studio Invoice.pdf is unchecked and will stay in Downloads.">
-</picture>
+Add **Downloads**, save **File invoices**, then click **Preview Matches**. The rule matches both PDFs below because their names contain “invoice”.
 
-The **File invoices** rule matches both PDFs shown because their names contain “invoice”. Clicking **Move 3 Selected** sends `Invoice.pdf` to `Invoices/` and leaves the unchecked `Studio Invoice.pdf` in Downloads. Open **Unmatched** to see why the other two files were skipped.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
+    <img src="docs/images/preview.png" alt="Downloads preview showing the destinations for an installer, a PDF, and a screenshot. Studio Invoice.pdf is unchecked. Two files are unmatched.">
+  </picture>
+</p>
 
-[Try it with one PDF](GUIDE.md#try-it-with-one-pdf) or [explore all six templates](GUIDE.md#make-one-folder-self-cleaning).
+- **For one run**, uncheck `Studio Invoice.pdf`. Clicking **Move 3 Selected** sends `Invoice.pdf` to `Invoices/` and leaves the unchecked PDF in Downloads.
+- **For every run**, put **Protect marked files** above **File invoices**. Now `Keep-Invoice.pdf` stays in Downloads. Reverse the order and it moves to `Invoices/`.
 
-## How rules run
+Choose **Auto-Move New Files Only** to leave existing files alone, or **Auto-Move Existing & New Files** to include them.
 
-Each folder starts paused. A rule can match files by name, extension, kind, size or time since the last edit. It can move a file, rename it during the move, send it to Trash or protect it from later rules.
+**Activity** keeps the last 500 attempts across all folders. You can [undo a move or batch](GUIDE.md#undo-a-move) while the files are unchanged and their original names are available.
 
-**The first enabled match wins.** Put **Protect marked files** above **File invoices** and `Keep-Invoice.pdf` stays in place. Reverse the order and it goes into `Invoices/`.
-
-| Action | What happens |
-| --- | --- |
-| Preview Matches | Review destinations and conflicts without changing files. Click Move to apply the selection. |
-| Auto-Move New Files Only | Process new arrivals. Files already in the folder stay put. |
-| Auto-Move Existing & New Files | Check existing files and new arrivals. Files can qualify later as they age. |
-
-Closing the window keeps automatic moves running. Use **Pause Automatic Moves** for one folder. Click the folder icon in the menu bar to reopen the window or quit the app.
-
-## File safety and privacy
-
-- **Rules only check files directly inside folders you add.** They skip subfolders and symbolic links. Moves stay on the same volume and never overwrite existing files.
-- **Activity keeps the last 500 attempts across all folders.** You can [undo a move or batch](GUIDE.md#undo-a-move) while the files are unchanged and their original names are available.
-- **Automatic moves to Trash require approval** when you turn them on. Folder Rules never empties the Trash. Once it’s emptied, the app can’t restore those files.
-- **Rules work offline.** They use filenames and metadata without reading file contents. There’s no account or telemetry. [Optional update checks](GUIDE.md#update-checks) contact GitHub without sending folder data.
+[Try one PDF](GUIDE.md#try-it-with-one-pdf) · [Six starter rules](GUIDE.md#make-one-folder-self-cleaning) · [Compare with Hazel 6](HAZEL-6.md)
 
 ## Build and test
 
-Use Xcode 16 or later with Swift 6 and the macOS SDK. The project has no external package dependencies. Run this from the repository root to build, sign locally and open **Folder Rules.app**.
+Use Xcode 16 or later. The [Swift package](Package.swift) has no third-party dependencies. Quit any running copy before launching a local build.
 
 ```sh
+git clone https://github.com/tobiolutimehin/FolderRules.git
+cd FolderRules
 ./run.sh
 ```
 
-Run the tests on an unlocked Mac. The UI suite briefly takes focus.
+[`run.sh`](run.sh) builds, signs locally, and opens the app. Use `./run.sh --package` to create a ZIP without launching it.
+
+Run the tests from the repository root. The [UI suite](test-ui.sh) briefly takes focus and needs an unlocked Mac.
 
 ```sh
 swift test
 ./test-ui.sh
 ```
 
-The app uses SwiftUI and AppKit. [RuleCore](Sources/RuleCore) handles matching, file operations and undo. [RuleStorage](Sources/RuleStorage) owns persistence. [FolderRules](Sources/FolderRules) connects those operations to the menu bar, editor and preview.
-
 <details>
-<summary>Source layout</summary>
+<summary>10,000-file benchmarks and optional filesystem checks</summary>
 
-Folder Rules uses MVVM across its app, rules and storage targets. `FolderRules` depends on `RuleCore` and `RuleStorage`. `RuleStorage` depends on `RuleCore`. Neither library imports SwiftUI or AppKit.
+The default suite exercises real filesystem events, moves, and SQLite recovery. Run the [10,000-entry test](Tests/RuleCoreTests/LargeFolderTests.swift) on its own to measure timing and peak memory. It verifies 512 moves and 12 blocked conflicts, then removes its temporary files.
 
-| Layer | Owner | Example |
-| --- | --- | --- |
-| Presentation | `FolderRules` | A SwiftUI view sends a command to the observable `Workspace` view model. AppKit owns the menu bar and recreates the hosted window on demand. |
-| Rules and file operations | `RuleCore` | The same planner decides which rule wins in editor samples, manual previews and automatic filing. macOS adapters monitor directories and verify file identities. |
-| Persistence | `RuleStorage` | The store records a durable intent before a move, then commits the result and clears the journal. It owns the database connection, record encryption and key access. |
+```sh
+swift test --filter LargeFolderTests.tenThousandEntryBurst
+```
 
-The workspace lives for the app session. Closing its window frees the hosted UI while watches, outstanding work and preview choices survive. One shared alarm handles settling deadlines and one-minute recovery checks. The watcher merges pending file names up to 1,024 distinct entries. Ordinary events check changed names directly. Overflow, dropped events, renames, hard links and transfer markers trigger a full check. Time-based and keep-newest rules can also require a full check. Each watch validates its root and each move checks live metadata before it runs.
-
-| Component | Responsibility |
-| --- | --- |
-| Sources/RuleCore/Engine.swift | Shared first-match planner, immutable previews and metadata checks |
-| Conditions.swift, RenameTemplate.swift, RuleSample.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
-| UndoSafety.swift | Verified move receipts, exclusive moves, reversal and interruption recovery |
-| FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift, TimeEvaluation.swift | Native FSEvents, settling, time-based reevaluation, ranking and catch-up |
-| Sources/RuleStorage | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
-| Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
-| Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
-| Sources/HomebrewUpdate, Sources/FolderRulesUpdater | Verify the Homebrew installation, run the requested upgrade after quit and reopen the app |
-| Workspace.swift, Workspace+Rules.swift, Workspace+Moves.swift | Main-actor ownership of the store and watchers, rule editing and imports, serialized preview, move and undo workflows, off-main planning |
-| Folder/ | Rules, imports, activity and file previews. Each preview owns its selection and updates counts as files are checked or moved. |
-| Editor/ | Rule fields, filename templates and live samples. The sample and Save action use the same draft conversion. |
-| Commands.swift, Palette.swift | Keyboard handling and searchable commands. The palette tracks the highlighted action by ID through live updates. |
-| Packaging | App metadata, original icon and its SwiftUI source |
-
-</details>
-
-<details>
-<summary>Test coverage and optional filesystem checks</summary>
-
-`swift test` runs Swift Testing and XCTest against real FSEvents, filesystem moves and SQLite reopen checks. The benchmark creates 10,000 temporary entries, measures timing and peak process memory, checks 512 moves and 12 blocked conflicts, then cleans up.
-
-`./test-ui.sh` sends AppKit events to its own debug window. Keep that window focused. It covers command search, editing, preview, selected moves, renaming, persisted activity, settings, undo, both automatic modes and pause. It uses temporary folders, a separate database and a process-local key. It skips global shortcut registration, login registration and the network.
-
-- To exercise the UI while watching 10,000 entries, run `TEST_LARGE_FOLDER=1 ./test-ui.sh`.
-- Trash tests use a temporary stand-in by default. To move one disposable file to the real macOS Trash and restore it through Undo, run `TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip`. The test never lists or clears Trash.
-
-To measure CPU locally, run [the isolated benchmark](.agents/skills/folder-rules-performance/SKILL.md) from the repository root. Each run builds optimized RuleCore and uses disposable files. It never launches the installed app.
+The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) builds an optimized copy of RuleCore and uses disposable files. It measures three individual arrivals or 130 seconds of idle watching without launching the installed app.
 
 ```sh
 .agents/skills/folder-rules-performance/scripts/measure.sh --arrival
 .agents/skills/folder-rules-performance/scripts/measure.sh --idle
 ```
 
+- `TEST_LARGE_FOLDER=1 ./test-ui.sh` exercises the UI while watching 10,000 entries.
+- Trash tests use a temporary stand-in by default. `TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip` moves one disposable file to the real macOS Trash and restores it through Undo.
+
 </details>
 
-[Build options](DISTRIBUTION.md#build-from-source) · [Package a release](DISTRIBUTION.md#build-and-publish)
+[Releases](https://github.com/tobiolutimehin/FolderRules/releases) · [Packaging and distribution](DISTRIBUTION.md#build-and-publish) · [Report an issue](https://github.com/tobiolutimehin/FolderRules/issues)
 
 ## License
 
-Folder Rules is distributed under [GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/FolderRules/tags).
+[GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/FolderRules/tags).
