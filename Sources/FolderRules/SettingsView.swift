@@ -66,17 +66,22 @@ private struct UpdateSettings: View {
                     .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
                 Spacer()
                 if updates.isChecking { ProgressView().controlSize(.small) }
-                if model.config.checkUpdates {
-                    Button("Check Now", action: updates.check).disabled(updates.isChecking)
-                }
+                Button("Check Now", action: updates.check).disabled(updates.isChecking || model.testing)
             }
-            Text("Folder Rules checks GitHub for new releases. It never sends folder data or installs updates automatically.")
+            Text("Checks GitHub for new releases without sending folder data. You choose when to install.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !updates.status.isEmpty {
                 HStack {
                     Text(updates.status)
                     if updates.newer {
                         Link("View release", destination: Updates.releasePage)
+                    }
+                }
+                if case .homebrew = updates.offer {
+                    HStack(spacing: 12) {
+                        Button("Update & Restart", action: model.updateAndRestart).buttonStyle(ActionStyle())
+                        Text("Folder Rules will quit while Homebrew installs the update, then reopen.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

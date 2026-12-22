@@ -121,6 +121,11 @@ extension AppDelegate {
             try await settle()
             guard model.settings else { throw TestFailure(message: "⌘, failed to open settings") }
             try snapshot("settings")
+            model.updates.status = "Folder Rules 1.3.0 is available."
+            model.updates.offer = .homebrew("1.3.0")
+            try await settle()
+            try snapshot("update-available")
+            model.updates.stop()
             try key("1", 18, .command)
             try await settle()
             try await searchAndRun([("w", 13), ("a", 0), ("t", 17), ("c", 8), ("h", 4)])

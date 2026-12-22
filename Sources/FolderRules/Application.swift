@@ -1,4 +1,5 @@
 import AppKit
+import HomebrewUpdate
 import Carbon.HIToolbox
 import SwiftUI
 import ServiceManagement
@@ -6,6 +7,8 @@ import ServiceManagement
 @main
 enum FolderRules {
     @MainActor static func main() {
+        guard let lock = UpdateLock(updating: false) else { return }
+        defer { lock.unlock() }
         let app = NSApplication.shared
         if let identifier = Bundle.main.bundleIdentifier,
            NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
@@ -106,10 +109,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         do { try model.checkpointBeforeQuit() }
         catch {
             show()
+            if model.pendingUpdate != nil {
+                model.pendingUpdate = nil
+                model.tell("Couldn’t save watcher state. Folder Rules stayed open. Try again.", error: true)
+                model.completed()
+                return .terminateCancel
+            }
             if model.confirm("Couldn’t save watcher state",
                 "If you quit now, use Preview next time for files added while the app was closed. Existing files will stay in place in new-files-only mode.",
                 "Quit Anyway") { return .terminateNow }
             return .terminateCancel
+        }
+        if let release = model.pendingUpdate {
+            do { try Updates.startHelper(release) }
+            catch {
+                try? model.store?.saveCheckpoints([])
+                model.pendingUpdate = nil
+                model.tell("Couldn’t start the updater. Folder Rules stayed open. Try again.", error: true)
+                model.completed()
+                show()
+                return .terminateCancel
+            }
         }
         return .terminateNow
     }

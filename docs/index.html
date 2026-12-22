@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Folder Rules for Mac — Your files, sorted.</title>
+  <meta name="description" content="Keep Downloads tidy with a free Mac app. Preview your rules, move files automatically, and undo mistakes. Install with Homebrew or download for Mac.">
+  <meta name="theme-color" content="#fbfaf5">
+  <link rel="canonical" href="https://tobiolutimehin.github.io/FolderRules/">
+  <meta property="og:title" content="Folder Rules for Mac">
+  <meta property="og:description" content="Sort files automatically on your Mac. Free, open source, and built to work offline.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tobiolutimehin.github.io/FolderRules/">
+  <meta property="og:image" content="https://tobiolutimehin.github.io/FolderRules/images/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Folder Rules for Mac. A photo, a PDF and a song finding their way into a green folder.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="images/folder-rules.png">
+  <link rel="apple-touch-icon" href="images/folder-rules.png">
+  <link rel="preload" href="fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/fraunces-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5c0-1.1-.9-2-2-2H5a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a class="brand" href="./"><img src="images/folder-rules.png" alt="" width="50" height="50">Folder Rules</a>
+    <nav aria-label="Main">
+      <a href="#how-it-works">How it works</a>
+      <a href="#homebrew">Install</a>
+      <a href="#faq">FAQ</a>
+      <a class="github" href="https://github.com/tobiolutimehin/FolderRules">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero wrap" aria-labelledby="headline">
+      <div class="intro">
+        <h1 id="headline">Your files,<br><em>sorted.<svg aria-hidden="true" viewBox="0 0 322 21" preserveAspectRatio="none"><path d="M5 14Q141-6 306 11Q313 12 319 16Q257 11 207 12Q100 10 9 20Q-3 19 5 14Z"/></svg></em></h1>
+        <p>Folder Rules is a free Mac app that sorts files automatically. Choose where they go and preview every move before you turn it on.</p>
+        <div class="actions">
+          <a class="button primary" href="#homebrew"><svg aria-hidden="true"><use href="#terminal"/></svg>Install with Homebrew</a>
+          <a class="button secondary" id="download-for-mac" data-download href="https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
+        </div>
+        <div class="requirements">
+          <a href="#compatibility">Apple silicon · macOS 14 or later</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/tobiolutimehin/FolderRules/releases/tag/v1.3.0">v1.3.0</a>
+          <span aria-hidden="true">·</span>
+          <a href="#first-launch">First launch help</a>
+        </div>
+      </div>
+      <img class="illustration" src="images/sorting.svg" width="640" height="504" alt="" fetchpriority="high">
+    </section>
+
+    <section id="how-it-works" class="tour wrap" aria-labelledby="tour-title">
+      <div class="tour-copy">
+        <p class="eyebrow">How it works</p>
+        <h2 id="tour-title">Give your files<br> a destination.</h2>
+        <p>Say you want every invoice in one place. Add Downloads, choose <strong>File invoices</strong>, and see which PDFs will move into Invoices.</p>
+        <p>Uncheck any file you want to keep in place. Move the rest once, or turn on automatic moves for new arrivals.</p>
+        <a class="more" href="https://github.com/tobiolutimehin/FolderRules/blob/main/GUIDE.md#try-it-with-one-pdf">Try it with one PDF <svg aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+      <a class="preview" href="images/preview.png" aria-label="Enlarge the Folder Rules preview">
+        <img src="images/preview.png" width="1832" height="1188" alt="Folder Rules preview showing three selected moves and one unchecked invoice that will stay in Downloads.">
+        <span><svg aria-hidden="true"><use href="#expand"/></svg></span>
+      </a>
+    </section>
+
+    <section id="homebrew" class="install wrap" aria-labelledby="install-title">
+      <p class="eyebrow">Installation</p>
+      <h2 id="install-title">Install with Homebrew</h2>
+      <p>Use Homebrew once in Terminal, then get future updates in <strong>Settings</strong> with <strong>Update &amp; Restart</strong>.</p>
+      <p class="alternative"><strong>Don’t have Homebrew?</strong> <a data-download href="#download-for-mac">Download for Mac</a> (2.1 MB) to install without Terminal, or <a href="https://brew.sh/">get Homebrew</a> first.</p>
+      <div class="install-grid">
+        <ol class="steps">
+          <li>Press <span class="shortcut"><kbd>⌘</kbd> <kbd>Space</kbd></span>, type “Terminal” and press Return to open <strong>Terminal</strong>.</li>
+          <li>Copy both commands, paste them into Terminal and press Return. Wait for the installation to finish.</li>
+          <li>Open <strong>Folder Rules</strong> from <strong>Applications</strong>. <a href="#first-launch">Mac showing a warning?</a></li>
+        </ol>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span><svg aria-hidden="true"><use href="#terminal"/></svg>Terminal</span>
+            <button id="copy" type="button" hidden><svg aria-hidden="true"><use href="#copy-icon"/></svg><span>Copy commands</span></button>
+          </div>
+          <pre><code id="commands"><span>brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git</span>
+<span>brew install --cask tobiolutimehin/folderrules/folder-rules</span></code></pre>
+          <div id="copy-status" role="status"></div>
+        </div>
+      </div>
+      <p class="alternative">Already installed with Finder? <a href="https://github.com/tobiolutimehin/FolderRules/blob/main/DISTRIBUTION.md#switch-to-homebrew">Switch to Homebrew</a> before running these commands.</p>
+    </section>
+
+    <section class="faq wrap" id="faq" aria-labelledby="questions">
+      <h2 id="questions">Questions?</h2>
+      <div>
+        <details id="compatibility">
+          <summary>Will it work on my Mac?</summary>
+          <p>Open the Apple menu and choose <strong>About This Mac</strong>. Look for an Apple chip such as M1 or M2 and macOS 14 Sonoma or later. An Intel Mac can’t run this release.</p>
+        </details>
+        <details>
+          <summary>Can I install it without Terminal?</summary>
+          <p>Yes. <a data-download href="#download-for-mac">Download Folder Rules for Mac</a>, open the disk image in Downloads and drag Folder Rules to Applications. Eject the disk image, then open Folder Rules from Applications. To update this copy, download the next version the same way.</p>
+        </details>
+        <details id="first-launch">
+          <summary>What if macOS can’t verify Folder Rules?</summary>
+          <p>Apple hasn’t notarized this release. macOS may block the first launch or ask again after an update, even with Homebrew.</p>
+          <p>Only if you trust the source and are sure the app hasn’t been altered, go to <strong>System Settings → Privacy &amp; Security</strong> after you try to open it. Look for <strong>Open Anyway</strong> next to Folder Rules.</p>
+          <p>If you’re unsure, or if macOS says the app is damaged or harmful, don’t open it. <a href="https://support.apple.com/en-us/102445">Read Apple’s guidance</a>.</p>
+        </details>
+        <details>
+          <summary>Can I undo a move?</summary>
+          <p>Yes. Open <strong>Activity</strong> and choose <strong>Undo</strong> for a move or a batch. The files must be unchanged and their original names available. The app keeps your last 500 actions.</p>
+        </details>
+        <details>
+          <summary>Do my files stay on my Mac?</summary>
+          <p>Yes. Folder Rules works offline and matches files by name and other details like size and age. It doesn’t read the contents of your files. Optional update checks contact GitHub without sending folder data.</p>
+        </details>
+        <details id="updates">
+          <summary>How do I update?</summary>
+          <p>With Homebrew and Folder Rules 1.3.0 or later, open <strong>Settings → Check Now</strong>. If there’s a newer version, click <strong>Update &amp; Restart</strong>.</p>
+          <p>On an earlier Homebrew version of the app, <a href="https://github.com/tobiolutimehin/FolderRules/blob/main/DISTRIBUTION.md#upgrading-from-121-or-earlier">upgrade once to get the button</a>. If you installed with Finder, quit from the menu bar and replace the app with the new download, or <a href="https://github.com/tobiolutimehin/FolderRules/blob/main/DISTRIBUTION.md#switch-to-homebrew">switch to Homebrew</a>.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="images/folder-rules.png" alt="" width="40" height="40">Folder Rules</a>
+    <nav aria-label="Resources">
+      <a href="https://github.com/tobiolutimehin/FolderRules/blob/main/GUIDE.md">User guide</a>
+      <a href="https://github.com/tobiolutimehin/FolderRules/releases">Releases</a>
+      <a href="https://github.com/tobiolutimehin/FolderRules/issues">Get help</a>
+      <a href="https://github.com/tobiolutimehin/FolderRules">Source code</a>
+    </nav>
+  </footer>
+
+  <dialog id="download-help" aria-labelledby="download-title">
+    <form method="dialog"><button class="close" aria-label="Close"><svg aria-hidden="true"><use href="#close"/></svg></button></form>
+    <img src="images/folder-rules.png" width="64" height="64" alt="">
+    <h2 id="download-title">Install with Finder</h2>
+    <ol class="steps">
+      <li>In <strong>Downloads</strong>, double-click the file named <strong id="filename">FolderRules.dmg</strong>.</li>
+      <li>Drag <strong>Folder Rules</strong> onto the <strong>Applications</strong> folder, then eject the disk image.</li>
+      <li>Open <strong>Applications</strong> and double-click <strong>Folder Rules</strong>.</li>
+    </ol>
+    <p>Apple hasn’t notarized this release. <a href="#first-launch">What to do if your Mac blocks it</a>.</p>
+    <a id="retry" href="https://github.com/tobiolutimehin/FolderRules/releases/latest">Download again</a>
+  </dialog>
+  <dialog id="preview" aria-label="Preview of Folder Rules">
+    <form method="dialog"><button class="close" aria-label="Close"><svg aria-hidden="true"><use href="#close"/></svg></button></form>
+    <img src="images/preview.png" width="1832" height="1188" alt="Preview showing where each selected download will move.">
+  </dialog>
+</body>
+</html>

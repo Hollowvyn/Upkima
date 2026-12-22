@@ -8,7 +8,7 @@ In a paused folder, add **Protect marked files** first. Then choose **Archive ol
 
 For example, with 26 matching PDFs including two marked `Keep-`, the two protected files are excluded first. The rule leaves the newest 20 of the remaining 24 in place. Of the four candidates, only those past the modification threshold will move. A freshly downloaded PDF can already be old enough if its modification date was preserved.
 
-Choose **Auto-Move Existing & New Files** only after reviewing every enabled rule in this folder. **New Files Only** leaves the initial files alone even as they age. See the [setup and recovery guide](README.md#make-one-folder-self-cleaning).
+Choose **Auto-Move Existing & New Files** only after reviewing every enabled rule in this folder. **New Files Only** leaves the initial files alone even as they age. See the [setup and recovery guide](GUIDE.md#make-one-folder-self-cleaning).
 
 ## Feature comparison
 
@@ -31,6 +31,6 @@ The links in the Hazel column go to Noodlesoft's documentation. The Folder Rules
 
 ## Operating limits
 
-Folder Rules is a personal, ad-hoc signed build. The tests exercise local moves, recovery, the keyboard workflow and a 10,000-entry folder. They do not establish equivalent reliability across OS versions, file providers or removable drives. There is no commercial support agreement. Optional update checks look for new Folder Rules releases on GitHub. Installation is manual.
+Folder Rules is a personal, ad-hoc signed build. The tests exercise local moves, recovery, the keyboard workflow and a 10,000-entry folder. They do not establish equivalent reliability across OS versions, file providers or removable drives. There is no commercial support agreement. Optional update checks announce new releases on GitHub. [Homebrew installations](DISTRIBUTION.md#update-with-homebrew) support **Update & Restart** in Settings from version 1.3.0 onward.
 
 The [issue tracker](https://github.com/tobiolutimehin/FolderRules/issues) shows remaining work and completed issues. Examples include [nested conditions](https://github.com/tobiolutimehin/FolderRules/issues/12), [date options](https://github.com/tobiolutimehin/FolderRules/issues/15), [ordered actions](https://github.com/tobiolutimehin/FolderRules/issues/27) and [Finder integration](https://github.com/tobiolutimehin/FolderRules/issues/35). Cloud accounts, cross-device sync, arbitrary scripts and an extension marketplace are deliberately outside this project.

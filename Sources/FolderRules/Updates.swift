@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import HomebrewUpdate
 import Observation
 
 @Observable @MainActor
@@ -10,13 +11,19 @@ final class Updates {
     static let version = installedVersion ?? "Development build"
     var status = ""
     var isChecking = false
-    var newer = false
+    enum Offer: Equatable {
+        case homebrew(String)
+        case manual
+    }
+    var offer: Offer?
+    var newer: Bool { offer != nil }
+    private nonisolated static let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/FolderRulesUpdater")
     @ObservationIgnored private var request: Task<Void, Never>?
 
     func stop() {
         request?.cancel()
         request = nil
-        newer = false
+        offer = nil
         isChecking = false
         status = ""
     }
@@ -37,7 +44,7 @@ final class Updates {
     func check() {
         guard !isChecking else { return }
         status = ""
-        newer = false
+        offer = nil
         isChecking = true
         request = Task {
             struct Release: Decodable { let tag_name: String }
@@ -49,13 +56,63 @@ final class Updates {
                 let (data, response) = try await session.data(for: query)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 let tag = try JSONDecoder().decode(Release.self, from: data).tag_name
+                let result = try Self.result(for: tag, installed: Self.installedVersion)
+                var available: Offer?
+                if result.newer {
+                    let release = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+                    available = await Self.managedCopy() == nil ? .manual : .homebrew(release)
+                }
                 guard !Task.isCancelled else { return }
-                (newer, status) = try Self.result(for: tag, installed: Self.installedVersion)
+                status = result.status
+                offer = available
             } catch {
                 guard !Task.isCancelled else { return }
                 status = "Couldn’t check releases. Check your connection and try again."
             }
             isChecking = false
+        }
+    }
+
+    private nonisolated static func managedCopy() async -> HomebrewInstall? {
+        let bundle = Bundle.main
+        guard let install = HomebrewInstall.detect(app: bundle.bundleURL),
+              install.version == bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
+              FileManager.default.isExecutableFile(atPath: helper.path) else { return nil }
+        return install
+    }
+
+    static func prepare(_ release: String) async throws {
+        guard let install = await managedCopy() else { throw HomebrewInstall.Problem.changed }
+        try await install.prepare(for: release)
+    }
+
+    static func startHelper(_ release: String) throws {
+        let process = Process()
+        process.executableURL = helper
+        process.arguments = [String(getpid()), release]
+        try process.run()
+    }
+}
+
+extension Workspace {
+    func updateAndRestart() {
+        guard !testing else { return }
+        Task { await requestUpdate(prepare: Updates.prepare, quit: { NSApp.terminate(nil) }) }
+    }
+
+    func requestUpdate(prepare: (String) async throws -> Void, quit: () -> Void) async {
+        guard !busy, sheet == nil, store != nil, pendingUpdate == nil,
+              case let .homebrew(release) = updates.offer else { return }
+        work = "Preparing the update with Homebrew…"
+        do {
+            try await prepare(release)
+            // Keep arrivals queued until the normal quit checkpoint has saved them.
+            work = nil
+            pendingUpdate = release
+            quit()
+        } catch {
+            tell(error.localizedDescription, error: true)
+            completed()
         }
     }
 }
