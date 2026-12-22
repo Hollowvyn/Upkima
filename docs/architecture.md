@@ -98,6 +98,6 @@ TEST_JOURNALED_BURST=1 swift test -c release --filter AutomationIntegrationTests
 TEST_LARGE_FOLDER=1 ./test-ui.sh
 ```
 
-The restart probe uses a temporary support directory and test-only key. It kills only its own child processes. The desktop harness briefly takes focus. The package command signs and verifies a staged bundle without opening it.
+The restart probe uses a temporary support directory and test-only key. It kills only its own child processes. The keyboard harness takes focus inside the local test VM. The package command signs and verifies a staged bundle without opening it.
 
 Before distributing a build, exercise a real 1.4 upgrade and attempted downgrade in a disposable account on the minimum supported macOS and a current Mac. Verify Keychain denial and recovery, Login Items, notifications, Trash, Homebrew handoff, cold start and long-running idle behavior. The local test suite deliberately substitutes dependencies for several of those operations.

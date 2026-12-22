@@ -1,13 +1,95 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-swift build -c debug
-bin="$(swift build -c debug --show-bin-path)"
 
-log="$(mktemp "${TMPDIR:-/tmp}/UpkimaUI.XXXXXXXX")"
-trap 'rm -f "$log"' EXIT
-"$bin/Upkima" --ui-test | tee "$log"
-if ! grep -q '^PASS ' "$log"; then
+mode="${1:---vm}"
+if [[ $# -gt 1 || ( "$mode" != --vm && "$mode" != --desktop ) ]]; then
+    echo "Usage: ./test-ui.sh [--vm | --desktop]" >&2
+    exit 2
+fi
+
+if [[ "$mode" == --vm ]]; then
+    tart="$(command -v tart || true)"
+    tart="${tart:-$HOME/Applications/tart.app/Contents/MacOS/tart}"
+    if [[ ! -x "$tart" ]]; then
+        echo "Install Tart and create the upkima-ui VM before running the keyboard suite. See README.md." >&2
+        exit 1
+    fi
+    vm=upkima-ui
+    state="$("$tart" get "$vm" --format json | plutil -extract State raw -o - -)"
+    if [[ "$state" != stopped ]]; then
+        echo "The $vm guest is already in use. Stop it before running the keyboard suite." >&2
+        exit 1
+    fi
+fi
+
+swift build -c debug --product Upkima --jobs 2
+bin="$(swift build -c debug --show-bin-path)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/UpkimaUI.XXXXXXXX")"
+vm_pid=
+vm_ready=false
+guest_dir=
+
+cleanup() {
+    if [[ -n "$vm_pid" ]] && kill -0 "$vm_pid" 2>/dev/null; then
+        if [[ "$vm_ready" == true ]]; then
+            if [[ -n "$guest_dir" ]]; then
+                "$tart" exec "$vm" /bin/rm -rf "$guest_dir" >/dev/null 2>&1 || true
+            fi
+            "$tart" stop "$vm" --timeout 20 >/dev/null 2>&1 || kill "$vm_pid" 2>/dev/null || true
+        else
+            kill "$vm_pid" 2>/dev/null || true
+        fi
+        wait "$vm_pid" 2>/dev/null || true
+    fi
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ "$mode" == --desktop ]]; then
+    "$bin/Upkima" --ui-test | tee "$scratch/test.log"
+else
+    vm_args=(--no-graphics --no-audio --no-clipboard)
+    if [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]]; then
+        vm_args+=(--net-host)
+    fi
+
+    echo "Starting the $vm test VM..."
+    "$tart" run "$vm" "${vm_args[@]}" >"$scratch/vm.log" 2>&1 &
+    vm_pid=$!
+    deadline=$((SECONDS + 120))
+    until "$tart" exec "$vm" /usr/bin/true >/dev/null 2>&1; do
+        if ! kill -0 "$vm_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+            cat "$scratch/vm.log" >&2
+            echo "The $vm guest did not become ready." >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    vm_ready=true
+    guest_dir="$("$tart" exec "$vm" /usr/bin/mktemp -d /tmp/UpkimaUI.XXXXXXXX)"
+    "$tart" exec -i "$vm" /bin/sh -ec 'cat > "$1"; chmod 700 "$1"' sh "$guest_dir/Upkima" <"$bin/Upkima"
+
+    guest_env=("TEST_LARGE_FOLDER=${TEST_LARGE_FOLDER:-0}" "TEST_CLEANUP_ONLY=${TEST_CLEANUP_ONLY:-0}")
+    if [[ -n "${TEST_SNAPSHOTS:-}" ]]; then
+        "$tart" exec "$vm" /bin/mkdir "$guest_dir/snapshots"
+        guest_env+=("TEST_SNAPSHOTS=$guest_dir/snapshots")
+    fi
+    test_status=0
+    "$tart" exec "$vm" /usr/bin/env "${guest_env[@]}" "$guest_dir/Upkima" --ui-test \
+        | tee "$scratch/test.log" || test_status=$?
+    if [[ -n "${TEST_SNAPSHOTS:-}" ]]; then
+        "$tart" exec "$vm" /usr/bin/tar -cf - -C "$guest_dir/snapshots" . \
+            | tar -xf - -C "$TEST_SNAPSHOTS"
+    fi
+    if (( test_status != 0 )); then
+        exit "$test_status"
+    fi
+fi
+
+if ! grep -q '^PASS ' "$scratch/test.log"; then
     echo "Upkima exited without running the UI checks." >&2
     exit 1
 fi

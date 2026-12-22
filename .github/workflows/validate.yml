@@ -31,5 +31,3 @@ jobs:
         run: xcodebuild -project Upkima.xcodeproj -scheme 'UpkimaDebug' -destination "platform=macOS,arch=$(uname -m)" -quiet build
       - name: Build release products
         run: swift build -c release
-      - name: Run keyboard UI tests on the hosted Mac
-        run: bash test-ui.sh

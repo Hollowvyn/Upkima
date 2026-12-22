@@ -142,7 +142,16 @@ swift test
 Scripts/test-restart.sh
 ```
 
-The [Validate macOS workflow](https://github.com/Hollowvyn/Upkima/actions/workflows/validate.yml) runs the keyboard UI suite on a GitHub-hosted Mac for pull requests and pushes to `main`. To run it for another pushed branch, select that branch in **Run workflow**. For an intentional local run, `./test-ui.sh` needs an unlocked desktop and takes keyboard focus.
+The keyboard UI suite runs on your Mac in a [Tart](https://tart.run/quick-start/) VM with its own desktop. The test script builds the current checkout, boots the guest without a window, passes it the debug executable and shuts it down after the run.
+
+On an Apple silicon Mac running macOS 26 or later, install Tart and create the guest once.
+
+```sh
+tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest upkima-ui
+tart set upkima-ui --cpu 2 --memory 6144
+```
+
+Run `./test-ui.sh` from the checkout. Use `./test-ui.sh --desktop` when you intend to give the test your desktop's keyboard focus.
 
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
