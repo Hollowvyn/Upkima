@@ -31,7 +31,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-folder-rules)
 
-[Download the 1.3.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
+[Download the 1.4.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.4.0/FolderRules-1.4.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
 
 ## Architecture
 
@@ -84,12 +84,13 @@ Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdat
 <details>
 <summary>Where to start in the source</summary>
 
-The [FolderRules app](Sources/FolderRules) depends on RuleCore, RuleStorage, and HomebrewUpdate. RuleStorage uses RuleCore. Both run independently of SwiftUI and AppKit. For the build distributed through Homebrew, see the [1.3.0 source](https://github.com/tobiolutimehin/FolderRules/tree/v1.3.0).
+The [FolderRules app](Sources/FolderRules) depends on RuleCore, RuleStorage, HomebrewUpdate, and AppUpdates. RuleStorage uses RuleCore. Both run independently of SwiftUI and AppKit. [Browse the 1.4.0 release source](https://github.com/tobiolutimehin/FolderRules/tree/v1.4.0).
 
 - **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderRules/Editor), [rule changes and imports](Sources/FolderRules/Workspace+Rules.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
 - **Watching** · [File identity](Sources/RuleCore/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).
 - **Persistence** · [SQLite access](Sources/RuleStorage/StoreSQLite.swift), [Keychain access](Sources/RuleStorage/StoreKey.swift), and [portable backups](Sources/RuleCore/Backup.swift).
 - **Interface** · [Folder views](Sources/FolderRules/Folder), [keyboard shortcuts](Sources/FolderRules/Commands.swift), and [command search](Sources/FolderRules/Palette.swift).
+- **App Updates** · [Discovery, scheduling and update execution](Sources/AppUpdates), [review screen](Sources/FolderRules/AppUpdates) and [Homebrew integration](Sources/HomebrewUpdate).
 
 </details>
 

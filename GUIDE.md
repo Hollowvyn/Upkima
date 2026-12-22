@@ -23,9 +23,9 @@ When the installation finishes, open **Applications → Folder Rules**. [Try you
 
 ### Install without Homebrew
 
-[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg)
+[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.4.0/FolderRules-1.4.0-arm64.dmg)
 
-1. In **Downloads**, double-click `FolderRules-1.3.0-arm64.dmg`.
+1. In **Downloads**, double-click `FolderRules-1.4.0-arm64.dmg`.
 2. In the window that opens, drag **Folder Rules** onto **Applications**.
 3. In Finder, open **Applications** and double-click **Folder Rules**.
 

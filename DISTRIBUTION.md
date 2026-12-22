@@ -2,7 +2,7 @@
 
 Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
 
-**First launch.** Version 1.3.0 is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected the Homebrew installation during testing. macOS can also block the disk image copy or ask again after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+**First launch.** Version 1.4.0 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
 
 ## Homebrew
 
@@ -71,10 +71,10 @@ On the [latest release page](https://github.com/tobiolutimehin/FolderRules/relea
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 1.3.0, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 1.4.0, run
 
 ```sh
-shasum -a 256 -c FolderRules-1.3.0-arm64.dmg.sha256
+shasum -a 256 -c FolderRules-1.4.0-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
