@@ -122,6 +122,8 @@ gh release create "v$version" --verify-tag --title "Folder Rules $version" --gen
   "Releases/$image" "Releases/$image.sha256"
 ```
 
-After publishing, download the public DMG and verify it against the staged copy. Update the direct download links, release details and signing guidance in the [README](README.md#installation) and [user guide](GUIDE.md#installation). Update the checksum example here. The links target a specific release because the asset name includes the version.
+After publishing, download the public DMG and verify it against the staged copy. Update the direct download links, release details and signing guidance in the [README](README.md#installation), [user guide](GUIDE.md#installation) and [download page](docs/index.html). Update the checksum example here. The links target a specific release because the asset name includes the version.
+
+GitHub Pages serves [the download page](https://tobiolutimehin.github.io/FolderRules/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the two commands above.
 
 For an identified-developer release, arrange a Developer ID Application certificate and Apple notarization credentials. Follow Apple's [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) workflows. Sign the hardened app and disk image, notarize and staple the final image, and then generate checksums and the cask from those final bytes. The current scripts produce personal ad-hoc builds only.

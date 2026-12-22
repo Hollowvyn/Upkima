@@ -4,7 +4,7 @@
 
 Folder Rules is a macOS menu bar app for organizing files automatically. It can file invoices as they arrive in Downloads, archive screenshots after a week or keep the newest 20 files in a folder. You can preview every move before turning on automation.
 
-[User guide](GUIDE.md) · [Compare with Hazel 6](HAZEL-6.md) · [Build and test](#build-and-test) · [Releases](https://github.com/tobiolutimehin/FolderRules/releases) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
+[Download page](https://tobiolutimehin.github.io/FolderRules/) · [User guide](GUIDE.md) · [Compare with Hazel 6](HAZEL-6.md) · [Build and test](#build-and-test) · [Releases](https://github.com/tobiolutimehin/FolderRules/releases) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
 ## Installation
 
