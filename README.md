@@ -35,7 +35,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
-[Download the 2.1.0 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
+[Download the 2.1.1 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.1/Upkima-2.1.1-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
 
 ## Architecture
 
@@ -88,7 +88,7 @@ Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdat
 <details>
 <summary>Where to start in the source</summary>
 
-The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.1.0 release source](https://github.com/Hollowvyn/Upkima/tree/v2.1.0).
+The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.1.1 release source](https://github.com/Hollowvyn/Upkima/tree/v2.1.1).
 
 - **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/Upkima/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
 - **Watching** · [File identity](Sources/MacFileSystem/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).

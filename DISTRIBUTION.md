@@ -2,7 +2,7 @@
 
 Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
 
-**First launch.** Version 2.1.0 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+**First launch.** Version 2.1.1 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
 
 ## Homebrew
 
@@ -31,7 +31,7 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 
 ### Upgrading to Upkima
 
-Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or [switch to the Hollowvyn tap](#switch-to-the-hollowvyn-tap). Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
+Upkima 2.1.0 was the first release under the new name. Existing Homebrew installs can use **Update & Restart** or [switch to the Hollowvyn tap](#switch-to-the-hollowvyn-tap). Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
 
 For a manual install, quit the app and replace `Folder Rules.app` in Applications.
 
@@ -90,10 +90,10 @@ On the [latest release page](https://github.com/Hollowvyn/Upkima/releases/latest
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.1.0, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.1.1, run
 
 ```sh
-shasum -a 256 -c Upkima-2.1.0-arm64.dmg.sha256
+shasum -a 256 -c Upkima-2.1.1-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.

@@ -23,9 +23,9 @@ When the installation finishes, open **Folder Rules.app** in Applications. The w
 
 ### Install without Homebrew
 
-[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg)
+[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.1/Upkima-2.1.1-arm64.dmg)
 
-1. In **Downloads**, double-click `Upkima-2.1.0-arm64.dmg`.
+1. In **Downloads**, double-click `Upkima-2.1.1-arm64.dmg`.
 2. In the window that opens, drag **Folder Rules.app** onto **Applications**.
 3. In Finder, open **Applications** and double-click **Folder Rules.app** to open Upkima.
 

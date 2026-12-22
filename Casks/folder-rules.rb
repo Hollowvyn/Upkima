@@ -1,6 +1,6 @@
 cask "folder-rules" do
-  version "2.1.0"
-  sha256 "64e25d43f8078f256fbb55f24c1fa2d7d649cc7ea8b05dd82d531038cc989890"
+  version "2.1.1"
+  sha256 "f3b7305c62433d3d330577ae845618abfc18e39797bd2ac5ea20af5519c0e65c"
 
   url "file://#{__dir__}/../Releases/Upkima-#{version}-arm64.dmg"
   name "Upkima"
