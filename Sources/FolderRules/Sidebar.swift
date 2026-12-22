@@ -1,0 +1,92 @@
+import SwiftUI
+import RuleCore
+
+struct Sidebar: View {
+    let model: Workspace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                FolderArt(size: 31)
+                Text("Folder Rules").font(.system(size: 17, weight: .semibold))
+            }.padding(.bottom, 18).padding(.leading, 6)
+            Button(action: model.palette) {
+                HStack {
+                    Image(systemName: "magnifyingglass")
+                    Text("Commands")
+                    Spacer()
+                    KeyHint("⌘K")
+                }.padding(.horizontal, 10).frame(height: 34)
+                    .background(Color.canvas.opacity(0.88), in: .rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline))
+            }.foregroundStyle(.secondary)
+            HStack {
+                Text("Folders").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Button(action: model.chooseFolder) {
+                    Image(systemName: "plus").fontWeight(.medium).frame(width: 22, height: 22)
+                }.help("Add folder (⌘O)").accessibilityLabel("Add folder")
+            }.padding(.init(top: 23, leading: 9, bottom: 6, trailing: 4))
+            FolderList(model: model)
+            Divider().padding(.vertical, 11)
+            Button(action: model.showSettings) {
+                HStack {
+                    Image(systemName: "gearshape")
+                    Text("Settings")
+                    if model.updates.newer {
+                        Circle().fill(.orange).frame(width: 7, height: 7).accessibilityLabel("Update available")
+                    }
+                    Spacer()
+                    KeyHint("⌘,")
+                }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
+                    .background(model.settings ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
+            }.accessibilityAddTraits(model.settings ? .isSelected : [])
+        }.padding(.horizontal, 14).padding(.top, 44).padding(.bottom, 14)
+            .buttonStyle(.plain).background(Color.rail).disabled(model.failure != nil)
+    }
+}
+
+private struct FolderList: View {
+    let model: Workspace
+
+    var body: some View {
+        let folders = model.config.folders
+        if folders.isEmpty {
+            Text("No folders yet").font(.callout).foregroundStyle(.secondary).padding(.horizontal, 9).padding(.top, 4)
+        }
+        ScrollView {
+            LazyVStack(spacing: 3) {
+                ForEach(folders) { folder in
+                    Button { model.select(folder.id) } label: {
+                        FolderLabel(folder: folder, selected: !model.settings && model.selection == folder.id,
+                                    issue: model.issues[folder.id], watching: model.active.contains(folder.id))
+                    }.help(folder.path)
+                }
+            }
+        }
+    }
+}
+
+private struct FolderLabel: View {
+    let folder: WatchedFolder
+    let selected: Bool
+    let issue: String?
+    let watching: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: selected ? "folder.fill" : "folder")
+                .foregroundStyle(selected ? Color.pine : Color.secondary)
+            Text(folder.title).lineLimit(1).truncationMode(.middle)
+                .fontWeight(selected ? .medium : .regular)
+            Spacer()
+            if let issue {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel(issue)
+            } else if watching {
+                Circle().fill(Color.pine).frame(width: 7, height: 7).accessibilityLabel("Watching")
+            }
+        }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
+            .background(selected ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}

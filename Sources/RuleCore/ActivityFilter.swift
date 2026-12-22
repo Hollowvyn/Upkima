@@ -37,6 +37,7 @@ public struct ActivityFilter: Equatable, Sendable {
     public init() {}
 
     public func results(in activity: [Activity], now: Date = .now, calendar: Calendar = .current) -> [Activity] {
+        guard self != ActivityFilter() else { return activity }
         let range = period.range(now: now, calendar: calendar)
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return activity.filter { entry in

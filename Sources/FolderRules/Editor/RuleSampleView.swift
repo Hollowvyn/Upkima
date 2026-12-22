@@ -2,9 +2,6 @@ import RuleCore
 import SwiftUI
 
 struct RuleSampleView: View {
-    let folder: WatchedFolder
-    let rule: Rule
-
     private enum Phase {
         case reading
         case ready(DraftPreview)
@@ -13,9 +10,11 @@ struct RuleSampleView: View {
 
     private struct Input: Equatable {
         let folder: WatchedFolder
-        let rule: Rule
+        let draft: RuleDraft
     }
 
+    let folder: WatchedFolder
+    let draft: RuleDraft
     @State private var phase = Phase.reading
 
     var body: some View {
@@ -33,35 +32,55 @@ struct RuleSampleView: View {
                 Label(message, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case .ready(let sample):
-                results(sample)
+                SampleResults(sample: sample, protecting: draft.effect == .protect)
             }
             Spacer(minLength: 0)
-            if !rule.enabled {
+            if !draft.rule.enabled {
                 Text("Preview assumes this rule is enabled.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(14)
         .background(Color.canvas, in: .rect(cornerRadius: 10))
-        .task(id: Input(folder: folder, rule: rule)) {
-            phase = .reading
-            do {
-                try await Task.sleep(for: .milliseconds(220))
-                let sample = try await DraftPreview.load(folder: folder, rule: rule)
-                if !Task.isCancelled { phase = .ready(sample) }
-            } catch {
-                if !Task.isCancelled { phase = .problem(error.localizedDescription) }
-            }
-        }
+        .task(id: Input(folder: folder, draft: draft)) { await load() }
     }
 
-    @ViewBuilder private func results(_ sample: DraftPreview) -> some View {
+    private func load() async {
+        phase = .reading
+        do {
+            try await Task.sleep(for: .milliseconds(220))
+            let sample = try await DraftPreview.load(folder: folder, rule: draft.parsedRule)
+            if !Task.isCancelled { phase = .ready(sample) }
+        } catch {
+            if !Task.isCancelled { phase = .problem(error.localizedDescription) }
+        }
+    }
+}
+
+struct SampleHint: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.text.magnifyingglass").font(.largeTitle)
+            Text("Live preview").font(.headline).foregroundStyle(.primary)
+            Text("Add a condition and a destination to see which files would move.")
+                .multilineTextAlignment(.center)
+        }.foregroundStyle(.secondary).padding(22)
+            .frame(width: 260, height: 402)
+            .background(Color.canvas, in: .rect(cornerRadius: 10))
+    }
+}
+
+private struct SampleResults: View {
+    let sample: DraftPreview
+    let protecting: Bool
+
+    var body: some View {
         if sample.checked == 0 {
             Text("This folder is empty.").foregroundStyle(.secondary)
         } else {
             let count = sample.total
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(count.formatted()).font(.title2.bold()).foregroundStyle(Color.pine)
-                Text(rule.ignore == true ? "protected" : (count == 1 ? "match" : "matches"))
+                Text(protecting ? "protected" : (count == 1 ? "match" : "matches"))
                 Spacer()
                 Text("\(sample.checked) checked").font(.caption).foregroundStyle(.secondary)
             }
@@ -73,7 +92,7 @@ struct RuleSampleView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(sample.matches) { match in
-                            row(match)
+                            SampleRow(match: match, protecting: protecting)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -85,11 +104,16 @@ struct RuleSampleView: View {
             }
         }
     }
+}
 
-    private func row(_ match: DraftPreview.Match) -> some View {
+private struct SampleRow: View {
+    let match: DraftPreview.Match
+    let protecting: Bool
+
+    var body: some View {
         let detail = match.blockedReason ?? match.destination
-        let symbol = rule.ignore == true ? "shield" : "arrow.turn.down.right"
-        return VStack(alignment: .leading, spacing: 3) {
+        let symbol = protecting ? "shield" : "arrow.turn.down.right"
+        VStack(alignment: .leading, spacing: 3) {
             Text(match.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
             Label(detail, systemImage: match.blockedReason == nil ? symbol : "exclamationmark.triangle")
                 .font(.caption)

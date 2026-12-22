@@ -3,6 +3,31 @@ import RuleCore
 import ServiceManagement
 import UniformTypeIdentifiers
 
+extension NSOpenPanel {
+    static func chooseDirectory(prompt: String, message: String) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = prompt
+        panel.message = message
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}
+
+extension URL {
+    func resolvedDirectoryPath() throws -> String {
+        guard let path = realpath(self.path, nil) else {
+            throw CocoaError(.fileReadUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "Couldn’t open that folder. Check access and try again."
+            ])
+        }
+        defer { free(path) }
+        return String(cString: path)
+    }
+}
+
 extension Workspace {
     func confirm(_ title: String, _ reason: String, _ action: String) -> Bool {
         let dialog = NSAlert()
@@ -13,15 +38,33 @@ extension Workspace {
         return dialog.runModal() == .alertFirstButtonReturn
     }
 
+    func approveAutomaticTrash(_ folder: WatchedFolder) -> Bool {
+        let rules = folder.rules.filter { $0.enabled && $0.trash == true }
+        guard !rules.isEmpty else { return true }
+        let scope = folder.includeExisting == true ? "existing and new files" : "new arrivals"
+        let list = rules.prefix(5).map(\.name).joined(separator: ", ")
+        let more = rules.count > 5 ? " and \(rules.count - 5) more" : ""
+        return approveTrash("Allow automatic moves to Trash in \(folder.title)?",
+            "These rules can send \(scope) to macOS Trash without another prompt, including as files age.\n\n\(list)\(more)",
+            "Allow Automatic Trash")
+    }
+
+    func approveTrash(_ title: String, _ detail: String, _ action: String) -> Bool {
+        // A debug UI test must never grant permission to use the real Trash.
+        guard !testing else { return false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail + "\n\nFolder Rules never empties Trash. Undo needs the original item to remain there. macOS or another app may empty it."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: action)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     func chooseFolder() {
         guard !busy else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Add Folder"
-        panel.message = "Folder Rules needs access to check names and move matches to destinations you choose. Watching starts paused. File contents are never read."
-        if panel.runModal() == .OK, let url = panel.url { add(url) }
+        let message = "Folder Rules needs access to check names and move matches to destinations you choose. Watching starts paused. File contents are never read."
+        if let url = NSOpenPanel.chooseDirectory(prompt: "Add Folder", message: message) { add(url) }
     }
 
     func requestFileSettings() {

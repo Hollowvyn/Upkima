@@ -2,7 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 import ServiceManagement
-import RuleCore
 
 @main
 enum FolderRules {
@@ -17,17 +16,47 @@ enum FolderRules {
             alert.runModal()
             return
         }
-        let delegate = AppDelegate()
         app.setActivationPolicy(.accessory)
+        let delegate = AppDelegate(model: makeWorkspace())
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
+    }
+
+    @MainActor private static func makeWorkspace() -> Workspace {
+        #if DEBUG
+        if CommandLine.arguments.contains("--ui-test") {
+            let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
+            return Workspace(directory: directory, testing: true)
+        }
+        #endif
+        return Workspace(directory: URL.applicationSupportDirectory.appending(component: "Folder Rules"), testing: false)
     }
 }
 
 final class CommandWindow: NSWindow {
-    weak var workspace: Workspace?
+    private let workspace: Workspace
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        let size = NSSize(width: 916, height: 594)
+        super.init(contentRect: NSRect(origin: .zero, size: size),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                   backing: .buffered, defer: false)
+        title = "Folder Rules"
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = true
+        minSize = NSSize(width: 810, height: 528)
+        let host = NSHostingView(rootView: WorkspaceView(model: workspace))
+        host.sizingOptions = []
+        contentView = host
+        setContentSize(size)
+        center()
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, attachedSheet == nil, workspace?.handle(event) == true { return }
+        if event.type == .keyDown, attachedSheet == nil, workspace.handle(event) { return }
         super.sendEvent(event)
     }
 }
@@ -37,54 +66,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var status: NSStatusItem?
     private var hotkey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
-    private(set) var window: CommandWindow!
-    private(set) var model: Workspace!
-    #if DEBUG
-    private let testMode = CommandLine.arguments.contains("--ui-test")
-    #else
-    private let testMode = false
-    #endif
+    let model: Workspace
+    private(set) lazy var window = CommandWindow(workspace: model)
+
+    init(model: Workspace) {
+        self.model = model
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let files = FileManager.default
-        let directory = testMode
-            ? files.temporaryDirectory.appendingPathComponent("FolderRulesUITest-\(UUID())")
-            : URL.applicationSupportDirectory.appendingPathComponent("Folder Rules")
-        model = Workspace(directory: directory, testing: testMode)
         setupMenu()
-        if !testMode {
+        if !model.testing {
             setupStatusItem()
             model.hotkeyWorks = installHotkey()
         }
-        window = CommandWindow(contentRect: NSRect(x: 0, y: 0, width: 916, height: 594),
-                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                               backing: .buffered, defer: false)
-        window.workspace = model
-        window.title = "Folder Rules"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 810, height: 528)
-        let host = NSHostingView(rootView: WorkspaceView(model: model))
-        host.sizingOptions = []
-        window.contentView = host
-        window.setContentSize(NSSize(width: 916, height: 594))
-        window.center()
         let openedByLogin = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == FourCharCode(keyAELaunchedAsLogInItem)
-        if !openedByLogin || testMode { show() }
+        if !openedByLogin || model.testing { show() }
         Task {
             await model.open()
             if model.failure != nil { show() }
             #if DEBUG
-            if testMode { await runKeyboardTest() }
+            if model.testing { await runKeyboardTest() }
             #endif
         }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if model != nil && !testMode { model.login = SMAppService.mainApp.status }
+        if !model.testing { model.login = SMAppService.mainApp.status }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -93,8 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model?.work != nil { NSSound.beep(); return .terminateCancel }
-        do { try model?.checkpointBeforeQuit() }
+        if model.work != nil { NSSound.beep(); return .terminateCancel }
+        do { try model.checkpointBeforeQuit() }
         catch {
             show()
             if model.confirm("Couldn’t save watcher state",
@@ -174,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.isEnabled = enabled
         }
         let ready = !model.busy && model.sheet == nil
-        let label = model.failure != nil ? "Storage unavailable" : model.work ??
+        let label = model.failure != nil ? "Storage unavailable" : model.progress ?? model.work ??
             (model.issues.isEmpty ? "Watching \(model.active.count) of \(model.config.folders.count) folders" : "Folder access needs attention")
         item(label, #selector(show), enabled: false)
         item("Open Folder Rules", #selector(show))
@@ -186,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (folder.includeExisting == true ? "Auto-Move Existing and New in " : "Watch New Files in ")
             item(actionTitle + folder.title, #selector(toggle), enabled: ready && model.canWatch)
         }
-        if let folder = model.folder, !model.latestBatch.isEmpty {
+        if let folder = model.folder, model.latestBatchID != nil {
             item("Undo Last Move in " + folder.title, #selector(undoMove), enabled: ready)
         }
         menu.addItem(.separator())

@@ -14,19 +14,27 @@ struct SettingsView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    general
+                    GeneralSettings(model: model)
                     Divider()
-                    releases
+                    UpdateSettings(model: model)
                     Divider()
-                    localData
+                    LocalDataSettings(model: model)
                     Text("Folder Rules \(Updates.version)   ·   GPLv3+")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 6).padding(.bottom, 20)
             }
         }.padding(.horizontal, 28).padding(.top, 42)
     }
+}
 
-    private var general: some View {
+private struct GeneralSettings: View {
+    let model: Workspace
+
+    private var launchAtLogin: Binding<Bool> {
+        Binding(get: { model.login == .enabled || model.login == .requiresApproval }, set: model.setLogin)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("General").font(.headline)
             HStack {
@@ -35,17 +43,21 @@ struct SettingsView: View {
                 if model.hotkeyWorks { KeyHint("⌃⌥⌘R") }
                 else { Text("Global shortcut unavailable. Use ⌘K in the window.").foregroundStyle(.secondary) }
             }
-            Toggle("Launch at login", isOn: Binding(get: {
-                model.login == .enabled || model.login == .requiresApproval
-            }, set: model.setLogin)).toggleStyle(.switch).controlSize(.small).disabled(model.testing)
+            Toggle("Launch at login", isOn: launchAtLogin)
+                .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
             if model.login == .requiresApproval {
-                Button("Review login permission…") { model.requestLoginSettings() }
+                Button("Review login permission…", action: model.requestLoginSettings)
             }
-            Button("Review file access…") { model.requestFileSettings() }
+            Button("Review file access…", action: model.requestFileSettings)
         }
     }
+}
 
-    private var releases: some View {
+private struct UpdateSettings: View {
+    let model: Workspace
+
+    var body: some View {
+        let updates = model.updates
         VStack(alignment: .leading, spacing: 9) {
             Text("Updates").font(.headline)
             HStack {
@@ -53,37 +65,41 @@ struct SettingsView: View {
                         Binding(get: { model.config.checkUpdates }, set: model.setUpdates))
                     .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
                 Spacer()
-                if model.updates.isChecking { ProgressView().controlSize(.small) }
+                if updates.isChecking { ProgressView().controlSize(.small) }
                 if model.config.checkUpdates {
-                    Button("Check Now") { model.updates.check() }.disabled(model.updates.isChecking)
+                    Button("Check Now", action: updates.check).disabled(updates.isChecking)
                 }
             }
             Text("Folder Rules checks GitHub for new releases. It never sends folder data or installs updates automatically.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !model.updates.status.isEmpty {
+            if !updates.status.isEmpty {
                 HStack {
-                    Text(model.updates.status)
-                    if model.updates.newer {
+                    Text(updates.status)
+                    if updates.newer {
                         Link("View release", destination: Updates.releasePage)
                     }
                 }
             }
         }
     }
+}
 
-    private var localData: some View {
+private struct LocalDataSettings: View {
+    let model: Workspace
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text("Local data").font(.headline)
             Text("Settings and the latest 500 actions are encrypted on this Mac. The key stays in your login Keychain. Configuration exports are plain JSON.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Export Configuration…") { model.export(diagnostics: false) }
-                Button("Import Rules…") { model.importRules() }.disabled(model.folder == nil)
+                Button("Import Rules…", action: model.importRules).disabled(model.folder == nil)
                 Button("Export Diagnostics…") { model.export(diagnostics: true) }
             }
             HStack {
                 Button("Show Data in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.directory]) }
-                Button("Clear Activity…", role: .destructive) { model.clearHistory() }.disabled(model.history.isEmpty)
+                Button("Clear Activity…", role: .destructive, action: model.clearHistory).disabled(model.history.isEmpty)
             }
         }
     }

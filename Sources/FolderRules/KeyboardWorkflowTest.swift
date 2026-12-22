@@ -71,22 +71,22 @@ extension AppDelegate {
             try snapshot("commands")
             try key("\r", 36)
             try await settle()
-            guard model.page == .preview, model.selectedPlans.count == 1,
+            guard model.page == .preview, model.review?.selectedCount == 1,
                   files.fileExists(atPath: original.path), !files.fileExists(atPath: output.path),
                   model.history.isEmpty else { throw TestFailure(message: "Return did not produce a read-only preview") }
             try snapshot("preview")
-            guard model.unmatched.map(\.name) == ["Unrelated.txt"] else {
+            guard model.review?.unmatched.map(\.name) == ["Unrelated.txt"] else {
                 throw TestFailure(message: "No explanation for the unmatched file")
             }
-            model.showUnmatched = true
+            model.review?.showUnmatched = true
             try await settle()
             try snapshot("unmatched")
             try key("\r", 36, .command)
             try await settle()
-            guard model.history.isEmpty, model.selectedPlans.count == 1 else {
+            guard model.history.isEmpty, model.review?.selectedCount == 1 else {
                 throw TestFailure(message: "The read-only list changed the pending batch")
             }
-            model.showUnmatched = false
+            model.review?.showUnmatched = false
             try key("\r", 36, .command)
             try await settle()
             guard model.page == .activity, model.history.count == 1, model.history.first?.error == nil,
@@ -300,15 +300,17 @@ extension AppDelegate {
         }
     }
 
-    private func settle() async throws {
-        for _ in 0..<80 {
+    private func settle(line: Int = #line) async throws {
+        for attempt in 0..<80 {
             try await Task.sleep(for: .milliseconds(100))
+            // Recover once if another app took focus between test steps.
+            if attempt == 9, !NSApp.isActive, window.attachedSheet == nil { show() }
             if model.work == nil && window.isKeyWindow {
                 try await Task.sleep(for: .milliseconds(170))
-                return
+                if model.work == nil && window.isKeyWindow { return }
             }
         }
-        throw TestFailure(message: "Timed out. Run the test with an unlocked Mac desktop and allow it to focus its window.")
+        throw TestFailure(message: "Timed out at line \(line). Work: \(model.work ?? "idle"). Key window: \(window.isKeyWindow). Run on an unlocked Mac with the test window focused.")
     }
 
     private func snapshot(_ name: String, target: NSWindow? = nil) throws {

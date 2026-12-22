@@ -2,7 +2,7 @@ import AppKit
 import RuleCore
 
 struct Command: Identifiable {
-    var id: String { title + detail }
+    let id: String
     let title: String
     let detail: String
     let symbol: String
@@ -10,7 +10,8 @@ struct Command: Identifiable {
     let action: @MainActor () -> Void
 
     init(_ title: String, _ symbol: String, _ shortcut: String = "", detail: String = "",
-         perform: @escaping @MainActor () -> Void) {
+         id: String? = nil, perform: @escaping @MainActor () -> Void) {
+        self.id = id ?? title
         self.title = title
         self.detail = detail
         self.symbol = symbol
@@ -20,39 +21,51 @@ struct Command: Identifiable {
 }
 
 extension Workspace {
-    var commands: [Command] {
+    var commands: [Command] { matchingCommands(in: commandChoices) }
+
+    func matchingCommands(in choices: [Command]) -> [Command] {
+        let query = search
+        guard !query.isEmpty else { return choices }
+        return choices.filter { ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(query) }
+    }
+
+    var commandChoices: [Command] {
         var result: [Command] = []
         if let folder {
+            let title = folder.title
+            let id = folder.id
             if canPreview {
-                result.append(Command("Preview matches", "eye", "⌘R", detail: folder.title) { self.preview() })
-                if page == .preview && !showUnmatched && !settings && !selectedPlans.isEmpty {
-                    result.append(Command("Move \(selectedPlans.count) selected", "folder", "⌘↩") { self.applySelection() })
+                result.append(Command("Preview matches", "eye", "⌘R", detail: title) { self.preview() })
+                if page == .preview, !settings, let review, !review.showUnmatched, review.selectedCount > 0 {
+                    result.append(Command("Move \(review.selectedCount) selected", "folder", "⌘↩") { self.applySelection() })
                 }
             }
             if canWatch {
-                let watching = active.contains(folder.id)
+                let watching = active.contains(id)
                 result.append(Command(watching ? "Pause watching" : "Watch new arrivals",
-                                      watching ? "pause.circle" : "play.circle", detail: folder.title) {
+                                      watching ? "pause.circle" : "play.circle", detail: title) {
                     if watching { self.toggleWatch() }
                     else { self.toggleWatch(includingExisting: false) }
                 })
                 if !watching || folder.includeExisting != true {
-                    result.append(Command("Auto-move existing and new files", "bolt.fill", detail: folder.title) {
+                    result.append(Command("Auto-move existing and new files", "bolt.fill", detail: title) {
                         self.toggleWatch(includingExisting: true)
                     })
                 }
             }
-            if !latestBatch.isEmpty {
-                result.append(Command("Undo last move", "arrow.uturn.backward", "⌘Z",
-                                      detail: latestBatch.count == 1 ? latestBatch[0].source : "\(latestBatch.count) files") {
+            let batch = latestBatch
+            if let latest = batch.first {
+                let detail = batch.count == 1 ? latest.source : "\(batch.count) files"
+                result.append(Command("Undo last move", "arrow.uturn.backward", "⌘Z", detail: detail,
+                                      id: "undo-\(latest.id)") {
                     self.undoLast()
                 })
             }
             result += [
-                Command("New rule", "plus", "⌘N", detail: folder.title) { self.newRule() },
-                Command("Show rules", "list.bullet", "⌘1") { self.select(folder.id) },
-                Command("Show activity", "clock", "⌘3") { self.select(folder.id, page: .activity) },
-                Command("Import rules", "square.and.arrow.down", detail: folder.title) { self.importRules() }
+                Command("New rule", "plus", "⌘N", detail: title) { self.newRule() },
+                Command("Show rules", "list.bullet", "⌘1") { self.select(id) },
+                Command("Show activity", "clock", "⌘3") { self.select(id, page: .activity) },
+                Command("Import rules", "square.and.arrow.down", detail: title) { self.importRules() }
             ]
             for template in RuleTemplate.allCases {
                 let suffix = template == .cleanup ? "Cleanup" : "Template"
@@ -61,7 +74,7 @@ extension Workspace {
                 })
             }
             for rule in folder.rules {
-                result.append(Command("Edit \(rule.name)", "pencil", detail: rule.destinationLabel) {
+                result.append(Command("Edit \(rule.name)", "pencil", detail: rule.destinationLabel, id: "rule-\(rule.id)") {
                     self.settings = false
                     self.sheet = .editor(rule)
                 })
@@ -74,9 +87,10 @@ extension Workspace {
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
         ]
         for item in config.folders {
-            result.append(Command("Open \(item.title)", "folder", detail: item.path) { self.select(item.id) })
+            let id = item.id
+            result.append(Command("Open \(item.title)", "folder", detail: item.path, id: "folder-\(id)") { self.select(id) })
         }
-        return result.filter { search.isEmpty || ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(search) }
+        return result
     }
 
     func newRule() {
@@ -88,15 +102,24 @@ extension Workspace {
     func palette() {
         guard !busy, sheet == nil else { return }
         search = ""
-        commandIndex = 0
         showCommands = true
     }
 
-    func runCommand(_ index: Int) {
+    func moveCommandSelection(by step: Int) {
         let matches = commands
-        guard matches.indices.contains(index), !busy else { return }
+        guard !matches.isEmpty else { return }
+        let current = matches.firstIndex { $0.id == selectedCommandID } ?? 0
+        let next = min(max(0, current + step), matches.count - 1)
+        selectedCommandID = matches[next].id
+    }
+
+    func runCommand(id: Command.ID? = nil) {
+        guard showCommands, !busy, sheet == nil else { return }
+        let matches = commands
+        guard let target = id ?? selectedCommandID ?? matches.first?.id,
+              let command = matches.first(where: { $0.id == target }) else { return }
         showCommands = false
-        matches[index].action()
+        command.action()
     }
 
     /// Called only for key-down events delivered to our own command window.
@@ -106,9 +129,9 @@ extension Workspace {
         if showCommands {
             switch event.keyCode {
             case 53: showCommands = false
-            case 125: commandIndex = min(commandIndex + 1, max(0, commands.count - 1))
-            case 126: commandIndex = max(0, commandIndex - 1)
-            case 36, 76: if !event.isARepeat { runCommand(commandIndex) }
+            case 125: moveCommandSelection(by: 1)
+            case 126: moveCommandSelection(by: -1)
+            case 36, 76: if !event.isARepeat { runCommand() }
             default:
                 if flags == .command && event.charactersIgnoringModifiers == "k" { showCommands = false }
                 else { return false }
