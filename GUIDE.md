@@ -12,11 +12,12 @@ We recommend Homebrew for easy updates. If you don’t use Homebrew, [download t
 
 If you already installed the app by dragging it into Applications, follow the [switching instructions](DISTRIBUTION.md#switch-to-homebrew) first.
 
-Open **Terminal** and run these two commands. The first adds this project as a source of software for [Homebrew](https://brew.sh/). The second installs Upkima.
+Open **Terminal** and run these commands to add and trust the Upkima tap in [Homebrew](https://brew.sh/), then install the app.
 
 ```sh
 brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew install --cask hollowvyn/upkima/upkima
+brew trust --tap hollowvyn/upkima
+brew install --cask upkima
 ```
 
 When the installation finishes, open **Upkima.app** in Applications. [Try your first rule](#try-it-with-one-pdf) or [upgrade an existing installation](DISTRIBUTION.md#upgrade-from-211-or-earlier).

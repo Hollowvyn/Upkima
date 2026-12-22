@@ -10,10 +10,11 @@ Upkima ships through the `hollowvyn/upkima` [Homebrew tap](https://docs.brew.sh/
 
 ```sh
 brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew install --cask hollowvyn/upkima/upkima
+brew trust --tap hollowvyn/upkima
+brew install --cask upkima
 ```
 
-Open **Upkima.app** in Applications. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/upkima.rb) checks the SHA-256 of the DMG before installing it.
+Open **Upkima.app** in Applications. Trusting the tap lets Homebrew find `upkima` by its short name. You can [trust just the cask](https://docs.brew.sh/Tap-Trust#installing-from-a-tap) by adding the tap and running `brew install --cask hollowvyn/upkima/upkima`. Both install the same [checksummed DMG](Casks/upkima.rb).
 
 ### Switch to Homebrew
 
@@ -137,6 +138,6 @@ gh release create "v$version" --verify-tag --title "Upkima $version" --generate-
 
 After publishing, download the public DMG and verify it against the staged copy. Update the direct download links, release details and signing guidance in the [README](README.md#installation), [user guide](GUIDE.md#installation) and [download page](docs/index.html). Update the checksum example here. The links target a specific release because the asset name includes the version.
 
-GitHub Pages serves [the download page](https://hollowvyn.github.io/Upkima/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the two commands above.
+GitHub Pages serves [the download page](https://hollowvyn.github.io/Upkima/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the Homebrew install commands.
 
 For an identified-developer release, arrange a Developer ID Application certificate and Apple notarization credentials. Follow Apple's [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) workflows. Sign the hardened app and disk image, notarize and staple the final image, and then generate checksums and the cask from those final bytes. The current scripts produce personal ad-hoc builds only.

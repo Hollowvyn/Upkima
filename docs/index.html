@@ -85,7 +85,7 @@
       <div class="install-grid">
         <ol class="steps">
           <li>Press <span class="shortcut"><kbd>⌘</kbd> <kbd>Space</kbd></span>, type “Terminal” and press Return to open <strong>Terminal</strong>.</li>
-          <li>Copy both commands, paste them into Terminal and press Return. Wait for the installation to finish.</li>
+          <li>Copy the commands, paste them into Terminal and press Return. Wait for the installation to finish.</li>
           <li>Open <strong>Upkima.app</strong> from <strong>Applications</strong>. <a href="#first-launch">Mac showing a warning?</a></li>
         </ol>
         <div class="terminal">
@@ -94,7 +94,8 @@
             <button id="copy" type="button" hidden><svg aria-hidden="true"><use href="#copy-icon"/></svg><span>Copy commands</span></button>
           </div>
           <pre><code id="commands"><span>brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git</span>
-<span>brew install --cask hollowvyn/upkima/upkima</span></code></pre>
+<span>brew trust --tap hollowvyn/upkima</span>
+<span>brew install --cask upkima</span></code></pre>
           <div id="copy-status" role="status"></div>
         </div>
       </div>

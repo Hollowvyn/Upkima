@@ -23,7 +23,8 @@ Already using version 2.1.1 or earlier? [Upgrade your existing installation](DIS
 
 ```sh
 brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew install --cask hollowvyn/upkima/upkima
+brew trust --tap hollowvyn/upkima
+brew install --cask upkima
 open "/Applications/Upkima.app"
 ```
 
