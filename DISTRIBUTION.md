@@ -31,7 +31,16 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 
 ### Upgrading to Upkima
 
-Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or the same `brew upgrade` command below. Existing taps can keep their original GitHub remote. For a manual install, quit the app and replace `Folder Rules.app` in Applications. Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
+Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or the same `brew upgrade` command below. Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
+
+For an existing Homebrew installation, `brew update` follows the GitHub redirect and keeps the tap and cask names. Some Homebrew versions require you to trust the cask again after its repository URL changes. If **Update & Restart** reports that Homebrew could not refresh, run these commands. Confirm the redirect is to `tobiolutimehin/Upkima` before trusting the cask.
+
+```sh
+brew update
+brew trust --cask tobiolutimehin/folderrules/folder-rules
+```
+
+Then retry **Update & Restart**. For a manual install, quit the app and replace `Folder Rules.app` in Applications.
 
 If you are upgrading from 1.x, the first launch migrates the 1.x database to encrypted SwiftData. To return to 1.x, quit Upkima and restore the pre-upgrade Application Support backup with its original Keychain key before opening the earlier app. A JSON export restores rules through import. Use the full backup to recover Activity and watch state.
 
