@@ -16,19 +16,16 @@ esac
 
 if [[ "$configuration" == debug ]]; then
     info_template=Packaging/Debug-Info.plist
-    name="$(plutil -extract CFBundleName raw "$info_template")"
-    executable="$(plutil -extract CFBundleExecutable raw "$info_template")"
-    icon="$(plutil -extract CFBundleIconFile raw "$info_template")"
     identifier="$(plutil -extract CFBundleIdentifier raw "$info_template")"
-    app="$PWD/.build/$name.app"
-    swift build -c debug --product Upkima
+    swift build -c debug --jobs 2 --product Upkima
 else
     info_template=Packaging/Info.plist
-    name="Folder Rules"
-    executable=FolderRules
-    icon=Upkima.icns
-    swift build -c release
+    swift build -c release --jobs 2
 fi
+name="$(plutil -extract CFBundleName raw "$info_template")"
+executable="$(plutil -extract CFBundleExecutable raw "$info_template")"
+icon="$(plutil -extract CFBundleIconFile raw "$info_template")"
+app="$PWD/.build/$name.app"
 bin="$(swift build -c "$configuration" --show-bin-path)"
 # File providers can attach Finder metadata to any .app under Documents.
 # Sign and strictly verify a clean bundle before moving it there.
@@ -36,7 +33,6 @@ staging="$(mktemp -d "${TMPDIR:-/tmp}/Upkima.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 bundle="$staging/$name.app"
 mkdir -p "$bundle/Contents/"{MacOS,Resources}
-# The release bundle keeps the executable name expected by published updaters.
 cp -X "$bin/Upkima" "$bundle/Contents/MacOS/$executable"
 cp -X "Packaging/$icon" LICENSE "$bundle/Contents/Resources/"
 info="$bundle/Contents/Info.plist"
@@ -46,15 +42,15 @@ if [[ "$configuration" == debug ]]; then
     signing_args=(--entitlements Packaging/Debug.entitlements)
 else
     mkdir -p "$bundle/Contents/Helpers"
-    cp -X "$bin/UpkimaUpdater" "$bundle/Contents/Helpers/FolderRulesUpdater"
+    cp -X "$bin/UpkimaUpdater" "$bundle/Contents/Helpers/UpkimaUpdater"
     # Strip the linker’s local object paths from the packaged copies before signing.
-    xcrun strip -S "$bundle/Contents/MacOS/FolderRules" "$bundle/Contents/Helpers/FolderRulesUpdater"
+    xcrun strip -S "$bundle/Contents/MacOS/$executable" "$bundle/Contents/Helpers/UpkimaUpdater"
 fi
 # Strip signing-incompatible metadata only on this newly assembled copy.
 xattr -dr com.apple.FinderInfo "$bundle" 2>/dev/null || true
 xattr -dr com.apple.ResourceFork "$bundle" 2>/dev/null || true
 if [[ "$configuration" == release ]]; then
-    codesign --force --sign - "$bundle/Contents/Helpers/FolderRulesUpdater"
+    codesign --force --sign - "$bundle/Contents/Helpers/UpkimaUpdater"
 fi
 codesign --force --sign - ${signing_args[@]+"${signing_args[@]}"} "$bundle"
 codesign --verify --strict --deep "$bundle"

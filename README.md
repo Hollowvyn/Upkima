@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  Preview, automate, and undo file moves from the macOS menu bar.<br>
+  Organize files and review Homebrew app updates from the macOS menu bar.<br>
   <sub>Swift 6 &nbsp;·&nbsp; SwiftUI &nbsp;·&nbsp; AppKit &nbsp;·&nbsp; SwiftData</sub>
 </p>
 
@@ -19,15 +19,13 @@
 
 Install with [Homebrew](https://brew.sh/) on **Apple silicon** running **macOS 14 or later**.
 
-**Upgrading from 1.x?** Back up your configuration and local data before first launching Upkima. First launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade backup. [Back up and update](DISTRIBUTION.md#before-you-update)
+Already using version 2.1.1 or earlier? [Upgrade your existing installation](DISTRIBUTION.md#upgrade-from-211-or-earlier).
 
 ```sh
 brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew install --cask hollowvyn/upkima/folder-rules
-open "/Applications/Folder Rules.app"
+brew install --cask hollowvyn/upkima/upkima
+open "/Applications/Upkima.app"
 ```
-
-Already installed through the previous tap? [Switch your Homebrew installation to Hollowvyn](DISTRIBUTION.md#switch-to-the-hollowvyn-tap).
 
 For Homebrew updates, open **Settings → Check Now**. When a new version is available, click **Update & Restart**. Upkima reopens after the upgrade.
 
@@ -35,7 +33,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
-[Download the 2.1.1 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.1/Upkima-2.1.1-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
+[Download the 2.1.2 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.2/Upkima-2.1.2-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew)
 
 ## Architecture
 
@@ -83,12 +81,12 @@ Rules run offline and inspect only files directly inside selected folders. They 
 
 [Local SwiftData records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
 
-Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdate](Sources/HomebrewUpdate) checks that Homebrew manages this copy and that the [cask](Casks/folder-rules.rb) offers the requested version. [UpkimaUpdater](Sources/UpkimaUpdater) waits for the app to quit, upgrades the cask, verifies the installed version, and reopens the app.
+Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdate](Sources/HomebrewUpdate) checks that Homebrew manages this copy and that the [cask](Casks/upkima.rb) offers the requested version. [UpkimaUpdater](Sources/UpkimaUpdater) waits for the app to quit, upgrades the cask, verifies the installed version, and reopens the app.
 
 <details>
 <summary>Where to start in the source</summary>
 
-The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.1.1 release source](https://github.com/Hollowvyn/Upkima/tree/v2.1.1).
+The [module graph](docs/architecture.md) describes the current checkout. [Browse release source](https://github.com/Hollowvyn/Upkima/tags).
 
 - **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/Upkima/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
 - **Watching** · [File identity](Sources/MacFileSystem/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).

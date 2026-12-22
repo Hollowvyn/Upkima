@@ -10,19 +10,24 @@ struct HomebrewInstallTests {
         #expect(found.app == fixture.app)
         #expect(found.brew == fixture.brew)
         #expect(found.version == "1.2.0")
-        #expect(found.tap == .hollowvyn)
     }
 
-    @Test func detectsLegacyReceiptOnlyWithItsOwnCaskPath() throws {
-        let fixture = try Fixture(tap: .legacy)
-        #expect(fixture.detect()?.tap == .legacy)
-        try fixture.writeReceipt(tap: HomebrewInstall.Tap.hollowvyn.rawValue)
+    @Test func rejectsRenamedReceiptUntilHomebrewReplacesTheOldBundle() throws {
+        let fixture = try Fixture()
+        // Homebrew can migrate the token before it upgrades the app itself.
+        try fixture.writeApp(executable: "FolderRules")
+        try fixture.writeReceipt(path: fixture.cask.deletingLastPathComponent()
+            .appendingPathComponent("folder-rules.rb").path)
         #expect(fixture.detect() == nil)
+        try fixture.writeReceipt()
+        #expect(fixture.detect() == nil)
+        try fixture.writeApp()
+        #expect(fixture.detect() != nil)
     }
 
     @Test func rejectsManualCopyAndSymlinkedApp() throws {
         let fixture = try Fixture()
-        let copy = fixture.root.appendingPathComponent("Downloads/Folder Rules.app")
+        let copy = fixture.root.appendingPathComponent("Downloads/Upkima.app")
         try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: fixture.app, to: copy)
         #expect(HomebrewInstall.detect(app: copy, prefixes: [fixture.prefix]) == nil)
@@ -35,7 +40,7 @@ struct HomebrewInstallTests {
         let fixture = try Fixture()
         try fixture.writeReceipt(tap: "other/folderrules")
         #expect(fixture.detect() == nil)
-        try fixture.writeReceipt(path: fixture.root.appendingPathComponent("folder-rules.rb").path)
+        try fixture.writeReceipt(path: fixture.root.appendingPathComponent("upkima.rb").path)
         #expect(fixture.detect() == nil)
         try fixture.writeReceipt(version: "1.1.0")
         #expect(fixture.detect() == nil)
@@ -82,7 +87,7 @@ struct HomebrewInstallTests {
         try files.removeItem(at: fixture.cask)
         #expect(fixture.detect() == nil)
         try Data().write(to: fixture.cask)
-        try files.removeItem(at: fixture.room.appendingPathComponent("1.2.0/Folder Rules.app"))
+        try files.removeItem(at: fixture.room.appendingPathComponent("1.2.0/Upkima.app"))
         #expect(fixture.detect() == nil)
     }
 }
@@ -90,20 +95,18 @@ struct HomebrewInstallTests {
 final class Fixture {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     var prefix: URL { root.appendingPathComponent("brew") }
-    var app: URL { root.appendingPathComponent("Users/Tester/Applications/Folder Rules.app") }
+    var app: URL { root.appendingPathComponent("Users/Tester/Applications/Upkima.app") }
     var brew: URL { prefix.appendingPathComponent("bin/brew") }
-    var room: URL { prefix.appendingPathComponent("Caskroom/folder-rules") }
+    var room: URL { prefix.appendingPathComponent("Caskroom/upkima") }
     var info: URL { app.appendingPathComponent("Contents/Info.plist") }
-    var executable: URL { app.appendingPathComponent("Contents/MacOS/FolderRules") }
+    var executable: URL { app.appendingPathComponent("Contents/MacOS/Upkima") }
     var receipt: URL { room.appendingPathComponent(".metadata/INSTALL_RECEIPT.json") }
     let intel: Bool
-    let tap: HomebrewInstall.Tap
     var repository: URL { intel ? prefix.appendingPathComponent("Homebrew") : prefix }
-    var cask: URL { repository.appendingPathComponent(tap.caskPath) }
+    var cask: URL { repository.appendingPathComponent("Library/Taps/hollowvyn/homebrew-upkima/Casks/upkima.rb") }
 
-    init(intel: Bool = false, tap: HomebrewInstall.Tap = .hollowvyn) throws {
+    init(intel: Bool = false) throws {
         self.intel = intel
-        self.tap = tap
         let files = FileManager.default
         let binary = repository.appendingPathComponent("bin/brew")
         for file in [binary, brew, cask, executable, receipt] {
@@ -126,17 +129,17 @@ final class Fixture {
         HomebrewInstall.detect(app: app, prefixes: [prefix])
     }
 
-    func writeApp(identifier: String = "local.FolderRules.app", version: String = "1.2.0") throws {
+    func writeApp(identifier: String = "local.FolderRules.app", version: String = "1.2.0", executable: String = "Upkima") throws {
         let values = [
             "CFBundleIdentifier": identifier,
-            "CFBundleExecutable": "FolderRules",
+            "CFBundleExecutable": executable,
             "CFBundleShortVersionString": version
         ]
         try PropertyListEncoder().encode(values).write(to: info)
     }
 
     func writeReceipt(tap: String? = nil, version: String = "1.2.0", path: String? = nil) throws {
-        let source = ["tap": tap ?? self.tap.rawValue, "version": version, "path": path ?? cask.path]
+        let source = ["tap": tap ?? "hollowvyn/upkima", "version": version, "path": path ?? cask.path]
         try JSONEncoder().encode(["source": source]).write(to: receipt)
     }
 

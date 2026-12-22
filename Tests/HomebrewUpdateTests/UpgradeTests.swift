@@ -6,22 +6,21 @@ import Testing
 struct UpgradeTests {
     private func info(_ fixture: Fixture) -> String {
         """
-        {"casks":[{"full_token":"\(fixture.tap.cask)","installed":"1.2.0",
+        {"casks":[{"full_token":"hollowvyn/upkima/upkima","installed":"1.2.0",
         "version":"1.3.0","pinned":false,"outdated":true,"disabled":false,
-        "artifacts":[{"app":["Folder Rules.app"],"target":"\(fixture.app.path)"}]}]}
+        "artifacts":[{"app":["Upkima.app"],"target":"\(fixture.app.path)"}]}]}
         """
     }
 
-    @Test(arguments: [HomebrewInstall.Tap.hollowvyn, .legacy])
-    func checksExactReleaseAndTargetBeforeQuitting(tap: HomebrewInstall.Tap) throws {
-        let fixture = try Fixture(tap: tap)
+    @Test func checksExactReleaseAndTargetBeforeQuitting() throws {
+        let fixture = try Fixture()
         let install = try #require(fixture.detect())
         let valid = info(fixture)
         try install.validate(Data(valid.utf8), release: "1.3.0")
         for (from, to, problem) in [
-            (fixture.tap.cask, "foreign/upkima/folder-rules", HomebrewInstall.Problem.changed),
+            ("hollowvyn/upkima/upkima", "foreign/upkima/upkima", HomebrewInstall.Problem.changed),
             ("1.2.0", "1.2.1", .changed),
-            (fixture.app.path, "/Applications/Folder Rules.app", .changed),
+            (fixture.app.path, "/Applications/Upkima.app", .changed),
             ("\"pinned\":false", "\"pinned\":true", .pinned),
             ("\"outdated\":true", "\"outdated\":false", .unavailable),
             ("\"disabled\":false", "\"disabled\":true", .unavailable),

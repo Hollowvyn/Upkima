@@ -31,7 +31,7 @@ struct CaskTargetTests {
 
     @Test func rejectsForeignInputsBeforeLaunchingBrew() async throws {
         let f = try CaskFixture()
-        for token in ["", "--greedy", "-f", "owner/tap/app", "../app", "foo\n", "sample@2", "folder-rules"] {
+        for token in ["", "--greedy", "-f", "owner/tap/app", "../app", "foo\n", "sample@2", "folder-rules", "upkima"] {
             await #expect(throws: CaskTarget.Problem.changed) {
                 try await f.makeTarget(token: token).preflight(root: f.root)
             }

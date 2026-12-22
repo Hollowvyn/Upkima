@@ -16,18 +16,18 @@ Open **Terminal** and run these two commands. The first adds this project as a s
 
 ```sh
 brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew install --cask hollowvyn/upkima/folder-rules
+brew install --cask hollowvyn/upkima/upkima
 ```
 
-When the installation finishes, open **Folder Rules.app** in Applications. The window and menu bar call it **Upkima**. [Try your first rule](#try-it-with-one-pdf) or [learn how to update](DISTRIBUTION.md#update-with-homebrew).
+When the installation finishes, open **Upkima.app** in Applications. [Try your first rule](#try-it-with-one-pdf) or [upgrade an existing installation](DISTRIBUTION.md#upgrade-from-211-or-earlier).
 
 ### Install without Homebrew
 
-[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.1/Upkima-2.1.1-arm64.dmg)
+[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.2/Upkima-2.1.2-arm64.dmg)
 
-1. In **Downloads**, double-click `Upkima-2.1.1-arm64.dmg`.
-2. In the window that opens, drag **Folder Rules.app** onto **Applications**.
-3. In Finder, open **Applications** and double-click **Folder Rules.app** to open Upkima.
+1. In **Downloads**, double-click `Upkima-2.1.2-arm64.dmg`.
+2. Drag **Upkima.app** onto **Applications** and eject the disk image.
+3. Open **Upkima.app** from **Applications**.
 
 <a id="if-your-mac-blocks-folder-rules"></a>
 
@@ -35,7 +35,7 @@ When the installation finishes, open **Folder Rules.app** in Applications. The w
 
 If macOS can’t verify Upkima, [check what the warning means](https://support.apple.com/en-us/102445). **Don’t open the app** if you’re unsure or if your Mac says it’s damaged or harmful.
 
-If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Upkima. macOS may show the older name, Folder Rules.
+If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Upkima.
 
 ## Try it with one PDF
 
@@ -184,7 +184,7 @@ To update Upkima itself, open **Settings** and click **Check Now**. For reminder
 
 **When a new version is available**
 
-- **Homebrew, version 1.3.0 or later** — Click **Update & Restart**. Upkima saves your place, quits while Homebrew installs the update and reopens. Automatic moves pause while it’s closed. If you’re on 1.2.1 or earlier, [upgrade once to get the button](DISTRIBUTION.md#upgrading-from-121-or-earlier).
+- **Homebrew, version 2.1.2 or later** — Click **Update & Restart**. Upkima saves your place, quits while Homebrew installs the update and reopens. Automatic moves pause while it’s closed. [Upgrade from an earlier version](DISTRIBUTION.md#upgrade-from-211-or-earlier).
 - **Disk image** — Click **View release**, then [replace the app in Finder](DISTRIBUTION.md#drag-and-drop-dmg).
 
 If you expected a button and see only **View release**, make sure you opened the copy Homebrew installed. [Troubleshoot Homebrew updates](DISTRIBUTION.md#update-with-homebrew). If your Mac blocks the updated app, [review the warning](#if-your-mac-blocks-upkima).
@@ -196,7 +196,7 @@ Starting with version 1.2.1, the app compares its version to the [latest Upkima 
 If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#remove-the-homebrew-installation) for the app bundle and tap after completing step 1.
 
 1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Upkima from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
-2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
+2. Move **Upkima.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
 3. Remove **~/Library/Application Support/Folder Rules/**, including SQLite sidecars. If present, remove **~/Library/Preferences/local.FolderRules.app.plist**, **~/Library/Caches/local.FolderRules.app/** and **~/Library/Saved Application State/local.FolderRules.app.savedState/**.
 4. In Keychain Access, find **Folder Rules database key** in the login keychain. Verify service **local.FolderRules.storage** and account **database-key-v1** before deleting it. Deleting this key makes remaining encrypted backups unreadable without a separately backed-up key.
 5. The updater is inside the app and goes away with it. There’s no separate background service to remove. Previously moved files and created subfolders stay in place. Items already sent to Trash stay there until restored or emptied. Review them in Finder before deleting anything.

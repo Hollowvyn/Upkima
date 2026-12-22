@@ -165,14 +165,15 @@ package struct CaskTarget: Sendable {
         let intel = prefix.path == root.appendingPathComponent("usr/local").path
         let binary = prefix.appendingPathComponent(intel ? "Homebrew/bin/brew" : "bin/brew")
         let home = files.homeDirectoryForCurrentUser
-        guard brew.isFileURL, app.isFileURL, token != "folder-rules", !token.contains(".."),
+        guard brew.isFileURL, app.isFileURL, token != HomebrewInstall.token, token != "folder-rules", !token.contains(".."),
               token.wholeMatch(of: /[a-z0-9][a-z0-9+._-]*/) != nil, version(installed) != nil,
               intel || prefix.path == root.appendingPathComponent("opt/homebrew").path,
               brew.path == prefix.appendingPathComponent("bin/brew").path,
               brew.resolvingSymlinksInPath().path == binary.path,
               (try? binary.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
               files.isExecutableFile(atPath: brew.path),
-              app.pathExtension == "app", app.lastPathComponent != "Folder Rules.app",
+              app.pathExtension == "app", app.lastPathComponent != HomebrewInstall.appName,
+              app.lastPathComponent != "Folder Rules.app",
               app.path.hasPrefix(root.appendingPathComponent("Applications").path + "/")
                 || app.path.hasPrefix(home.appendingPathComponent("Applications").path + "/"),
               app.resolvingSymlinksInPath().path == app.path,

@@ -2,26 +2,26 @@
 
 Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
 
-**First launch.** Version 2.1.1 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+**First launch.** Upkima is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
 
 ## Homebrew
 
-Upkima has its own [Homebrew tap](https://docs.brew.sh/Taps) in this public repository. You don’t need a GitHub account. If you already have a copy in Applications, [check how to switch](#switch-to-homebrew) first.
+Upkima ships through the `hollowvyn/upkima` [Homebrew tap](https://docs.brew.sh/Taps). If you already use Upkima, see how to [upgrade an older install](#upgrade-from-211-or-earlier) or [switch from Finder to Homebrew](#switch-to-homebrew).
 
 ```sh
 brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew install --cask hollowvyn/upkima/folder-rules
+brew install --cask hollowvyn/upkima/upkima
 ```
 
-Open **Folder Rules.app** in Applications. Its window and menu bar show **Upkima**. New installations use the Hollowvyn tap and the existing cask token. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/folder-rules.rb) checks the SHA-256 of the DMG in the tap’s `Releases/` directory before installing it.
+Open **Upkima.app** in Applications. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/upkima.rb) checks the SHA-256 of the DMG before installing it.
 
 ### Switch to Homebrew
 
-If Homebrew already manages your copy, [back up first](#before-you-update) and [update it in place](#update-with-homebrew).
+If Homebrew already manages your copy, see [Update with Homebrew](#update-with-homebrew).
 
 1. If **Launch at login** is on, turn it off in the old app. Follow the [backup and quit steps](#before-you-update).
-2. Move the old `Folder Rules.app` out of Applications. Leave the Application Support folder and Keychain item in place.
-3. Follow the [Homebrew installation steps](#homebrew). Open Upkima from Applications, check your rules and re-enable **Launch at login** if needed.
+2. Move the existing app out of Applications. Leave the Application Support folder and Keychain item in place.
+3. [Install with Homebrew](#homebrew), then open Upkima, check your rules and re-enable **Launch at login** if needed.
 
 ## Before you update
 
@@ -29,47 +29,39 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 2. In the menu bar, click the folder with a gear and choose **Quit Upkima**. Closing the window leaves the app running. Follow the [backup instructions](GUIDE.md#backup-and-restore) to preserve the entire Application Support folder and the matching login Keychain.
 3. Update using the same method you used to install. Run only one copy at a time.
 
-### Upgrading to Upkima
+<a id="upgrading-to-upkima"></a><a id="switch-to-the-hollowvyn-tap"></a><a id="upgrading-from-121-or-earlier"></a>
 
-Upkima 2.1.0 was the first release under the new name. Existing Homebrew installs can use **Update & Restart** or [switch to the Hollowvyn tap](#switch-to-the-hollowvyn-tap). Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
+### Upgrade from 2.1.1 or earlier
 
-For a manual install, quit the app and replace `Folder Rules.app` in Applications.
+Version 2.1.2 renames the app bundle and Homebrew cask to Upkima. Turn off **Launch at login** if enabled, then [back up and quit](#before-you-update). The new app reads your existing rules and history using the same Application Support folder and Keychain item.
 
-If you are upgrading from 1.x, the first launch migrates the 1.x database to encrypted SwiftData. To return to 1.x, quit Upkima and restore the pre-upgrade Application Support backup with its original Keychain key before opening the earlier app. A JSON export restores rules through import. Use the full backup to recover Activity and watch state.
+- **Homebrew via `hollowvyn/upkima`** — Run these commands once to migrate the cask and replace the app. Future updates work from Upkima’s Settings.
 
-[Update checks](GUIDE.md#update-checks) are optional. They tell you about releases and leave installation to you.
+  ```sh
+  brew update
+  brew upgrade --cask hollowvyn/upkima/upkima
+  ```
 
-### Switch to the Hollowvyn tap
+- **Homebrew via `tobiolutimehin/folderrules`** — Remove the old cask and tap, then [install Upkima](#homebrew). The regular uninstall keeps your local data.
 
-If Homebrew installed Upkima from the previous tap, follow the [backup and quit steps](#before-you-update), then run:
+  ```sh
+  brew uninstall --cask folder-rules
+  brew untap tobiolutimehin/folderrules
+  ```
 
-```sh
-brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
-brew reinstall --cask hollowvyn/upkima/folder-rules
-```
+- **Finder** — Move `Folder Rules.app` out of Applications, then [install the new app from the DMG](#drag-and-drop-dmg).
 
-The reinstall replaces the app bundle and records the Hollowvyn tap. Reopen Upkima from Applications and check your rules and Activity.
+Open **Upkima.app**, check your rules and Activity, and re-enable **Launch at login** if needed. If you came from 1.x, first launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade Application Support backup with its original Keychain key.
 
 ## Update with Homebrew
 
-From version 1.3.0 onward, open **Settings → Check Now**. When a new release is available, click **Update & Restart**. Leave the app open while it checks Homebrew. It will quit and reopen for you.
+From version 2.1.2 onward, open **Settings → Check Now**. When a new release is available, click **Update & Restart**. Leave the app open while it checks Homebrew. It will quit and reopen for you. [Upgrade from an earlier version](#upgrade-from-211-or-earlier).
 
 Upkima first refreshes Homebrew and its taps. It checks that Homebrew manages this copy and offers the same version shown in Settings. If the check fails, the app stays open. It won’t interrupt a file move. A bundled helper waits for Upkima to quit, upgrades this cask, checks the installed version and asks macOS to reopen the app. If the upgrade fails and the previous copy is intact, the helper offers an explanation and reopens it.
 
 If the button is missing, open the copy Homebrew installed. A manual copy, a missing tap or a nonstandard Homebrew location can prevent detection. If the release is still reaching the tap, try again later. If macOS blocks the restart, [review the warning](GUIDE.md#if-your-mac-blocks-upkima).
 
-### Upgrading from 1.2.1 or earlier
-
-Versions 1.2.1 and earlier need one Terminal upgrade to get **Update & Restart**. If you installed from the previous tap, follow the [steps to switch to Hollowvyn](#switch-to-the-hollowvyn-tap). To update manually from Hollowvyn, [back up and quit the app](#before-you-update), run both commands, then reopen Upkima from Applications.
-
-```sh
-brew update
-brew upgrade --cask hollowvyn/upkima/folder-rules
-```
-
-`brew update` refreshes Homebrew and its taps. The second command upgrades Upkima.
-
-To check for an available update after refreshing the tap, run `brew outdated --cask hollowvyn/upkima/folder-rules`. To check the installed version, run `brew list --cask --versions folder-rules`.
+To check for an available update after refreshing the tap, run `brew outdated --cask hollowvyn/upkima/upkima`. For the installed version, run `brew list --cask --versions upkima`.
 
 ### Does Homebrew install updates automatically?
 
@@ -80,20 +72,20 @@ By default, Homebrew refreshes package information during certain commands. [Una
 To remove the Homebrew app and this tap, quit first, then run the following. Configuration and history remain available. The [uninstall guide](GUIDE.md#uninstall) covers deleting them.
 
 ```sh
-brew uninstall --cask hollowvyn/upkima/folder-rules
+brew uninstall --cask hollowvyn/upkima/upkima
 brew untap hollowvyn/upkima
 ```
 
 ## Drag-and-drop DMG
 
-On the [latest release page](https://github.com/Hollowvyn/Upkima/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules.app** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
+On the [latest release page](https://github.com/Hollowvyn/Upkima/releases/latest), download the file ending in `.dmg`. Open it, drag **Upkima.app** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.1.1, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.1.2, run
 
 ```sh
-shasum -a 256 -c Upkima-2.1.1-arm64.dmg.sha256
+shasum -a 256 -c Upkima-2.1.2-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
@@ -121,13 +113,13 @@ Release validation uses the local Tart guest for the keyboard suite. [Guest setu
 For the next release, build on Apple silicon and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
 
 ```sh
-swift test
+swift test --jobs 2
 ./test-ui.sh
 ./run.sh --stage-release
 version="$(plutil -extract CFBundleShortVersionString raw Packaging/Info.plist)"
 image="Upkima-$version-arm64.dmg"
 (cd Releases && shasum -a 256 -c "$image.sha256")
-git add -- Packaging/Info.plist Casks/folder-rules.rb "Releases/$image" "Releases/$image.sha256"
+git add -- Packaging/Info.plist Casks/upkima.rb "Releases/$image" "Releases/$image.sha256"
 git diff --cached --stat
 ```
 

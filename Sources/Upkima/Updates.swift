@@ -18,8 +18,7 @@ final class Updates {
     }
     var offer: Offer?
     var newer: Bool { offer != nil }
-    // Keep the helper at the path used by released copies.
-    private nonisolated static let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/FolderRulesUpdater")
+    private nonisolated static let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/UpkimaUpdater")
     @ObservationIgnored private var request: Task<Void, Never>?
 
     func stop() {

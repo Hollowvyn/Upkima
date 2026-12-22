@@ -5,13 +5,13 @@ cd "$(dirname "$0")/.."
 bundle="$1"
 mode="$2"
 info="$bundle/Contents/Info.plist"
-if [[ "${bundle##*/}" != "Folder Rules.app" ||
+if [[ "${bundle##*/}" != "Upkima.app" ||
       "$(plutil -extract CFBundleIdentifier raw "$info")" != local.FolderRules.app ]]; then
     echo "An Upkima release bundle is required." >&2
     exit 1
 fi
 version="$(plutil -extract CFBundleShortVersionString raw "$info")"
-arch="$(lipo -archs "$bundle/Contents/MacOS/FolderRules")"
+arch="$(lipo -archs "$bundle/Contents/MacOS/Upkima")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$arch" =~ ^(arm64|x86_64)$ ]] || {
     echo "Expected a three-part version and a single native architecture." >&2
     exit 1
@@ -45,7 +45,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$payload"
-ditto --norsrc --noextattr "$bundle" "$payload/Folder Rules.app"
+ditto --norsrc --noextattr "$bundle" "$payload/Upkima.app"
 ln -s /Applications "$payload/Applications"
 cp -X Packaging/Upkima.icns "$payload/.VolumeIcon.icns"
 SetFile -a C "$payload"
@@ -65,13 +65,13 @@ else
     hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$image"
 fi
 mounted=true
-app="$mount/Folder Rules.app"
+app="$mount/Upkima.app"
 codesign --verify --strict --deep "$app"
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
 cmp "$info" "$app/Contents/Info.plist"
-cmp "$bundle/Contents/MacOS/FolderRules" "$app/Contents/MacOS/FolderRules"
-test -x "$app/Contents/Helpers/FolderRulesUpdater"
-cmp "$bundle/Contents/Helpers/FolderRulesUpdater" "$app/Contents/Helpers/FolderRulesUpdater"
+cmp "$bundle/Contents/MacOS/Upkima" "$app/Contents/MacOS/Upkima"
+test -x "$app/Contents/Helpers/UpkimaUpdater"
+cmp "$bundle/Contents/Helpers/UpkimaUpdater" "$app/Contents/Helpers/UpkimaUpdater"
 eject_image
 mounted=false
 
@@ -83,24 +83,23 @@ if [[ "$mode" != --stage-release ]]; then exit 0; fi
 
 # The tap's Git clone supplies the payload. No API token or separate download login.
 digest="$(cut -d' ' -f1 ".build/$name.sha256")"
-# Keep the legacy cask token and app artifact for existing receipts and helpers.
-cat > "$scratch/folder-rules.rb" <<RUBY
-cask "folder-rules" do
+cat > "$scratch/upkima.rb" <<RUBY
+cask "upkima" do
   version "$version"
   sha256 "$digest"
 
   url "file://#{__dir__}/../Releases/Upkima-#{version}-arm64.dmg"
   name "Upkima"
-  desc "Preview, automate and undo local file organization"
+  desc "Organize files and review app updates from the menu bar"
   homepage "https://github.com/Hollowvyn/Upkima"
 
   depends_on arch: :arm64
   depends_on macos: :sonoma
 
-  app "Folder Rules.app"
+  app "Upkima.app"
 end
 RUBY
 mkdir -p Releases Casks
 cp -X ".build/$name" ".build/$name.sha256" Releases/
-mv "$scratch/folder-rules.rb" Casks/
-echo "Prepared Casks/folder-rules.rb and Releases/$name with its checksum. Nothing was published."
+mv "$scratch/upkima.rb" Casks/
+echo "Prepared Casks/upkima.rb and Releases/$name with its checksum. Nothing was published."
