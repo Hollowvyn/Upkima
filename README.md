@@ -8,25 +8,33 @@ Folder Rules is a macOS menu bar app for organizing files automatically. It can 
 
 ## Installation
 
-**[Download Folder Rules 1.2.1 for Mac](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg)** · 2.1 MB · Apple silicon · macOS 14 or later
+**Apple silicon · macOS 14 or later** · [Install without Homebrew](#without-homebrew)
 
-Open the downloaded `.dmg`, drag **Folder Rules** into **Applications**, then open it from there.
+### Homebrew (recommended)
 
-[Step-by-step setup](GUIDE.md#installation) · [Updating an existing copy](DISTRIBUTION.md#before-you-update) · [Verify the download](DISTRIBUTION.md#verify-the-download)
-
-> Apple hasn’t notarized this release, so macOS may block it on first launch. [What to do if you see a warning](GUIDE.md#if-your-mac-blocks-folder-rules)
-
-<details>
-<summary>Install with Homebrew</summary>
+Run these commands in Terminal. If you already installed from a disk image, [switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) first.
 
 ```sh
 brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
-Homebrew installs the same build. [Update or remove the cask](DISTRIBUTION.md#homebrew)
+Open **Folder Rules** from **Applications**. [Try your first rule with one PDF](GUIDE.md#try-it-with-one-pdf).
 
-</details>
+> Apple hasn’t notarized this build. macOS may block the first launch with either installation method. [What to do if you see a warning](GUIDE.md#if-your-mac-blocks-folder-rules)
+
+**To update**, quit Folder Rules from the menu bar, run the following commands, then reopen the app.
+
+```sh
+brew update
+brew upgrade --cask tobiolutimehin/folderrules/folder-rules
+```
+
+[Update checks](GUIDE.md#update-checks) can notify you at launch. Homebrew installs updates when you run the upgrade command.
+
+### Without Homebrew
+
+[Download Folder Rules 1.2.1 for Mac](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg) (2.1 MB). Open the `.dmg`, drag **Folder Rules** into **Applications**, then open it from there. [Step-by-step setup](GUIDE.md#install-without-homebrew)
 
 ## What moves and why
 

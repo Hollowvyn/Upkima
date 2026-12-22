@@ -1,6 +1,27 @@
 # Install and update Folder Rules
 
-For a first installation, follow the [Mac download instructions](README.md#installation). The [Homebrew cask](Casks/folder-rules.rb) and the [release](https://github.com/tobiolutimehin/FolderRules/releases/latest) provide the same Apple silicon app for macOS 14 or later.
+Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
+
+**First launch.** Version 1.2.1 is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected both the Homebrew installation and the app from the public disk image during testing. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+
+## Homebrew
+
+Folder Rules has its own [Homebrew tap](https://docs.brew.sh/Taps) in this public repository. You don’t need a GitHub account. If you already have a copy in Applications, [check how to switch](#switch-to-homebrew) first.
+
+```sh
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew install --cask tobiolutimehin/folderrules/folder-rules
+```
+
+Open **Folder Rules** from Applications. The explicit URL points Homebrew at the existing `FolderRules` repository. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/folder-rules.rb) checks the SHA-256 of the DMG in the tap’s `Releases/` directory before installing it.
+
+### Switch to Homebrew
+
+If Homebrew already manages your copy, [use the upgrade commands](#update-with-homebrew).
+
+1. For a manual copy, [back up your rules and history](GUIDE.md#backup-and-restore). If **Launch at login** is on, turn it off in the old app.
+2. Choose **Quit Folder Rules** from the menu bar. Move the old `Folder Rules.app` out of Applications. Leave the Application Support folder and Keychain item in place.
+3. Follow the [Homebrew installation steps](#homebrew). Open Folder Rules from Applications, check your rules and re-enable **Launch at login** if needed.
 
 ## Before you update
 
@@ -10,11 +31,35 @@ For a first installation, follow the [Mac download instructions](README.md#insta
 
 [Update checks](GUIDE.md#update-checks) are optional. They tell you about releases and leave installation to you.
 
+## Update with Homebrew
+
+After [backing up and quitting the app](#before-you-update), run these commands and reopen Folder Rules from Applications.
+
+```sh
+brew update
+brew upgrade --cask tobiolutimehin/folderrules/folder-rules
+```
+
+`brew update` refreshes Homebrew and its taps. The second command upgrades Folder Rules.
+
+To check for an available update after refreshing the tap, run `brew outdated --cask tobiolutimehin/folderrules/folder-rules`. To check the installed version, run `brew list --cask --versions folder-rules`.
+
+### Does Homebrew install updates automatically?
+
+By default, Homebrew refreshes package information during certain commands. [Unattended upgrades need a separate schedule](https://docs.brew.sh/Homebrew-Fleet-Management#schedule-updates-and-staged-rollouts). Folder Rules doesn’t set one up. If you automate upgrades, wait until the app has quit so you don’t interrupt file moves. macOS may still prompt when you open an updated build.
+
+## Remove the Homebrew installation
+
+To remove the Homebrew app and this tap, quit first, then run the following. Configuration and history remain available. The [uninstall guide](GUIDE.md#uninstall) covers deleting them.
+
+```sh
+brew uninstall --cask tobiolutimehin/folderrules/folder-rules
+brew untap tobiolutimehin/folderrules
+```
+
 ## Drag-and-drop DMG
 
-On the [latest release page](https://github.com/tobiolutimehin/FolderRules/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#homebrew).
-
-**First launch.** Version 1.2.1 is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected the app from the public disk image during testing. The same limitation applies to Homebrew. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+On the [latest release page](https://github.com/tobiolutimehin/FolderRules/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
 
 ### Verify the download
 
@@ -25,40 +70,6 @@ shasum -a 256 -c FolderRules-1.2.1-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
-
-## Homebrew
-
-No GitHub login is required. This custom [tap](https://docs.brew.sh/Taps) uses the existing source repository, so specify both the tap name and Git URL. The tap’s Git clone provides the checked-in DMG. The cask checks its SHA-256 before installing. There is no access token in the cask or app. The fully qualified name limits trust to this cask on current Homebrew.
-
-If a standalone copy already occupies `/Applications/Folder Rules.app`, quit it and move that app bundle aside first. Leave the application support directory and Keychain item in place.
-
-```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
-brew install --cask tobiolutimehin/folderrules/folder-rules
-```
-
-To see available updates, refresh the taps and check this cask.
-
-```sh
-brew update
-brew outdated --cask tobiolutimehin/folderrules/folder-rules
-```
-
-Quit Folder Rules, then upgrade and reopen the app in Applications.
-
-```sh
-brew upgrade --cask tobiolutimehin/folderrules/folder-rules
-brew list --cask --versions folder-rules
-```
-
-Homebrew installs a new version when you run the upgrade command. There is no background upgrade job. The optional in-app check looks for Folder Rules releases on GitHub and leaves installation to you. If login launch was enabled for a different copy, turn it off there and re-enable it with the installed copy.
-
-To remove the Homebrew app and this tap, quit first, then run the following. Configuration and history remain available. The [uninstall guide](GUIDE.md#uninstall) covers deleting them.
-
-```sh
-brew uninstall --cask tobiolutimehin/folderrules/folder-rules
-brew untap tobiolutimehin/folderrules
-```
 
 ## Build from source
 

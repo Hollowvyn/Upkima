@@ -1,20 +1,33 @@
 # Using Folder Rules
 
-[About Folder Rules](README.md) · [Try one PDF](#try-it-with-one-pdf) · [Templates](#make-one-folder-self-cleaning) · [Shortcuts](#keyboard-shortcuts) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
+[About Folder Rules](README.md) · [Updates](#update-checks) · [Try one PDF](#try-it-with-one-pdf) · [Templates](#make-one-folder-self-cleaning) · [Shortcuts](#keyboard-shortcuts) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
 
 ## Installation
 
 Check **Apple menu → About This Mac**. You’ll need an [Apple chip](https://support.apple.com/en-us/116943) (such as Apple M1) and **macOS 14 or later**. Intel Macs can’t run this download.
 
-[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg)
+We recommend Homebrew for easy updates. If you don’t use Homebrew, [download the app directly](#install-without-homebrew). Both install the same app. Apple hasn’t notarized this version, so [macOS may block it on first launch](#if-your-mac-blocks-folder-rules).
 
-Apple hasn’t notarized version 1.2.1. You may see a [warning when you first open it](#if-your-mac-blocks-folder-rules).
+### Install with Homebrew
+
+If you already installed the app by dragging it into Applications, follow the [switching instructions](DISTRIBUTION.md#switch-to-homebrew) first.
+
+Open **Terminal** and run these two commands. The first adds this project as a source of software for [Homebrew](https://brew.sh/). The second installs Folder Rules.
+
+```sh
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew install --cask tobiolutimehin/folderrules/folder-rules
+```
+
+When the installation finishes, open **Applications → Folder Rules**. [Try your first rule](#try-it-with-one-pdf) or [learn how to update](DISTRIBUTION.md#update-with-homebrew).
+
+### Install without Homebrew
+
+[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg)
 
 1. In **Downloads**, double-click `FolderRules-1.2.1-arm64.dmg`.
 2. In the window that opens, drag **Folder Rules** onto **Applications**.
 3. In Finder, open **Applications** and double-click **Folder Rules**.
-
-Closing the window leaves the app running. To reopen it or quit, click the folder with a gear in the menu bar at the top of your screen.
 
 ### If your Mac blocks Folder Rules
 
@@ -23,6 +36,8 @@ If macOS can’t verify Folder Rules, [check what the warning means](https://sup
 If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Folder Rules.
 
 ## Try it with one PDF
+
+Closing the window leaves the app running. To reopen it or quit, click the folder with a gear in the menu bar at the top of your screen.
 
 1. Make a folder called **Practice** on your Desktop. Put a **copy** of any PDF inside. Rename the copy **Invoice**, keeping the `.pdf` extension.
 2. In Folder Rules, click **Choose Folder…**, select **Practice** and click **Add Folder**.
@@ -147,13 +162,15 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 ## Update checks
 
-Checks are off by default. Opting in performs an immediate check and another at each launch. **Check Now** is available while enabled. The app makes a credential-free HTTPS request to [GitHub’s latest release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives ordinary network request metadata. No folder information is sent. The app compares numeric three-part release tags with an optional leading v. It never downloads or installs an update.
+Turn on **Settings → Check for Folder Rules updates at launch** to see when a new release is available. This is off by default. Turning it on checks immediately and each time the app opens. You can also click **Check Now** while it’s on.
 
-Starting with version 1.2.1, the app checks the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest) against the version of the installed app. The same repository supplies the [Homebrew tap and DMG releases](DISTRIBUTION.md). Source builds use the same update channel. A development executable without app metadata shows the latest released version only.
+**The app only checks for updates.** If you installed with Homebrew, [upgrade with Homebrew](DISTRIBUTION.md#update-with-homebrew). If you installed by dragging the app into Applications, [replace it with the latest download](DISTRIBUTION.md#drag-and-drop-dmg).
+
+Starting with version 1.2.1, the app compares its version to the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest). It sends an HTTPS request to [GitHub’s release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives normal network request metadata. The app sends no credentials or folder data. Release tags use three numeric parts with an optional leading `v`. Source builds use the same channel. Development executables without version metadata show the latest release only.
 
 ## Uninstall
 
-If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#homebrew) for the app bundle and tap after completing step 1.
+If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#remove-the-homebrew-installation) for the app bundle and tap after completing step 1.
 
 1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Folder Rules from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
 2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
