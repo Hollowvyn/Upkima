@@ -7,7 +7,7 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--package" && "$1" != "--dmg" && "$1" !
     exit 2
 fi
 
-swift build -c release --product FolderRules
+swift build -c release
 bin="$(swift build -c release --show-bin-path)"
 app="$PWD/Folder Rules.app"
 # File providers can attach Finder metadata to any .app under Documents.
@@ -15,15 +15,19 @@ app="$PWD/Folder Rules.app"
 staging="$(mktemp -d "${TMPDIR:-/tmp}/FolderRules.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 bundle="$staging/Folder Rules.app"
-mkdir -p "$bundle/Contents/"{MacOS,Resources}
+mkdir -p "$bundle/Contents/"{MacOS,Resources,Helpers}
 cp -X "$bin/FolderRules" "$bundle/Contents/MacOS/"
+cp -X "$bin/FolderRulesUpdater" "$bundle/Contents/Helpers/"
+# Strip the linker’s local object paths from the packaged copies before signing.
+xcrun strip -S "$bundle/Contents/MacOS/FolderRules" "$bundle/Contents/Helpers/FolderRulesUpdater"
 cp -X Packaging/FolderRules.icns LICENSE "$bundle/Contents/Resources/"
 cp -X Packaging/Info.plist "$bundle/Contents/"
 # Strip signing-incompatible metadata only on this newly assembled copy.
 xattr -dr com.apple.FinderInfo "$bundle" 2>/dev/null || true
 xattr -dr com.apple.ResourceFork "$bundle" 2>/dev/null || true
+codesign --force --sign - "$bundle/Contents/Helpers/FolderRulesUpdater"
 codesign --force --sign - "$bundle"
-codesign --verify --strict "$bundle"
+codesign --verify --strict --deep "$bundle"
 
 # Package an update without interrupting a running watcher or accessing its database.
 if [[ "${1:-}" == "--dmg" || "${1:-}" == "--stage-release" ]]; then
@@ -45,6 +49,7 @@ if [[ -e "$app" ]]; then
         exit 1
     fi
     if cmp -s "$app/Contents/MacOS/FolderRules" "$bundle/Contents/MacOS/FolderRules" &&
+       cmp -s "$app/Contents/Helpers/FolderRulesUpdater" "$bundle/Contents/Helpers/FolderRulesUpdater" &&
        cmp -s "$app/Contents/Info.plist" "$bundle/Contents/Info.plist" &&
        cmp -s "$app/Contents/Resources/FolderRules.icns" "$bundle/Contents/Resources/FolderRules.icns" &&
        codesign --verify "$app"; then

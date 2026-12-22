@@ -32,4 +32,46 @@ struct UpdatesTests {
             try Updates.result(for: tag, installed: "1.2.0")
         }
     }
+
+    @Test func updateRequiresAnIdleWorkspaceAndAManagedOffer() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = Workspace(directory: root, testing: true)
+        await model.open()
+        try #require(model.store != nil)
+        func mustStayOpen() async {
+            await model.requestUpdate(prepare: { _ in Issue.record("Unexpected Homebrew request") },
+                                      quit: { Issue.record("Unexpected quit") })
+        }
+
+        model.updates.offer = .manual
+        await mustStayOpen()
+        model.updates.offer = .homebrew("1.3.0")
+        model.work = "Moving files…"
+        await mustStayOpen()
+        #expect(model.work == "Moving files…")
+        model.work = nil
+        model.sheet = .editor(nil)
+        await mustStayOpen()
+        model.sheet = nil
+
+        await model.requestUpdate(prepare: { _ in throw URLError(.notConnectedToInternet) },
+                                  quit: { Issue.record("Quit after failed refresh") })
+        #expect(model.notice?.error == true)
+        #expect(!model.busy && model.pendingUpdate == nil)
+        var didRequestQuit = false
+        await model.requestUpdate(prepare: { version in
+            #expect(version == "1.3.0")
+            #expect(model.busy)
+            await mustStayOpen()
+        }, quit: {
+            #expect(!model.busy)
+            #expect(model.pendingUpdate == "1.3.0")
+            didRequestQuit = true
+        })
+        #expect(didRequestQuit)
+        await mustStayOpen()
+        model.updates.stop()
+        #expect(!model.updates.newer)
+    }
 }

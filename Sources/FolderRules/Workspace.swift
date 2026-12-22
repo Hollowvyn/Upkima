@@ -23,6 +23,7 @@ final class Workspace {
     let directory: URL
     let testing: Bool
     let updates = Updates()
+    var pendingUpdate: String?
 
     private(set) var config = Configuration()
     var history: [Activity] = []

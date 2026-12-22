@@ -61,10 +61,12 @@ else
 fi
 mounted=true
 app="$mount/Folder Rules.app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
 cmp "$info" "$app/Contents/Info.plist"
 cmp "$bundle/Contents/MacOS/FolderRules" "$app/Contents/MacOS/FolderRules"
+test -x "$app/Contents/Helpers/FolderRulesUpdater"
+cmp "$bundle/Contents/Helpers/FolderRulesUpdater" "$app/Contents/Helpers/FolderRulesUpdater"
 eject_image
 mounted=false
 
