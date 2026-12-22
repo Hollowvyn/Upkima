@@ -19,6 +19,8 @@
 
 Install with [Homebrew](https://brew.sh/) on **Apple silicon** running **macOS 14 or later**.
 
+**Upgrading from 1.x?** Back up your configuration and local data before launching 2.0.0. First launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade backup. [Back up and update](DISTRIBUTION.md#before-you-update)
+
 ```sh
 brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
@@ -31,7 +33,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-folder-rules)
 
-[Download the 1.4.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.4.0/FolderRules-1.4.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
+[Download the 2.0.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v2.0.0/FolderRules-2.0.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
 
 ## Architecture
 
@@ -84,7 +86,7 @@ Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdat
 <details>
 <summary>Where to start in the source</summary>
 
-The [module graph](docs/architecture.md) describes the current checkout. [Browse the 1.4.0 release source](https://github.com/tobiolutimehin/FolderRules/tree/v1.4.0).
+The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.0.0 release source](https://github.com/tobiolutimehin/FolderRules/tree/v2.0.0).
 
 - **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/FolderRules/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
 - **Watching** · [File identity](Sources/MacFileSystem/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).

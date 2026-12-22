@@ -2,7 +2,7 @@
 
 Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
 
-**First launch.** Version 1.4.0 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+**First launch.** Version 2.0.0 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
 
 ## Homebrew
 
@@ -17,17 +17,19 @@ Open **Folder Rules** from Applications. The explicit URL points Homebrew at the
 
 ### Switch to Homebrew
 
-If Homebrew already manages your copy, [update it in place](#update-with-homebrew).
+If Homebrew already manages your copy, [back up first](#before-you-update) and [update it in place](#update-with-homebrew).
 
-1. For a manual copy, [back up your rules and history](GUIDE.md#backup-and-restore). If **Launch at login** is on, turn it off in the old app.
-2. Choose **Quit Folder Rules** from the menu bar. Move the old `Folder Rules.app` out of Applications. Leave the Application Support folder and Keychain item in place.
+1. If **Launch at login** is on, turn it off in the old app. Follow the [backup and quit steps](#before-you-update).
+2. Move the old `Folder Rules.app` out of Applications. Leave the Application Support folder and Keychain item in place.
 3. Follow the [Homebrew installation steps](#homebrew). Open Folder Rules from Applications, check your rules and re-enable **Launch at login** if needed.
 
 ## Before you update
 
-1. Choose **Settings → Export Configuration**. To keep your history as well, follow the [backup instructions](GUIDE.md#backup-and-restore).
-2. **Update & Restart** quits the app for you. For a Terminal or Finder update, click the folder with a gear in the menu bar and choose **Quit Folder Rules**. Closing the window leaves the app running.
-3. Update using the same method you used to install. Run only one copy at a time. Version 1.2 upgrades the local database on first launch. Keep using the newer version with that database.
+1. Choose **Settings → Export Configuration**. Save the export outside watched folders.
+2. In the menu bar, click the folder with a gear and choose **Quit Folder Rules**. Closing the window leaves the app running. Follow the [backup instructions](GUIDE.md#backup-and-restore) to preserve the entire Application Support folder and the matching login Keychain.
+3. Update using the same method you used to install. Run only one copy at a time.
+
+**Upgrading to 2.0.0.** The first launch migrates the 1.x database to encrypted SwiftData. To return to 1.x, quit 2.0.0 and restore the pre-upgrade Application Support backup with its original Keychain key before opening the earlier app. A JSON export restores rules through import. Use the full backup to recover Activity and watch state.
 
 [Update checks](GUIDE.md#update-checks) are optional. They tell you about releases and leave installation to you.
 
@@ -71,10 +73,10 @@ On the [latest release page](https://github.com/tobiolutimehin/FolderRules/relea
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 1.4.0, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.0.0, run
 
 ```sh
-shasum -a 256 -c FolderRules-1.4.0-arm64.dmg.sha256
+shasum -a 256 -c FolderRules-2.0.0-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.

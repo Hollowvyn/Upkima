@@ -23,9 +23,9 @@ When the installation finishes, open **Applications → Folder Rules**. [Try you
 
 ### Install without Homebrew
 
-[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.4.0/FolderRules-1.4.0-arm64.dmg)
+[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v2.0.0/FolderRules-2.0.0-arm64.dmg)
 
-1. In **Downloads**, double-click `FolderRules-1.4.0-arm64.dmg`.
+1. In **Downloads**, double-click `FolderRules-2.0.0-arm64.dmg`.
 2. In the window that opens, drag **Folder Rules** onto **Applications**.
 3. In Finder, open **Applications** and double-click **Folder Rules**.
 
@@ -152,7 +152,7 @@ Activity and undo cover the latest **500 attempts across all folders**. Older en
 
 The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules never read file bodies. FSEvents triggers a rescan of immediate entries. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
 
-- **Database** — Back up all of `~/Library/Application Support/Folder Rules/` while the app is closed. The current source uses `FolderRules.sqlite` as a version marker and keeps the active local SwiftData store under `FolderRules.sqlite.stores/`. The first launch imports the older database, verifies the result, and retains an encrypted safety copy until a later verified launch or Clear Activity. Earlier releases cannot open the converted store. AES-GCM protects settings, pending work, checkpoints, exclusions, app inventory and Activity. Record types, order and sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
+- **Database** — Back up all of `~/Library/Application Support/Folder Rules/` while the app is closed. Version 2.0 uses `FolderRules.sqlite` as a version marker and keeps the active local SwiftData store under `FolderRules.sqlite.stores/`. The first launch imports the older database, verifies the result, and retains an encrypted safety copy until a later verified launch or Clear Activity. Earlier releases cannot open the converted store. AES-GCM protects settings, pending work, checkpoints, exclusions, app inventory and Activity. Record types, order and sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
 - **Key** — generic password **Folder Rules database key**, service **local.FolderRules.storage**, account **database-key-v1**. The app uses the local login Keychain without enabling synchronization. The key is never written to the repository, configuration exports or diagnostics.
 - **Diagnostics** — **Settings → Export Diagnostics** writes JSON with OS and app versions, counts and service statuses. It excludes paths, names, error text, file contents and secrets. Nothing is sent automatically.
 
@@ -177,6 +177,8 @@ The check downloads Homebrew's public cask catalog and matches it to local app v
 ## Update checks
 
 To update Folder Rules itself, open **Settings** and click **Check Now**. For reminders, turn on **Check for Folder Rules updates at launch**. It’s off by default. Turning it on checks immediately and each time the app opens.
+
+[Back up before updating](DISTRIBUTION.md#before-you-update), especially when moving from 1.x to 2.0.0.
 
 **When a new version is available**
 
