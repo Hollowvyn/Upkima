@@ -147,10 +147,14 @@ private final class AppUpdateNotifications: NSObject, UNUserNotificationCenterDe
     func deliver(_ names: [String]) async -> Bool {
         guard Self.available, !names.isEmpty else { return false }
         let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-            return false
+        // Read settings on the callback queue and send only the authorization decision to the main actor.
+        let authorized = await withCheckedContinuation { continuation in
+            center.getNotificationSettings { @Sendable settings in
+                let status = settings.authorizationStatus
+                continuation.resume(returning: status == .authorized || status == .provisional)
+            }
         }
+        guard authorized else { return false }
         let content = UNMutableNotificationContent()
         content.categoryIdentifier = Self.category
         content.title = names.count == 1 ? "1 new app update" : "\(names.count) new app updates"
