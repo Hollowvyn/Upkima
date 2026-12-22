@@ -32,7 +32,7 @@ struct UpdateWorkflowTests {
         #expect(scene.notifications.count == 1)
 
         let bravo = try #require(model.apps.first { $0.name == "Bravo" })
-        #expect(model.results[bravo.id] == .skipped("Still running. Choose Quit & Update when you’re ready."))
+        #expect(model.results[bravo.id] == .skipped("Skipped during approval. Choose the app again when you’re ready."))
         model.send(.install([bravo]))
         try await eventually { model.quitApproval?.apps.map(\.id) == [bravo.id] }
         let secondApproval = try #require(model.quitApproval)
@@ -226,6 +226,60 @@ struct UpdateWorkflowTests {
         #expect(rebound?.apps.count == 4)
         #expect(scene.saved.cadence == .daily)
         #expect(model.cadence == .manual)
+
+        var restored = scene.saved
+        restored.inProgress = scene.offers[0]
+        runtime.start(load: { restored }, save: { restored = $0 }, automatic: false)
+        #expect(model.warning?.contains("interrupted") == true)
+        #expect(model.selectedOffers.isEmpty)
+        model.send(.setCadence(.manual))
+        #expect(restored.inProgress == scene.offers[0])
+    }
+
+    @Test func skipsAnUncheckedAppEvenIfItClosesBeforeConfirmation() async throws {
+        let scene = try UpdateScenario()
+        let (_, model) = scene.model()
+        model.send(.checkNow)
+        try await eventually { !model.isBusy && model.updateCount == 4 }
+        let alpha = try #require(model.apps.first { $0.name == "Alpha" })
+        let charlie = try #require(model.apps.first { $0.name == "Charlie" })
+        model.send(.install([alpha, charlie]))
+        try await eventually { model.quitApproval != nil }
+        let approval = try #require(model.quitApproval)
+        scene.running.remove("Alpha")
+        model.send(.confirmQuit(approval.id, []))
+        try await eventually { !model.isBusy }
+        #expect(scene.upgraded == ["Charlie"])
+        guard case .skipped = model.results[alpha.id] else {
+            Issue.record("Unchecked app did not receive a skipped outcome.")
+            return
+        }
+    }
+
+    @Test func storeRebindWaitsForTheCurrentInstallBeforeLoadingItsRecoveryRecord() async throws {
+        let scene = try UpdateScenario()
+        scene.pauseNextInstall = true
+        let (runtime, model) = scene.model()
+        model.send(.checkNow)
+        try await eventually { !model.isBusy && model.updateCount == 4 }
+        model.send(.install(model.selectedOffers))
+        try await eventually { model.quitApproval != nil }
+        let approval = try #require(model.quitApproval)
+        model.send(.confirmQuit(approval.id, Set(approval.apps.map(\.id))))
+        try await eventually { scene.resumeInstall != nil }
+        let resume = try #require(scene.resumeInstall)
+        var restored = AppUpdateRecord()
+        restored.inProgress = scene.offers[3]
+        restored.apps = scene.offers
+        var loaded = false
+        runtime.start(load: { loaded = true; return restored }, save: { restored = $0 }, automatic: false)
+        #expect(!loaded)
+        #expect(model.selectedOffers.isEmpty)
+        resume.resume()
+        try await eventually { loaded && !model.isInstalling }
+        #expect(scene.upgraded == ["Alpha"])
+        #expect(restored.inProgress == scene.offers[3])
+        #expect(model.warning?.contains("Delta") == true)
     }
 
     private func eventually(_ ready: () -> Bool) async throws {
@@ -256,6 +310,8 @@ private final class UpdateScenario {
     var failLoad = false
     var offline = false
     var scans = 0
+    var pauseNextInstall = false
+    var resumeInstall: CheckedContinuation<Void, Never>?
 
     init() throws {
         let dir = root
@@ -336,7 +392,12 @@ private final class UpdateScenario {
         if changedOffers.contains(app.id) { throw ScenarioError.changed }
     }
 
-    private func install(_ app: InstalledApp) throws {
+    private func install(_ app: InstalledApp) async throws {
+        if pauseNextInstall {
+            pauseNextInstall = false
+            await withCheckedContinuation { resumeInstall = $0 }
+            resumeInstall = nil
+        }
         try validate(app)
         try write(app, version: app.available ?? "", build: "20")
         upgraded.append(app.name)

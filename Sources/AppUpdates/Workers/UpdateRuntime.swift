@@ -35,6 +35,7 @@ package final class UpdateRuntime {
     @ObservationIgnored private var record = AppUpdateRecord()
     @ObservationIgnored private var loadRecord: (() throws -> AppUpdateRecord)?
     @ObservationIgnored private var saveRecord: ((AppUpdateRecord) throws -> Void)?
+    @ObservationIgnored private var pendingStorage: (() -> Void)?
     @ObservationIgnored private var lastFailure: Date?
     private var isStale = false
     private var storageBlocked = false
@@ -66,10 +67,35 @@ package final class UpdateRuntime {
 
     package func start(load: @escaping () throws -> AppUpdateRecord, save: @escaping (AppUpdateRecord) throws -> Void,
                        automatic: Bool = true) {
-        loadRecord = load
-        saveRecord = save
-        guard prepareStore() else { return }
-        if automatic { checkIfDue() }
+        scheduler.cancel()
+        pendingStorage = { [weak self] in
+            guard let self else { return }
+            loadRecord = load
+            saveRecord = save
+            started = false
+            results = [:]
+            message = nil
+            guard prepareStore() else { return }
+            if automatic { checkIfDue() }
+        }
+        if isInstalling { stopAfterCurrent() }
+        bindPendingStorage()
+    }
+
+    package func detachStorage() {
+        scheduler.cancel()
+        pendingStorage = nil
+        loadRecord = nil
+        saveRecord = nil
+        started = false
+        stopAfterCurrent()
+    }
+
+    @discardableResult private func bindPendingStorage() -> Bool {
+        guard !isBusy, !announcing, let bind = pendingStorage else { return false }
+        pendingStorage = nil
+        bind()
+        return true
     }
 
     private func prepareStore() -> Bool {
@@ -82,6 +108,7 @@ package final class UpdateRuntime {
             return false
         }
         started = true
+        storageBlocked = false
         self.record = record
         cadence = record.cadence
         lastChecked = record.lastChecked
@@ -112,7 +139,7 @@ package final class UpdateRuntime {
     }
 
     private func setCadence(_ value: ScanCadence) {
-        guard started else { return }
+        guard started, pendingStorage == nil else { return }
         var next = record
         next.cadence = value
         if persist(next) { cadence = value }
@@ -133,7 +160,7 @@ package final class UpdateRuntime {
     }
 
     private func checkNow() {
-        guard !isBusy, prepareStore() else { return }
+        guard !isBusy, pendingStorage == nil, prepareStore() else { return }
         isScanning = true
         scheduler.cancel()
         Task {
@@ -144,12 +171,12 @@ package final class UpdateRuntime {
                 recordFailedScan("Couldn’t check for updates. Showing the last results.")
             }
             isScanning = false
-            checkIfDue()
+            if !bindPendingStorage() { checkIfDue() }
         }
     }
 
     package func canUpdate(_ app: InstalledApp) -> Bool {
-        guard started, !isStale, !storageBlocked, app.available != nil,
+        guard started, pendingStorage == nil, !isStale, !storageBlocked, app.available != nil,
               case .homebrew = app.route, currentApps[app.id] == app else { return false }
         return true
     }
@@ -158,9 +185,15 @@ package final class UpdateRuntime {
 
     private func confirmQuit(_ id: UUID, allowed ids: Set<String>) {
         guard let prompt = quitApproval, prompt.id == id else { return }
-        let allow = ids.intersection(prompt.apps.map(\.id))
+        let skipped = prompt.apps.filter { !ids.contains($0.id) }
+        let skippedIDs = Set(skipped.map(\.id))
+        pending.removeAll { skippedIDs.contains($0.id) }
+        for app in skipped {
+            results[app.id] = .skipped("Skipped during approval. Choose the app again when you’re ready.")
+            onAttempted?(app)
+        }
         quitApproval = nil
-        runPending(allowingQuit: allow)
+        runPending(allowingQuit: ids.intersection(prompt.apps.map(\.id)))
     }
 
     private func cancelPrompt(_ id: UUID) {
@@ -179,7 +212,7 @@ package final class UpdateRuntime {
         Task {
             if await operations.requestNotifications() {
                 canRequestNotifications = false
-                if !isStale, !storageBlocked { await announceNewReleases() }
+                if started, pendingStorage == nil, !isStale, !storageBlocked { await announceNewReleases() }
             } else {
                 message = "Allow Folder Rules notifications in System Settings. The sidebar shows available updates."
             }
@@ -256,7 +289,7 @@ package final class UpdateRuntime {
     private func announceNewReleases() async {
         guard !announcing else { return }
         announcing = true
-        defer { announcing = false }
+        defer { announcing = false; bindPendingStorage() }
         let seen = Set(record.announced)
         let new = apps.compactMap { app -> (UpdateRelease, String)? in
             guard let release = app.release, !seen.contains(release) else { return nil }
@@ -358,6 +391,7 @@ package final class UpdateRuntime {
         quitApproval = nil
         isInstalling = false
         progress = nil
+        if bindPendingStorage() { return }
         if refresh { checkNow() }
         else { checkIfDue() }
     }

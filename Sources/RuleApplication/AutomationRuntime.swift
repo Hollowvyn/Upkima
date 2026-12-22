@@ -25,18 +25,11 @@ package struct EditSession: Equatable, Sendable {
 }
 
 @MainActor
-package protocol RuleEditing {
-    func save(_ rule: Rule, session: EditSession, current: Configuration,
-              approve: (WatchedFolder) -> Bool) throws -> Configuration
-    func commit(_ proposal: Configuration, replacing previous: Configuration) throws
-}
-
-@MainActor
-package final class RuleService: RuleEditing {
-    private let repository: any RuleRepository
+package final class RuleService {
+    private let repository: FolderRepository
     private let protectedPath: String
 
-    package init(repository: any RuleRepository, protectedPath: String) {
+    package init(repository: FolderRepository, protectedPath: String) {
         self.repository = repository
         self.protectedPath = protectedPath
     }
@@ -54,10 +47,16 @@ package final class RuleService: RuleEditing {
         try Engine.validate(rule)
         var proposal = current
         rule.place(in: &proposal.folders[index].rules)
+        return try changeRules(in: proposal, at: index, replacing: current, approve: approve)
+    }
+
+    package func changeRules(in proposed: Configuration, at index: Int, replacing current: Configuration,
+                             approve: (WatchedFolder) -> Bool) throws -> Configuration {
+        var proposal = proposed
         let edited = proposal.folders[index]
         if !edited.rules.contains(where: { $0.enabled && $0.ignore != true }) {
             proposal.folders[index].watching = false
-        } else if edited.watching, edited.rules != session.folder.rules, !approve(edited) {
+        } else if edited.watching, edited.rules != current.folders[index].rules, !approve(edited) {
             throw StorageError("No changes saved. Pause automatic moves to review Trash rules first.")
         }
         try commit(proposal, replacing: current)
@@ -91,6 +90,7 @@ package final class AutomationRuntime {
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var finishing = false
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var pendingIssue: (id: UUID, message: String)?
 
     package init(repository: FolderRepository, coordinator: FileCoordinator,
                  watcher: any FolderObserving, report: @escaping (Event) -> Void) {
@@ -109,6 +109,11 @@ package final class AutomationRuntime {
 
     package func waitForBoundary(in id: UUID) async {
         guard executing == id else { return }
+        await waitForCurrentFile()
+    }
+
+    package func waitForCurrentFile() async {
+        guard executing != nil else { return }
         await withCheckedContinuation { waiters.append($0) }
     }
 
@@ -145,10 +150,12 @@ package final class AutomationRuntime {
         active.remove(id)
         ready[id] = nil
         order.removeAll { $0 == id }
+        issues[id] = nil
     }
 
     package func shutdown() {
         stopped = true
+        pendingIssue = nil
         consumer?.cancel()
         for id in active { stop(id) }
     }
@@ -179,16 +186,18 @@ package final class AutomationRuntime {
     }
 
     package func failed(_ id: UUID, message: String) {
+        guard !stopped else { return }
         stop(id)
         issues[id] = message
-        report(.unavailable(id, message))
+        if executing == id { pendingIssue = (id, message) }
+        else { report(.unavailable(id, message)) }
     }
 
     package func invalidate(_ id: UUID, names: Set<String>) {
         guard active.contains(id), !stopped else { return }
         do {
-            guard let candidates = try repository.queue(for: id)?.candidates else { return }
-            try repository.retire(candidates.filter { names.contains($0.key) }, in: id)
+            guard let queue = try repository.queue(for: id) else { return }
+            try repository.retire(queue.candidates(named: names), in: id)
             ready[id]?.subtract(names)
         } catch { failStore(error) }
     }
@@ -201,6 +210,8 @@ package final class AutomationRuntime {
             guard let folder = try repository.load().folders.first(where: { $0.id == id && $0.watching }) else { return }
             try repository.admit(observed, in: folder)
             enqueue(id, names: Set(observed.keys))
+        } catch let error as WatchCapacityExceeded {
+            failed(id, message: error.localizedDescription)
         } catch { failStore(error) }
     }
 
@@ -225,7 +236,7 @@ package final class AutomationRuntime {
             do {
                 guard let folder = try repository.load().folders.first(where: { $0.id == id && $0.watching }),
                       let queue = try repository.queue(for: id) else { continue }
-                let candidates = queue.candidates.filter { names.contains($0.key) }
+                let candidates = queue.candidates(named: names)
                 guard !candidates.isEmpty else { continue }
                 let plans: [Plan]
                 do { plans = try await coordinator.plans(folder, names: Set(candidates.keys)) }
@@ -259,21 +270,32 @@ package final class AutomationRuntime {
                         // replaces this identity, or startup rejects it as stale.
                         continue
                     }
-                    guard try repository.queue(for: id)?.candidates[name]?.id == item.id else { continue }
-                    executing = id
-                    let result: Activity
-                    do {
-                        result = try await coordinator.move(plan, in: folder, batchID: batchID,
-                                                            automatic: true, candidate: item.id)
-                    } catch { releaseSlot(); throw error }
-                    releaseSlot()
+                    guard try repository.queue(for: id)?[name]?.id == item.id else { continue }
+                    let result = try await performFileOperation(in: id) {
+                        try await coordinator.move(plan, in: folder, batchID: batchID,
+                                                   automatic: true, candidate: item.id)
+                    }
                     results.append(result)
                     notifyWatcher(result)
                 }
                 enqueue(id, names: deferred)
-                if !results.isEmpty { report(.changed(id, results)) }
+                if !stopped, !results.isEmpty { report(.changed(id, results)) }
             } catch { failStore(error) }
         }
+    }
+
+    private func performFileOperation(in id: UUID, _ perform: () async throws -> Activity) async throws -> Activity {
+        executing = id
+        defer { releaseSlot() }
+        let result = try await perform()
+        if manual != id { reportPendingIssue() }
+        return result
+    }
+
+    private func reportPendingIssue() {
+        guard let issue = pendingIssue else { return }
+        pendingIssue = nil
+        report(.unavailable(issue.id, issue.message))
     }
 
     private func releaseSlot() {
@@ -296,21 +318,24 @@ package final class AutomationRuntime {
     // Reserve before suspension. A manual command gets the next file boundary.
     private func reserve(_ folder: WatchedFolder) async throws {
         guard !stopped, !finishing, manual == nil, holds[folder.id] == nil else {
-            throw StorageError("Finish the current operation or close this folder’s editor first.")
+            throw RuleError("Finish the current operation or close this folder’s editor first.")
         }
         manual = folder.id
-        if executing != nil { await withCheckedContinuation { waiters.append($0) } }
-        guard !stopped else { manual = nil; throw StorageError("Reopen the local store before continuing.") }
+        await waitForCurrentFile()
+        guard !stopped else { manual = nil; throw CancellationError() }
     }
 
     package func apply(_ plans: [Plan], in folder: WatchedFolder, progress: (Int) -> Void) async throws -> [Activity] {
         try await reserve(folder)
-        defer { manual = nil; schedule() }
+        defer { manual = nil; reportPendingIssue(); schedule() }
         try repository.protectManualBatch(plans, in: folder)
         var results: [Activity] = []
         let batch = UUID()
         for plan in plans {
-            let result = try await coordinator.move(plan, in: folder, batchID: batch, automatic: false)
+            guard !stopped else { break }
+            let result = try await performFileOperation(in: folder.id) {
+                try await coordinator.move(plan, in: folder, batchID: batch, automatic: false)
+            }
             notifyWatcher(result)
             results.append(result)
             progress(results.count)
@@ -320,10 +345,19 @@ package final class AutomationRuntime {
 
     package func undo(_ entries: [Activity], in folder: WatchedFolder) async throws -> [Activity] {
         try await reserve(folder)
-        defer { manual = nil; schedule() }
+        defer { manual = nil; reportPendingIssue(); schedule() }
         var results: [Activity] = []
         for entry in entries {
-            let result = try await coordinator.undo(entry.id, in: folder)
+            guard !stopped else { break }
+            let result: Activity
+            do {
+                result = try await performFileOperation(in: folder.id) { try await coordinator.undo(entry.id, in: folder) }
+            } catch let error as RuleError {
+                var skipped = entry
+                skipped.undoError = error.localizedDescription
+                results.append(skipped)
+                continue
+            }
             if result.undoneAt != nil { watcher.didRestore(folderID: folder.id, names: [result.source]) }
             results.append(result)
         }

@@ -12,6 +12,26 @@ struct FileIntent: Codable, Sendable {
     static func read(_ state: StoreRecords) throws -> Self? {
         try state.intent.map { try JSONDecoder().decode(Self.self, from: $0) }
     }
+
+    func recoveryFolder(in state: StoreRecords) throws -> WatchedFolder {
+        guard let folder = state.configuration.folders.first(where: { $0.id == entry.folderID }) else {
+            throw StorageError("The interrupted operation needs the original folder settings.")
+        }
+        if stagingSource != nil, !reversing, entry.receipt == nil { return folder }
+        guard stagingSource == nil, let receipt = entry.receipt, receipt.matches(folder) else {
+            throw StorageError("The interrupted operation needs its original location.")
+        }
+        if reversing {
+            guard entry.canUndo, state.history.contains(entry) else {
+                throw StorageError("The interrupted Undo needs its original Activity record.")
+            }
+        } else if case .prepared = receipt.state {
+            return folder
+        } else {
+            throw StorageError("The interrupted move needs its prepared receipt.")
+        }
+        return folder
+    }
 }
 
 package struct FileCoordinator: Sendable {
@@ -46,7 +66,7 @@ package struct FileCoordinator: Sendable {
             }
             if let candidate {
                 let queue = state.work?.queues[entry.folderID]
-                guard let file = queue?.candidates[entry.source],
+                guard let file = queue?[entry.source],
                       file.id == candidate, file.observation == source, expected?.watching == true,
                       !state.exclusions.contains(where: {
                           $0.folderID == entry.folderID && $0.filename == entry.source && $0.matches(file.observation)
@@ -111,8 +131,8 @@ package struct FileCoordinator: Sendable {
                 if state.history.count > 500 { state.history.removeLast(state.history.count - 500) }
             }
             if let candidate = prior.candidate, !retryAutomatic,
-               work.queues[id]?.candidates[entry.source]?.id == candidate {
-                work.queues[id]?.candidates[entry.source] = nil
+               work.queues[id]?[entry.source]?.id == candidate {
+                work.queues[id]?[entry.source] = nil
             }
             if prior.candidate != nil || pause { state.work = work }
             state.intent = nil
@@ -125,9 +145,7 @@ package struct FileCoordinator: Sendable {
         let state = try repository.records.read()
         guard let intent = try FileIntent.read(state) else { return nil }
         var entry = intent.entry
-        guard let folder = state.configuration.folders.first(where: { $0.id == entry.folderID }) else {
-            throw StorageError("The interrupted operation needs the original folder settings.")
-        }
+        let folder = try intent.recoveryFolder(in: state)
         if let original = intent.stagingSource {
             let unchanged = files.matches(original, entry.source, in: folder)
             entry.error = unchanged ? "Stopped before moving. An empty folder may remain."
@@ -197,7 +215,7 @@ package struct FileCoordinator: Sendable {
     package func undo(_ id: UUID, in folder: WatchedFolder) async throws -> Activity {
         guard var entry = try repository.history().first(where: { $0.id == id && $0.folderID == folder.id }),
               entry.canUndo, let receipt = entry.receipt, receipt.matches(folder) else {
-            throw StorageError("This move can’t be undone. Check the original folder and Activity.")
+            throw RuleError("This move can’t be undone. Check the original folder and Activity.")
         }
         try stage(entry, reversing: true, expected: folder)
         do {

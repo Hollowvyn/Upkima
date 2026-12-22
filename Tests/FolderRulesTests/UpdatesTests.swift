@@ -97,4 +97,17 @@ struct UpdatesTests {
         #expect(model.canQuit)
         #expect(model.appUpdates.results.isEmpty)
     }
+
+    @Test func selfUpdateStopsWhenItsStoreFailsDuringPreparation() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = AppSession(directory: root, testing: true)
+        await model.open()
+        try #require(model.store != nil)
+        model.updates.offer = .homebrew("1.5.0")
+        await model.requestUpdate(prepare: { _ in model.stopForRecovery("Storage write failed.") },
+                                  quit: { Issue.record("Requested quit without saving the watcher state") })
+        #expect(model.pendingUpdate == nil)
+        #expect(model.failure != nil && model.work == nil)
+    }
 }

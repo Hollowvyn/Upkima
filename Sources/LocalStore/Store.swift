@@ -100,8 +100,10 @@ package final class Store: RecordStore {
             if let marker = try files.marker(in: db) {
                 switch marker {
                 case let .active(id, migratedBy):
-                    return try openActive(id, files: files, ownership: ownership, key: resolveKey(false),
-                                          migratedBy: migratedBy)
+                    let owner = try openActive(id, files: files, ownership: ownership, key: resolveKey(false),
+                                               migratedBy: migratedBy)
+                    try files.discardInterruptedMigration(keeping: id)
+                    return owner
                 case let .installing(id):
                     return try finishInstallation(id, files: files, ownership: ownership, resolveKey: resolveKey)
                 }
@@ -140,8 +142,10 @@ package final class Store: RecordStore {
         guard (1...3).contains(version) else {
             throw StorageError("Unrecognized database. Check your app version or restore a backup.")
         }
+        try files.discardInterruptedMigration()
 
         let id = UUID()
+        try files.registerMigration(id)
         let directory = try files.prepare(id)
         var complete = false
         defer { if !complete { try? FileManager.default.removeItem(at: directory) } }
@@ -164,6 +168,7 @@ package final class Store: RecordStore {
         }
         try files.write(.active(id, migratedBy: session))
         complete = true
+        try files.discardInterruptedMigration(keeping: id)
         return owner
     }
 

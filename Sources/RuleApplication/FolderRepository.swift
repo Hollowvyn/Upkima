@@ -3,22 +3,76 @@ import RuleCore
 
 /// Only accepted automatic candidates can be evaluated on restart. A name alone
 /// is never sufficient authority to act, even under an active watch.
-struct WatchQueue: Codable, Sendable, Equatable {
-    struct Candidate: Codable, Sendable, Equatable {
+package struct WatchQueue: Codable, Sendable, Equatable {
+    package struct Candidate: Codable, Sendable, Equatable {
         let id: UUID
         let observation: Snapshot
     }
     var generation = UUID()
     var revision: UInt64 = 0
-    var candidates: [String: Candidate] = [:]
+    package static let pageSize = 128
+    package static let limit = 10_000
+    package var pages: [[String: Candidate]] = []
+
+    var count: Int { pages.reduce(0) { $0 + $1.count } }
+
+    subscript(name: String) -> Candidate? {
+        get {
+            for page in pages {
+                if let candidate = page[name] { return candidate }
+            }
+            return nil
+        }
+        set {
+            if let index = pages.firstIndex(where: { $0[name] != nil }) {
+                pages[index][name] = newValue
+                while pages.last?.isEmpty == true { pages.removeLast() }
+            } else if let newValue {
+                if let index = pages.firstIndex(where: { $0.count < Self.pageSize }) {
+                    pages[index][name] = newValue
+                } else {
+                    pages.append([name: newValue])
+                }
+            }
+        }
+    }
+
+    func candidates(named names: Set<String>) -> [String: Candidate] {
+        Dictionary(uniqueKeysWithValues: names.compactMap { name in self[name].map { (name, $0) } })
+    }
+
+    private enum CodingKeys: String, CodingKey { case generation, revision, candidates, pages }
+
+    init() {}
+
+    package init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        generation = try values.decode(UUID.self, forKey: .generation)
+        revision = try values.decode(UInt64.self, forKey: .revision)
+        pages = try values.decodeIfPresent([[String: Candidate]].self, forKey: .pages) ?? []
+        if let candidates = try values.decodeIfPresent([String: Candidate].self, forKey: .candidates) {
+            for (name, candidate) in candidates { self[name] = candidate }
+        }
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(generation, forKey: .generation)
+        try values.encode(revision, forKey: .revision)
+        if !pages.isEmpty { try values.encode(pages, forKey: .pages) }
+    }
 }
 
 package struct WorkLedger: Codable, Sendable, Equatable {
-    var queues: [UUID: WatchQueue] = [:]
+    package var queues: [UUID: WatchQueue] = [:]
     var revisions: [UUID: UInt64] = [:]
 }
 
-package struct FolderRepository: RuleRepository {
+struct WatchCapacityExceeded: LocalizedError {
+    var errorDescription: String? { "Too many pending files. Review this folder in Preview." }
+}
+
+package struct FolderRepository: Sendable {
     package let records: any RecordStore
     package init(_ records: any RecordStore) { self.records = records }
 
@@ -83,7 +137,11 @@ package struct FolderRepository: RuleRepository {
     }
 
     package func pending(in folder: UUID) throws -> [String: Snapshot] {
-        try queue(for: folder)?.candidates.mapValues(\.observation) ?? [:]
+        var pending: [String: Snapshot] = [:]
+        for page in try queue(for: folder)?.pages ?? [] {
+            for (name, candidate) in page { pending[name] = candidate.observation }
+        }
+        return pending
     }
 
     /// A checkpoint is retired in the same save as the work it produced.
@@ -101,16 +159,16 @@ package struct FolderRepository: RuleRepository {
             }
             var ledger = state.work ?? WorkLedger()
             var queue = ledger.queues[folder.id] ?? WatchQueue()
-            for name in stale { queue.candidates[name] = nil }
+            for name in stale { queue[name] = nil }
             let exclusions = Dictionary(grouping: state.exclusions.filter { $0.folderID == folder.id }, by: \.filename)
             for (name, file) in ready {
                 guard !(exclusions[name]?.contains { $0.matches(file) } ?? false) else { continue }
-                if queue.candidates[name]?.observation != file {
-                    queue.candidates[name] = .init(id: UUID(), observation: file)
+                if queue[name]?.observation != file {
+                    queue[name] = .init(id: UUID(), observation: file)
                 }
             }
-            guard queue.candidates.count <= 10_000 else {
-                throw StorageError("Too many pending files. Review this folder in Preview.")
+            guard queue.count <= WatchQueue.limit else {
+                throw WatchCapacityExceeded()
             }
             ledger.queues[folder.id] = queue
             state.work = ledger
@@ -123,8 +181,8 @@ package struct FolderRepository: RuleRepository {
         guard !items.isEmpty else { return }
         try records.transaction { state in
             var ledger = state.work ?? WorkLedger()
-            for (name, candidate) in items where ledger.queues[folder]?.candidates[name]?.id == candidate.id {
-                ledger.queues[folder]?.candidates[name] = nil
+            for (name, candidate) in items where ledger.queues[folder]?[name]?.id == candidate.id {
+                ledger.queues[folder]?[name] = nil
             }
             state.work = ledger
         }
@@ -146,7 +204,7 @@ package struct FolderRepository: RuleRepository {
                 let name = plan.source.lastPathComponent
                 state.exclusions.append(WatchExclusion(folderID: folder.id, filename: name,
                                                         restored: true, fingerprint: plan.original))
-                ledger.queues[folder.id]?.candidates[name] = nil
+                ledger.queues[folder.id]?[name] = nil
             }
             state.work = ledger
         }

@@ -27,6 +27,193 @@ struct AutomationIntegrationTests {
         return folder
     }
 
+    private func open(_ root: URL, folders: [WatchedFolder], files: any FileEffects = LiveFileOperations()) async throws -> AppSession {
+        let session = AppSession(directory: root.appending(component: "Store"), testing: true)
+        var config = Configuration()
+        config.folders = folders
+        let repository = FolderRepository(try Store(directory: session.directory, testing: true))
+        try repository.commit(config, replacing: Configuration())
+        await session.open(files: files)
+        try #require(session.active == Set(folders.map(\.id)))
+        return session
+    }
+
+    @Test func retryWaitsForTheJournaledRename() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let folder = try watch(inbox)
+        let files = PausedFileEffects(blockUndo: false)
+        defer { files.release.signal() }
+        let session = try await open(root, folders: [folder], files: files)
+        let repository = try #require(session.repository)
+        let runtime = try #require(session.runtime)
+        let source = inbox.appending(component: "Receipt.pdf")
+        try Data([1]).write(to: source)
+        try await waitFor { runtime.executing == folder.id && files.isPaused }
+        session.stopForRecovery("Admission failed in another folder.")
+        #expect(!session.canQuit)
+        let retry = Task { await session.open() }
+        try await waitFor { session.work != nil }
+        #expect(session.runtime === runtime)
+        #expect(try repository.records.read().intent != nil)
+        files.release.signal()
+        await retry.value
+        #expect(session.failure == nil)
+        #expect(session.history.first?.canUndo == true)
+        #expect(session.history.count == 1)
+        #expect(try repository.records.read().intent == nil)
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+        session.runtime?.shutdown()
+    }
+
+    @Test(arguments: [false, true])
+    func shutdownStopsTheRestOfAManualBatch(undo: Bool) async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let folder = try watch(inbox)
+        for name in ["First.pdf", "Second.pdf"] { try Data([1]).write(to: inbox.appending(component: name)) }
+        let files = PausedFileEffects(blockUndo: undo)
+        defer { files.release.signal() }
+        let session = try await open(root, folders: [folder], files: files)
+        let runtime = try #require(session.runtime)
+        let plans = try Engine.preview(folder)
+        var entries: [Activity] = []
+        if undo {
+            let coordinator = FileCoordinator(repository: try #require(session.repository), files: LiveFileOperations())
+            for plan in plans {
+                entries.append(try await coordinator.move(plan, in: folder, batchID: UUID(), automatic: false))
+            }
+        }
+        let batch = Task {
+            if undo { return try await runtime.undo(entries, in: folder) }
+            return try await runtime.apply(plans, in: folder) { _ in }
+        }
+        try await waitFor { files.isPaused }
+        session.stopForRecovery("Test storage failure.")
+        files.release.signal()
+        #expect(try await batch.value.count == 1)
+        #expect(FileManager.default.fileExists(atPath: inbox.appending(component: "Second.pdf").path) == !undo)
+    }
+
+    @Test func historyRotationWhileUndoWaitsKeepsTheWatchersRunning() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let other = root.appending(component: "Other")
+        let a = try watch(inbox)
+        let b = try watch(other)
+        let files = PausedFileEffects(blockUndo: false)
+        defer { files.release.signal() }
+        let session = try await open(root, folders: [a, b], files: files)
+        defer { session.runtime?.shutdown() }
+        let repository = try #require(session.repository)
+        try Data([1]).write(to: inbox.appending(component: "Old.pdf"))
+        let plan = try #require(Engine.preview(a).first)
+        let coordinator = FileCoordinator(repository: repository, files: LiveFileOperations())
+        let oldest = try await coordinator.move(plan, in: a, batchID: UUID(), automatic: false)
+        try repository.records.transaction { state in
+            let newer = (1...499).map { Activity(folderID: b.id, ruleName: "Prior", source: "\($0).pdf", destination: "Old") }
+            state.history = newer + [oldest]
+        }
+        session.history = try repository.history()
+        try Data([1]).write(to: other.appending(component: "Latest.pdf"))
+        try await waitFor { files.isPaused }
+        let runtime = try #require(session.runtime)
+        session.undoLast()
+        try await waitFor { runtime.manual == a.id }
+        files.release.signal()
+        try await waitFor { session.work == nil }
+        #expect(session.failure == nil && session.active == [a.id, b.id])
+        #expect(session.notice?.error == true)
+        #expect(try !repository.history().contains { $0.id == oldest.id })
+    }
+
+    @Test func failedWatchStillRequiresTrashApprovalUntilItsPauseIsSaved() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        var folder = try watch(inbox)
+        var trash = Rule(name: "Remove installers", extensions: ["dmg"], destination: "", enabled: false)
+        trash.trash = true
+        folder.rules.append(trash)
+        let files = PausedFileEffects(blockUndo: false)
+        defer { files.release.signal() }
+        let session = try await open(root, folders: [folder], files: files)
+        defer { session.runtime?.shutdown() }
+        let runtime = try #require(session.runtime)
+        let repository = try #require(session.repository)
+        try Data([1]).write(to: inbox.appending(component: "Receipt.pdf"))
+        try await waitFor { files.isPaused }
+        runtime.failed(folder.id, message: "Access interrupted.")
+        #expect(!session.active.contains(folder.id))
+        #expect(try repository.load().folders.first?.watching == true)
+        session.updateRule(trash, at: 1, in: folder.id, change: .enabled(true))
+        #expect(session.notice?.text.contains("Trash") == true)
+        #expect(try repository.load().folders.first?.rules.last?.enabled == false)
+        files.release.signal()
+        try await waitFor { session.folder?.watching == false }
+        session.updateRule(trash, at: 1, in: folder.id, change: .enabled(true))
+        #expect(try repository.load().folders.first?.rules.last?.enabled == true)
+    }
+
+    @Test func stoppingARemovedFolderClearsItsAccessIssue() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try watch(root.appending(component: "Inbox"))
+        let session = try await open(root, folders: [folder])
+        let runtime = try #require(session.runtime)
+        runtime.failed(folder.id, message: "Access interrupted.")
+        try #require(session.issues[folder.id] != nil)
+        try #require(session.save(Configuration()))
+        runtime.stop(folder.id)
+        #expect(session.issues.isEmpty)
+    }
+
+    @Test func capacityOnlyPausesTheAffectedFolderAndKeepsPreviewAvailable() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let other = root.appending(component: "Other")
+        var a = try watch(inbox)
+        a.includeExisting = true
+        let b = try watch(other)
+        for index in 0..<10_001 { try Data().write(to: inbox.appending(component: "\(index).txt")) }
+        let session = try await open(root, folders: [a, b])
+        defer { session.runtime?.shutdown() }
+        try await waitFor { session.issues[a.id] != nil }
+        #expect(session.failure == nil && session.active == [b.id])
+        #expect(session.folder?.watching == false)
+        session.preview()
+        try await waitFor { session.work == nil }
+        #expect(session.review?.unmatched.count == 10_001)
+        try Data([1]).write(to: other.appending(component: "Receipt.pdf"))
+        try await waitFor { session.history.first?.folderID == b.id }
+    }
+
+    @Test func pendingTimedFilesRetireWhenDeletedButSurviveBusyObservations() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        var folder = try watch(inbox)
+        var conditions = Conditions()
+        conditions.age = .older
+        conditions.days = "30"
+        folder.rules[0].conditions = conditions
+        let session = try await open(root, folders: [folder])
+        defer { session.runtime?.shutdown() }
+        let repository = try #require(session.repository)
+        let source = inbox.appending(component: "Receipt.pdf")
+        try Data([1]).write(to: source)
+        try await waitFor { try repository.pending(in: folder.id)[source.lastPathComponent] != nil }
+        try Data([1]).write(to: inbox.appending(component: "Receipt.pdf.part"))
+        try Data([1]).write(to: inbox.appending(component: "Control.pdf"))
+        try await waitFor { try repository.pending(in: folder.id).count == 2 }
+        try FileManager.default.removeItem(at: source)
+        try await waitFor { try Set(repository.pending(in: folder.id).keys) == ["Control.pdf"] }
+    }
+
     @Test(arguments: [true, false])
     func editorHoldsOneFolderDuringAnotherMoveAndAppScan(save: Bool) async throws {
         let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
@@ -166,5 +353,51 @@ struct AutomationIntegrationTests {
         try #require(getrusage(RUSAGE_SELF, &usage) == 0)
         print("Journaled 10,000 entries | activate \(start.duration(to: activated)) | 512 moves + 12 blocked " +
               "including settle \(activated.duration(to: end)) | peak RSS \(usage.ru_maxrss / 1_048_576) MiB")
+    }
+}
+
+private final class PausedFileEffects: FileEffects, @unchecked Sendable {
+    private let live = LiveFileOperations()
+    private let blockUndo: Bool
+    private let lock = NSLock()
+    private var paused = false
+    let release = DispatchSemaphore(value: 0)
+
+    init(blockUndo: Bool) { self.blockUndo = blockUndo }
+    var isPaused: Bool { lock.withLock { paused } }
+
+    private func pauseFirstOperation() throws {
+        let shouldWait = lock.withLock {
+            guard !paused else { return false }
+            paused = true
+            return true
+        }
+        if shouldWait, release.wait(timeout: .now() + 15) == .timedOut {
+            throw StorageError("The test did not release the file operation.")
+        }
+    }
+
+    func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt { try live.prepare(plan, in: folder) }
+    func perform(_ receipt: MoveReceipt) throws -> MoveReceipt {
+        if !blockUndo { try pauseFirstOperation() }
+        return try live.perform(receipt)
+    }
+    func undo(_ receipt: MoveReceipt) throws {
+        if blockUndo { try pauseFirstOperation() }
+        try live.undo(receipt)
+    }
+    func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool { try live.recoveredUndo(receipt) }
+    func recover(_ receipt: MoveReceipt) throws -> MoveReceipt? { try live.recover(receipt) }
+    func matches(_ original: Snapshot, _ name: String, in folder: WatchedFolder) -> Bool {
+        live.matches(original, name, in: folder)
+    }
+    func exclusion(_ folder: WatchedFolder, name: String, restored: Bool) throws -> WatchExclusion? {
+        try live.exclusion(folder, name: name, restored: restored)
+    }
+    func isCurrent(_ exclusion: WatchExclusion, in folder: WatchedFolder) throws -> Bool {
+        try live.isCurrent(exclusion, in: folder)
+    }
+    func preview(_ folder: WatchedFolder, only names: Set<String>) throws -> [Plan] {
+        try live.preview(folder, only: names)
     }
 }

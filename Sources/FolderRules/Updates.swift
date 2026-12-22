@@ -1,6 +1,7 @@
 import AppKit
 import HomebrewUpdate
 import Observation
+import RuleApplication
 
 @Observable @MainActor
 final class Updates {
@@ -101,18 +102,21 @@ extension AppSession {
     }
 
     func requestUpdate(prepare: (String) async throws -> Void, quit: () -> Void) async {
-        guard canQuit, !busy, sheet == nil, store != nil, pendingUpdate == nil,
+        guard canQuit, !busy, sheet == nil, let store, let runtime, pendingUpdate == nil,
               case let .homebrew(release) = updates.offer else { return }
         work = "Preparing the update with Homebrew…"
         do {
-            try runtime?.prepareForQuit()
+            try runtime.prepareForQuit()
             try await prepare(release)
+            guard failure == nil, self.runtime === runtime, self.store === store else {
+                throw StorageError("Couldn’t verify local data. Folder Rules stayed open.")
+            }
             // Keep arrivals queued until the normal quit checkpoint has saved them.
             work = nil
             pendingUpdate = release
             quit()
         } catch {
-            runtime?.resumeAfterCancelledQuit()
+            runtime.resumeAfterCancelledQuit()
             tell(error.localizedDescription, error: true)
             completed()
         }

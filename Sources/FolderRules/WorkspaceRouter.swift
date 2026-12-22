@@ -59,7 +59,6 @@ final class WorkspaceRouter {
 
     private func navigate(to next: Route) {
         palette = false
-        pendingAppUpdates = false
         version &+= 1
         route = next
     }

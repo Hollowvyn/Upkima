@@ -42,6 +42,7 @@ extension AppSession {
                 let results = try await runtime.apply(batch, in: folder) { count in
                     if batch.count > 1 { self.progress = "Processed \(count) of \(batch.count)…" }
                 }
+                guard failure == nil else { return }
                 history = try repository.history()
                 guard router.version == request, self.folder == folder else { return }
                 self.review = nil
@@ -52,6 +53,10 @@ extension AppSession {
                 let suffix = (trashed > 0 ? " \(trashed) sent to Trash." : "")
                     + (failed > 0 ? " \(failed) skipped. See Activity for details." : "")
                 tell("Moved \(count) file\(count == 1 ? "" : "s")." + suffix, error: failed > 0)
+            } catch is CancellationError {
+                return
+            } catch let error as RuleError {
+                fail(error)
             } catch { stopForRecovery(error.localizedDescription) }
         }
     }
@@ -87,12 +92,17 @@ extension AppSession {
                         restored += 1
                     } else { blocked = result.undoError }
                 }
+                guard failure == nil else { return }
                 history = try repository.history()
                 if let blocked {
                     tell(entries.count == 1 ? blocked : "Restored \(restored) of \(entries.count). See Activity for details.", error: true)
                 } else {
                     tell("Restored \(restored) file\(restored == 1 ? "" : "s"). Restored files stay in place until you move them manually.")
                 }
+            } catch is CancellationError {
+                return
+            } catch let error as RuleError {
+                fail(error)
             } catch { stopForRecovery(error.localizedDescription) }
         }
     }

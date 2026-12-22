@@ -14,8 +14,8 @@ enum LocalStoreSchema: VersionedSchema {
         var ordinal: Int
         var payload: Data
 
-        init(kind: RecordKind, ordinal: Int = 0, payload: Data) {
-            self.kind = kind.rawValue
+        init(kind: RecordKind, ordinal: Int = 0, payload: Data, recordName: String? = nil) {
+            self.kind = recordName ?? kind.rawValue
             self.ordinal = ordinal
             self.payload = payload
         }
@@ -40,7 +40,8 @@ final class SwiftDataStore {
     private let context: ModelContext
     private let codec: StoreCodec
     private let generation: UUID
-    private var rows: [RecordKind: Row] = [:]
+    private var rows: [String: Row] = [:]
+    private var hasInlineWork = false
     private var recordDigests: [String: Data] = [:]
     private var activityRows: [Row] = []
     private var activityDigests: [Data] = []
@@ -68,7 +69,8 @@ final class SwiftDataStore {
         var fetch = FetchDescriptor<Row>(sortBy: [SortDescriptor(\Row.ordinal, order: .reverse)])
         fetch.includePendingChanges = false
         for row in try context.fetch(fetch) {
-            guard let kind = RecordKind(rawValue: row.kind) else {
+            let kind = RecordKind(rawValue: row.kind)
+            guard (kind != nil && kind != .workPage) || row.kind.hasPrefix(Self.workPagePrefix) else {
                 throw StorageError("Unrecognized Folder Rules record type.")
             }
             if kind == .activity {
@@ -77,20 +79,20 @@ final class SwiftDataStore {
                 }
                 activityRows.append(row)
             } else {
-                guard row.ordinal == 0, rows.updateValue(row, forKey: kind) == nil else {
+                guard row.ordinal == 0, rows.updateValue(row, forKey: row.kind) == nil else {
                     throw StorageError("Folder Rules found duplicate local records.")
                 }
             }
         }
 
         guard !rows.isEmpty || !activityRows.isEmpty else { return }
-        guard let header = rows[.identity], let config = rows[.configuration],
+        guard let header = rows[RecordKind.identity.rawValue], let config = rows[RecordKind.configuration.rawValue],
               activityRows.count <= 500, activityRows.first?.ordinal != Int.max else {
             throw StorageError("The Folder Rules store is incomplete.")
         }
         let manifest = try codec.decode(Manifest.self, from: header.payload, kind: .identity, generation: generation)
-        for (kind, row) in rows where kind != .identity {
-            recordDigests[kind.rawValue] = Self.digest(row.payload)
+        for (name, row) in rows where name != RecordKind.identity.rawValue {
+            recordDigests[name] = Self.digest(row.payload)
         }
         activityDigests = activityRows.map { Self.digest($0.payload) }
         activityDigest = Self.activityHash(activityDigests)
@@ -108,13 +110,13 @@ final class SwiftDataStore {
         records.intent = try decode(Data.self, kind: .intent)
         records.exclusions = try decode([WatchExclusion].self, kind: .exclusions) ?? []
         records.checkpoints = try decode([WatchBaseline].self, kind: .checkpoints) ?? []
-        records.work = try decode(WorkLedger.self, kind: .work)
+        records.work = try loadWork()
         records.appUpdates = try decode(Data.self, kind: .appUpdates)
         nextOrdinal = (activityRows.first?.ordinal ?? 0) + 1
     }
 
     func authenticate(_ codec: StoreCodec) throws {
-        guard let row = rows[.identity],
+        guard let row = rows[RecordKind.identity.rawValue],
               try codec.decode(Manifest.self, from: row.payload, kind: .identity, generation: generation).generation == identity else {
             throw StorageError("The Folder Rules store could not be verified.")
         }
@@ -130,7 +132,7 @@ final class SwiftDataStore {
     }
 
     private func decode<T: Decodable>(_ type: T.Type, kind: RecordKind) throws -> T? {
-        try rows[kind].map { try codec.decode(type, from: $0.payload, kind: kind, generation: generation) }
+        try rows[kind.rawValue].map { try codec.decode(type, from: $0.payload, kind: kind, generation: generation) }
     }
 
     private func commit(_ snapshot: StoreRecords) throws {
@@ -151,8 +153,8 @@ final class SwiftDataStore {
                 try put(snapshot.checkpoints.isEmpty ? nil : snapshot.checkpoints, kind: .checkpoints,
                         in: &nextRows, digests: &nextDigests)
             }
-            if snapshot.work != records.work {
-                try put(snapshot.work, kind: .work, in: &nextRows, digests: &nextDigests)
+            if hasInlineWork || snapshot.work != records.work {
+                try saveWork(snapshot.work, in: &nextRows, digests: &nextDigests)
             }
             if snapshot.appUpdates != records.appUpdates {
                 try put(snapshot.appUpdates, kind: .appUpdates, in: &nextRows, digests: &nextDigests)
@@ -163,6 +165,7 @@ final class SwiftDataStore {
             try context.save()
             // Keep the cache and published snapshot aligned with the same successful commit.
             rows = nextRows
+            hasInlineWork = false
             recordDigests = nextDigests
             activityRows = history.rows
             activityDigests = history.digests
@@ -176,22 +179,86 @@ final class SwiftDataStore {
         }
     }
 
-    private func put<T: Encodable>(_ value: T?, kind: RecordKind, in rows: inout [RecordKind: Row],
-                                   digests: inout [String: Data]) throws {
+    private func put<T: Encodable>(_ value: T?, kind: RecordKind, in rows: inout [String: Row],
+                                   digests: inout [String: Data], recordName: String? = nil) throws {
+        let name = recordName ?? kind.rawValue
         guard let value else {
-            if let row = rows.removeValue(forKey: kind) { context.delete(row) }
-            digests[kind.rawValue] = nil
+            if let row = rows.removeValue(forKey: name) { context.delete(row) }
+            digests[name] = nil
             return
         }
-        let payload = try codec.seal(value, kind: kind, generation: generation)
-        if kind != .identity { digests[kind.rawValue] = Self.digest(payload) }
-        if let row = rows[kind] {
+        let payload = try codec.seal(value, kind: kind, generation: generation, recordName: recordName)
+        if kind != .identity { digests[name] = Self.digest(payload) }
+        if let row = rows[name] {
             row.payload = payload
         } else {
-            let row = Row(kind: kind, payload: payload)
+            let row = Row(kind: kind, payload: payload, recordName: recordName)
             context.insert(row)
-            rows[kind] = row
+            rows[name] = row
         }
+    }
+
+    private typealias WorkPage = [String: WatchQueue.Candidate]
+    private static let workPagePrefix = RecordKind.workPage.rawValue + ":"
+    private static let maxWorkPages = (WatchQueue.limit + WatchQueue.pageSize - 1) / WatchQueue.pageSize
+
+    private func loadWork() throws -> WorkLedger? {
+        var work = try decode(WorkLedger.self, kind: .work)
+        hasInlineWork = work?.queues.values.contains { !$0.pages.isEmpty } == true
+        for (name, row) in rows where name.hasPrefix(Self.workPagePrefix) {
+            let address = name.dropFirst(Self.workPagePrefix.count).split(separator: ":")
+            guard !hasInlineWork, address.count == 2, let id = UUID(uuidString: String(address[0])),
+                  let index = Int(address[1]), (0..<Self.maxWorkPages).contains(index),
+                  name == Self.workPageName(id, index), var queue = work?.queues[id] else {
+                throw StorageError("The Folder Rules pending queue is invalid.")
+            }
+            let page = try codec.decode(WorkPage.self, from: row.payload, kind: .workPage,
+                                        generation: generation, recordName: name)
+            guard !page.isEmpty, page.count <= WatchQueue.pageSize else {
+                throw StorageError("The Folder Rules pending queue page is invalid.")
+            }
+            while queue.pages.count <= index { queue.pages.append([:]) }
+            queue.pages[index] = page
+            work?.queues[id] = queue
+        }
+        for queue in work?.queues.values ?? [:].values {
+            let names = queue.pages.flatMap { $0.keys }
+            guard names.count <= WatchQueue.limit, Set(names).count == names.count else {
+                throw StorageError("The Folder Rules pending queue contains invalid entries.")
+            }
+        }
+        return work
+    }
+
+    private func saveWork(_ work: WorkLedger?, in rows: inout [String: Row], digests: inout [String: Data]) throws {
+        let previous = records.work?.queues ?? [:]
+        let next = work?.queues ?? [:]
+        let header = Self.workHeader(work)
+        if hasInlineWork || header != Self.workHeader(records.work) {
+            try put(header, kind: .work, in: &rows, digests: &digests)
+        }
+        for id in Set(previous.keys).union(next.keys) {
+            let before = hasInlineWork ? [] : previous[id]?.pages ?? []
+            let after = next[id]?.pages ?? []
+            guard before != after else { continue }
+            for index in 0..<max(before.count, after.count) {
+                let old = before.indices.contains(index) ? before[index] : [:]
+                let new = after.indices.contains(index) ? after[index] : [:]
+                guard new != old else { continue }
+                try put(new.isEmpty ? nil : new, kind: .workPage, in: &rows, digests: &digests,
+                        recordName: Self.workPageName(id, index))
+            }
+        }
+    }
+
+    private static func workHeader(_ work: WorkLedger?) -> WorkLedger? {
+        guard var work else { return nil }
+        for id in work.queues.keys { work.queues[id]?.pages = [] }
+        return work
+    }
+
+    private static func workPageName(_ id: UUID, _ index: Int) -> String {
+        "\(workPagePrefix)\(id.uuidString):\(index)"
     }
 
     private func updateActivity(_ history: [Activity]) throws -> (rows: [Row], digests: [Data], digest: Data, nextOrdinal: Int) {

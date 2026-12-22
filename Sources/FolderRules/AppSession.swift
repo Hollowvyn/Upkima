@@ -37,8 +37,9 @@ final class AppSession {
     var runtime: AutomationRuntime?
     @ObservationIgnored var store: Store?
     @ObservationIgnored var repository: FolderRepository?
-    @ObservationIgnored var rules: (any RuleEditing)?
+    @ObservationIgnored var rules: RuleService?
     @ObservationIgnored var editSession: EditSession?
+    @ObservationIgnored private var opening = false
 
     init(directory: URL, testing: Bool) {
         self.directory = directory
@@ -55,7 +56,7 @@ final class AppSession {
     var active: Set<UUID> { runtime?.active ?? [] }
     var issues: [UUID: String] { runtime?.issues ?? [:] }
     var busy: Bool { work != nil || failure != nil }
-    var canQuit: Bool { work == nil && runtime?.executing == nil && !appUpdates.isInstalling }
+    var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling }
     var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
@@ -74,17 +75,23 @@ final class AppSession {
         return (store, recovered)
     }
 
-    func open() async {
+    func open(files: any FileEffects = LiveFileOperations()) async {
+        guard !opening else { return }
+        opening = true
         work = "Opening local database…"
-        failure = nil
         runtime?.shutdown()
+        await runtime?.waitForCurrentFile()
         runtime = nil
+        failure = nil
         review = nil
-        defer { completed() }
+        defer {
+            opening = false
+            completed()
+        }
         do {
             let (connection, recovered) = try await Self.bootstrap(directory: directory, testing: testing)
             let repository = FolderRepository(connection)
-            let coordinator = FileCoordinator(repository: repository, files: LiveFileOperations())
+            let coordinator = FileCoordinator(repository: repository, files: files)
             let watcher = ArrivalWatcher(
                 onInvalidation: { [weak self] id, names in self?.runtime?.invalidate(id, names: names) },
                 onArrival: { [weak self] id, names in self?.runtime?.receive(id, names: names) },
@@ -117,6 +124,7 @@ final class AppSession {
             AppUpdateServices.start(session: self)
             if config.checkUpdates && !testing { updates.check() }
             for folder in configuration.folders where folder.watching {
+                guard failure == nil else { return }
                 work = "Starting \(folder.title)…"
                 do {
                     let checkpoint = checkpoints.first { $0.folderID == folder.id }
@@ -130,6 +138,7 @@ final class AppSession {
     }
 
     private func receive(_ event: AutomationRuntime.Event) {
+        guard failure == nil else { return }
         switch event {
         case .changed(let id, let entries):
             do {
@@ -140,10 +149,16 @@ final class AppSession {
                 }
             } catch { stopForRecovery(error.localizedDescription) }
         case .unavailable(let id, let message):
-            if let index = config.folders.firstIndex(where: { $0.id == id }) {
+            if let repository, let index = config.folders.firstIndex(where: { $0.id == id }) {
                 var next = config
                 next.folders[index].watching = false
-                _ = save(next)
+                do {
+                    try repository.commit(next, replacing: config)
+                    config = next
+                } catch {
+                    stopForRecovery(error.localizedDescription)
+                    return
+                }
             }
             tell(message, error: true)
         case .recovery(let message): stopForRecovery(message)
@@ -151,17 +166,21 @@ final class AppSession {
     }
 
     func stopForRecovery(_ message: String) {
+        guard failure == nil else { return }
         runtime?.shutdown()
         sheet = nil
         review = nil
         store = nil
+        appUpdateRuntime.detachStorage()
         repository = nil
         rules = nil
-        runtime = nil
         failure = "Automation stopped. Try again to verify the last action. \(message)"
     }
 
     func checkpointBeforeQuit() throws {
+        if pendingUpdate != nil, busy || runtime == nil || store == nil {
+            throw StorageError("Folder Rules could not verify the watcher state.")
+        }
         guard !busy else { return }
         try runtime?.checkpoint()
     }

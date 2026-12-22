@@ -31,19 +31,19 @@ enum AppUpdateServices {
     }
 
     static func start(session: AppSession) {
-        guard session.store != nil else { return }
+        guard let store = session.store else { return }
         let runtime = session.appUpdateRuntime
         if session.testing {
             runtime.start(load: { AppUpdateRecord() }, save: { _ in }, automatic: false)
             runtime.send(.checkNow)
             return
         }
-        runtime.start(load: { [weak session] in
-            guard let store = session?.store else { throw ServiceError.storageUnavailable }
+        runtime.start(load: { [weak store] in
+            guard let store else { throw ServiceError.storageUnavailable }
             guard let data = try store.loadAppUpdates() else { return AppUpdateRecord() }
             return try JSONDecoder().decode(AppUpdateRecord.self, from: data)
-        }, save: { [weak session] record in
-            guard let store = session?.store else { throw ServiceError.storageUnavailable }
+        }, save: { [weak store] record in
+            guard let store else { throw ServiceError.storageUnavailable }
             try store.saveAppUpdates(JSONEncoder().encode(record))
         })
         if wakeObserver == nil {

@@ -18,6 +18,7 @@ private final class Subscription {
     private(set) var nextCheck: ContinuousClock.Instant?
     private var pending: [String: ContinuousClock.Instant] = [:]
     private var observations: [String: Snapshot] = [:]
+    private var temporarilyUnreadable: Set<String> = []
     private var protectedFiles: [String: FileOrigin] = [:]
     var skippable: [String: FileOrigin] { evaluation.ranking ? [:] : protectedFiles }
     private var failures: [String: Snapshot] = [:]
@@ -122,6 +123,7 @@ private final class Subscription {
     }
 
     func remove(_ names: Set<String>) {
+        temporarilyUnreadable.subtract(names)
         for name in names {
             observations[name] = nil
             pending[name] = nil
@@ -207,9 +209,9 @@ private final class Subscription {
         case .full:
             for name in protectedFiles.keys where !inventory.present.contains(name) { protectedFiles[name] = nil }
             for name in failures.keys where !inventory.present.contains(name) { failures[name] = nil }
-            for name in observations.keys where files[name] == nil {
-                observations[name] = nil
-                pending[name] = nil
+            for name in observations.keys where files[name] == nil { clearObservation(name, present: inventory.present) }
+            for name in temporarilyUnreadable.subtracting(inventory.present) {
+                clearObservation(name, present: inventory.present)
             }
         case .items(let names):
             for name in names where files[name] == nil {
@@ -217,8 +219,7 @@ private final class Subscription {
                     protectedFiles[name] = nil
                     failures[name] = nil
                 }
-                observations[name] = nil
-                pending[name] = nil
+                clearObservation(name, present: inventory.present)
             }
         }
 
@@ -228,6 +229,7 @@ private final class Subscription {
             staleResumptions.insert(name)
         }
         for (name, file) in files {
+            temporarilyUnreadable.remove(name)
             if let recorded = awaitingVerification.removeValue(forKey: name), recorded != file {
                 protectedFiles[name] = FileOrigin(file)
                 staleResumptions.insert(name)
@@ -263,6 +265,17 @@ private final class Subscription {
         replay = false
         if peerSettled { fresh.formUnion(stable.keys.filter(evaluation.canRank)) }
         return evaluation.ready(fresh, among: stable, now: now)
+    }
+
+    private func clearObservation(_ name: String, present: Set<String>) {
+        let observed = observations.removeValue(forKey: name) != nil
+        pending[name] = nil
+        if present.contains(name) {
+            if observed { temporarilyUnreadable.insert(name) }
+        } else {
+            let wasUnreadable = temporarilyUnreadable.remove(name) != nil
+            if observed || wasUnreadable { staleResumptions.insert(name) }
+        }
     }
 }
 

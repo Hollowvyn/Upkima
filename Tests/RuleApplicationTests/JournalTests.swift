@@ -177,7 +177,7 @@ private final class JournalFixture {
         do {
             _ = try await coordinator.undo(moved.id, in: f.folder)
             Issue.record("An already restored entry must not be reusable")
-        } catch is StorageError {}
+        } catch is RuleError {}
         try coordinator.repository.clearHistory()
         try f.checkEncrypted()
 

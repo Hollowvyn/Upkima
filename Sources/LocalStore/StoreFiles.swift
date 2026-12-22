@@ -23,6 +23,7 @@ struct StoreFiles {
     let legacy: URL
     let generations: URL
     let lock: URL
+    private let migration: URL
 
     init(directory: URL, filename: String) throws {
         guard !filename.isEmpty, filename != ".", filename != "..", !filename.contains("/"),
@@ -36,6 +37,7 @@ struct StoreFiles {
         legacy = root.appendingPathComponent(filename)
         generations = root.appendingPathComponent("\(filename).stores", isDirectory: true)
         lock = root.appendingPathComponent("\(filename).owner")
+        migration = root.appendingPathComponent("\(filename).migration")
     }
 
     func generation(_ id: UUID) -> URL { generations.appendingPathComponent(id.uuidString, isDirectory: true) }
@@ -52,6 +54,30 @@ struct StoreFiles {
         let directory = generation(id)
         try Self.requireDirectory(directory)
         return directory
+    }
+
+    func registerMigration(_ id: UUID) throws {
+        try Data(id.uuidString.utf8).write(to: migration, options: .atomic)
+    }
+
+    func discardInterruptedMigration(keeping active: UUID? = nil) throws {
+        guard try Self.fileExists(migration) else { return }
+        let handle = try FileHandle(forReadingFrom: migration)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: 37), data.count == 36,
+              let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else {
+            throw StorageError("The Folder Rules migration record is invalid.")
+        }
+        if id != active {
+            let staged = generation(id)
+            var info = stat()
+            if lstat(staged.path, &info) == 0 {
+                try FileManager.default.removeItem(at: validate(id))
+            } else if errno != ENOENT {
+                throw StorageError("Couldn’t access the incomplete Folder Rules migration.")
+            }
+        }
+        try FileManager.default.removeItem(at: migration)
     }
 
     func marker(in database: StoreDatabase) throws -> Marker? {

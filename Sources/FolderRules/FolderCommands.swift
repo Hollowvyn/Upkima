@@ -58,19 +58,17 @@ extension AppSession {
 
     @discardableResult
     func changeRules(_ mutate: (inout [Rule]) -> Void) -> Bool {
-        guard !busy, let index = config.folders.firstIndex(where: { $0.id == selection }) else { return false }
+        guard !busy, let rules, let index = config.folders.firstIndex(where: { $0.id == selection }) else { return false }
         var next = config
         mutate(&next.folders[index].rules)
-        let edited = next.folders[index]
-        let stop = !edited.rules.contains { $0.enabled && $0.ignore != true }
-        if !stop && active.contains(edited.id) && edited.rules != config.folders[index].rules,
-           !approveAutomaticTrash(edited) {
-            tell("No changes saved. Pause automatic moves to edit and preview the rules first.", error: true)
+        do {
+            config = try rules.changeRules(in: next, at: index, replacing: config, approve: approveAutomaticTrash)
+        } catch {
+            fail(error)
             return false
         }
-        if stop { next.folders[index].watching = false }
-        guard save(next) else { return false }
-        runtime?.didSave(next.folders[index])
+        let edited = config.folders[index]
+        runtime?.didSave(edited)
         review = nil
         if page != .rules { router.select(edited.id) }
         notice = nil

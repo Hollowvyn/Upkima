@@ -32,8 +32,10 @@ enum LegacyStore {
             return data
         }
 
-        return StoreRecords(configuration: config, history: history, intent: intent,
-                            exclusions: exclusions, checkpoints: checkpoints, appUpdates: appUpdates)
+        let records = StoreRecords(configuration: config, history: history, intent: intent,
+                                   exclusions: exclusions, checkpoints: checkpoints, appUpdates: appUpdates)
+        try records.validatePendingOperation()
+        return records
     }
 
     private static func record(_ table: String, from database: StoreDatabase, required: Bool = false) throws -> Data? {

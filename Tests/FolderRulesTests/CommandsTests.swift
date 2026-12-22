@@ -98,16 +98,24 @@ struct CommandsTests {
         #expect(model.review === review && model.review?.selectedCount == 1)
     }
 
-    @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() {
-        let model = AppSession(directory: .temporaryDirectory, testing: true)
+    @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppSession(directory: directory, testing: true)
         model.showAppUpdates()
         #expect(model.destination == .folder)
-        model.completed()
+        await model.open()
+        try #require(model.failure == nil)
         #expect(model.destination == .appUpdates)
-        model.select(nil)
-        model.sheet = .editor(nil)
+        let folder = WatchedFolder(path: "/Inbox")
+        var config = Configuration()
+        config.folders = [folder]
+        try #require(model.save(config))
+        model.select(folder.id)
+        model.newRule()
         model.showAppUpdates()
         #expect(model.sheet != nil && model.destination == .folder)
+        try #require(try model.saveRule(Rule(name: "PDFs", extensions: ["pdf"], destination: "Filed")))
         model.sheet = nil
         model.sheetClosed()
         #expect(model.destination == .appUpdates)

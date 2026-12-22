@@ -27,16 +27,15 @@ package struct StoreRecords: Sendable, Equatable {
         self.checkpoints = checkpoints
         self.appUpdates = appUpdates
     }
+
+    package func validatePendingOperation() throws {
+        _ = try FileIntent.read(self)?.recoveryFolder(in: self)
+    }
 }
 
 package protocol RecordStore: Sendable {
     func read() throws -> StoreRecords
     func transaction<T>(_ body: (inout StoreRecords) throws -> T) throws -> T
-}
-
-package protocol RuleRepository: Sendable {
-    func revision(_ id: UUID) throws -> UInt64
-    func commit(_ next: Configuration, replacing previous: Configuration) throws
 }
 
 package protocol FileEffects: Sendable {
