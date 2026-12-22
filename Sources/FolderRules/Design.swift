@@ -13,8 +13,9 @@ extension Color {
 }
 
 struct ActionStyle: ButtonStyle {
-    var primary = true
     @Environment(\.isEnabled) private var enabled
+    var primary = true
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
@@ -39,10 +40,11 @@ struct KeyHint: View {
 struct FolderArt: View {
     let size: CGFloat
     var body: some View {
+        let back = Color(red: 0.04, green: 0.37, blue: 0.33)
         ZStack {
-            RoundedRectangle(cornerRadius: 11).fill(Color(red: 0.04, green: 0.37, blue: 0.33))
+            RoundedRectangle(cornerRadius: 11).fill(back)
                 .frame(width: 94, height: 61).offset(y: 9)
-            RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.04, green: 0.37, blue: 0.33))
+            RoundedRectangle(cornerRadius: 8).fill(back)
                 .frame(width: 43, height: 25).offset(x: -25.5, y: -18)
             paper(Color(red: 1, green: 0.77, blue: 0.38)).rotationEffect(.degrees(-10)).offset(x: -9, y: -8)
             paper(.white).rotationEffect(.degrees(8)).offset(x: 7, y: -5)
@@ -59,7 +61,7 @@ struct FolderArt: View {
         .accessibilityHidden(true)
     }
 
-    func paper(_ color: Color) -> some View {
+    private func paper(_ color: Color) -> some View {
         RoundedRectangle(cornerRadius: 6).fill(color)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -109,6 +111,7 @@ struct Banner: View {
         }.padding(12).background((notice.error ? Color.orange : .pine).opacity(0.10), in: .rect(cornerRadius: 9))
     }
 }
+
 struct Notice: Equatable {
     let text: String
     let error: Bool

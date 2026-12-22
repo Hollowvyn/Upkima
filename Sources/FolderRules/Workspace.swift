@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Observation
 import RuleCore
 import ServiceManagement
@@ -6,7 +6,6 @@ import ServiceManagement
 enum Page: String, CaseIterable {
     case rules = "Rules", preview = "Preview", activity = "Activity"
 }
-
 
 enum Sheet: Identifiable {
     case editor(Rule?)
@@ -24,30 +23,30 @@ final class Workspace {
     let directory: URL
     let testing: Bool
     let updates = Updates()
-    var config = Configuration()
+
+    private(set) var config = Configuration()
     var history: [Activity] = []
-    var selection: UUID?
+    private(set) var selection: UUID?
     var page = Page.rules
     var settings = false
     var sheet: Sheet?
     var notice: Notice?
     var failure: String?
     var work: String? = "Opening local database…"
-    var plans: [Plan]?
-    var unmatched: [UnmatchedFile] = []
-    var showUnmatched = false
-    var excluded: Set<String> = []
-    var issues: [UUID: String] = [:]
-    var active: Set<UUID> = []
+    var progress: String?
+    var review: PreviewSelection?
+    private(set) var issues: [UUID: String] = [:]
+    private(set) var active: Set<UUID> = []
+
     var showCommands = false
-    var search = ""
-    var commandIndex = 0
+    var search = "" { didSet { selectedCommandID = nil } }
+    var selectedCommandID: Command.ID?
     var hotkeyWorks = false
     var login = SMAppService.Status.notRegistered
 
     @ObservationIgnored var store: Store?
     @ObservationIgnored private var arrivals: [UUID: Set<String>] = [:]
-    @ObservationIgnored private lazy var watcher = ArrivalWatcher(
+    @ObservationIgnored private(set) lazy var watcher = ArrivalWatcher(
         onArrival: { [weak self] id, names in
             self?.arrivals[id, default: []].formUnion(names)
             self?.drain()
@@ -60,12 +59,15 @@ final class Workspace {
         self.testing = testing
     }
 
-    var folder: WatchedFolder? { config.folders.first { $0.id == selection } }
+    var folder: WatchedFolder? {
+        guard let selection else { return nil }
+        return config.folders.first { $0.id == selection }
+    }
     var busy: Bool { work != nil || failure != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
-    var selectedPlans: [Plan] { (plans ?? []).filter { $0.blockedReason == nil && !excluded.contains($0.id) } }
-    var activity: [Activity] { history.filter { $0.folderID == selection } }
+
+    // MARK: - Storage
 
     func open() async {
         work = "Opening local database…"
@@ -119,14 +121,16 @@ final class Workspace {
         } catch { fail(error); return false }
     }
 
+    // MARK: - Folders and rules
+
     func select(_ id: UUID?, page next: Page = .rules) {
         guard !busy else { return }
         settings = false
         notice = nil
-        if selection != id { resetPreview() }
+        if selection != id { review = nil }
         selection = id
         page = next
-        if next == .preview && plans == nil && canPreview { preview() }
+        if next == .preview && review == nil && canPreview { preview() }
     }
 
     func showSettings() {
@@ -138,20 +142,17 @@ final class Workspace {
 
     func add(_ url: URL) {
         guard !busy else { return }
-        guard let resolved = realpath(url.path, nil) else {
-            tell("Couldn’t open that folder. Check access and try again.", error: true)
-            return
-        }
-        defer { free(resolved) }
-        let path = String(cString: resolved)
-        guard path != "/", path.rangeOfCharacter(from: .controlCharacters) == nil,
-              path != directory.path, !path.hasPrefix(directory.path + "/") else {
-            tell("Choose a specific folder outside the app’s data directory.", error: true)
-            return
-        }
         var new: WatchedFolder
-        do { new = try .selected(path: path) }
-        catch { fail(error); return }
+        do {
+            let path = try url.resolvedDirectoryPath()
+            guard path != "/", path.rangeOfCharacter(from: .controlCharacters) == nil,
+                  path != directory.path, !path.hasPrefix(directory.path + "/") else {
+                tell("Choose a specific folder outside the app’s data directory.", error: true)
+                return
+            }
+            new = try .selected(path: path)
+        } catch { fail(error); return }
+        let path = new.path
         for (index, old) in config.folders.enumerated() {
             if old.path == path {
                 select(old.id)
@@ -164,7 +165,7 @@ final class Workspace {
                 if save(replacement) {
                     pause(old.id)
                     issues.removeValue(forKey: old.id)
-                    resetPreview()
+                    review = nil
                     tell("Folder updated. Preview your rules before starting the watcher.")
                 }
                 return
@@ -206,20 +207,15 @@ final class Workspace {
         }
         if stop { next.folders[index].watching = false }
         guard save(next) else { return false }
-        if stop { pause(next.folders[index].id) }
-        else { watcher.updateRules(next.folders[index]) }
-        resetPreview()
+        if stop { pause(edited.id) }
+        else { watcher.updateRules(edited) }
+        review = nil
         page = .rules
         notice = nil
         return true
     }
 
-    private func resetPreview() {
-        plans = nil
-        unmatched = []
-        showUnmatched = false
-        excluded = []
-    }
+    // MARK: - Automatic moves
 
     private func start(_ folder: WatchedFolder, restoring checkpoint: WatchBaseline? = nil) async throws {
         let excluded = try store?.exclusions(for: folder) ?? []
@@ -232,29 +228,6 @@ final class Workspace {
         try store.saveCheckpoints(active.compactMap { id in
             watcher.checkpoint(folderID: id, excluding: arrivals[id] ?? [])
         })
-    }
-
-    private func approveAutomaticTrash(_ folder: WatchedFolder) -> Bool {
-        let rules = folder.rules.filter { $0.enabled && $0.trash == true }
-        guard !rules.isEmpty else { return true }
-        let scope = folder.includeExisting == true ? "existing and new files" : "new arrivals"
-        let list = rules.prefix(5).map(\.name).joined(separator: ", ")
-        let more = rules.count > 5 ? " and \(rules.count - 5) more" : ""
-        return approveTrash("Allow automatic moves to Trash in \(folder.title)?",
-            "These rules can send \(scope) to macOS Trash without another prompt, including as files age.\n\n\(list)\(more)",
-            "Allow Automatic Trash")
-    }
-
-    private func approveTrash(_ title: String, _ detail: String, _ action: String) -> Bool {
-        // A debug UI test must never grant permission to use the real Trash.
-        guard !testing else { return false }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = detail + "\n\nFolder Rules never empties Trash. Undo needs the original item to remain there. macOS or another app may empty it."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: action)
-        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func toggleWatch(includingExisting: Bool? = nil) {
@@ -287,7 +260,7 @@ final class Workspace {
         }
     }
 
-    private func pause(_ id: UUID) {
+    func pause(_ id: UUID) {
         watcher.stop(id)
         active.remove(id)
         arrivals.removeValue(forKey: id)
@@ -303,159 +276,31 @@ final class Workspace {
         }
     }
 
-    func preview() {
-        guard !busy, let folder, canPreview else { return }
-        do { try config.validateRoutes(protectedPath: directory.path) }
-        catch { fail(error); return }
-        settings = false
-        page = .preview
-        resetPreview()
-        notice = nil
-        work = "Checking file names…"
-        Task {
-            defer { completed() }
-            do {
-                let review = try await Task.detached { try Engine.review(folder) }.value
-                plans = review.plans
-                unmatched = review.unmatched
-            } catch { fail(error) }
-        }
-    }
-
-    func applySelection() {
-        guard !busy, !settings, !showUnmatched, page == .preview else { return }
-        let batch = selectedPlans
-        guard !batch.isEmpty else { return }
-        let trash = batch.filter(\.trash)
-        if !trash.isEmpty {
-            let count = trash.count
-            let message = "This selection contains \(count) file\(count == 1 ? "" : "s") for macOS Trash and \(batch.count - count) for other folders."
-            guard approveTrash("Move selected files?", message, "Move Selected Files") else { return }
-        }
-        work = "Moving \(batch.count) file\(batch.count == 1 ? "" : "s")…"
-        Task {
-            await execute(batch, automatic: false)
-            page = .activity
-            completed()
-        }
-    }
-
-    private func completed() {
+    func completed() {
+        progress = nil
         work = nil
         drain()
     }
 
     // A single lane for preview and execution. Arrivals during a run wait here.
     private func drain() {
-        guard !busy, sheet == nil, let (id, names) = arrivals.first else { return }
-        arrivals.removeValue(forKey: id)
-        guard active.contains(id), let current = config.folders.first(where: { $0.id == id }) else { drain(); return }
-        work = "Checking new arrivals…"
-        Task {
-            defer { completed() }
-            do {
-                let matches = try await Task.detached { try Engine.preview(current, only: names) }.value
-                let ready = matches.filter { watcher.isCurrent($0) }
-                if !ready.isEmpty { await execute(ready, automatic: true) }
-            } catch { watchFailed(id, error.localizedDescription) }
+        guard !busy, sheet == nil else { return }
+        while let (id, names) = arrivals.popFirst() {
+            guard active.contains(id), let folder = config.folders.first(where: { $0.id == id }) else { continue }
+            work = "Checking new arrivals…"
+            Task {
+                defer { completed() }
+                do { try await processArrivals(names, in: folder) }
+                catch { watchFailed(id, error.localizedDescription) }
+            }
+            return
         }
     }
 
     func sheetClosed() { drain() }
 
-    private func execute(_ batch: [Plan], automatic: Bool) async {
-        guard let store, let first = batch.first,
-              let current = config.folders.first(where: { $0.id == first.folderID }) else { return }
-        let group = UUID()
-        var entries: [Activity] = []
-        do {
-            for plan in batch {
-                // A long-running batch may outlive a volume or a settled file.
-                if automatic && !watcher.isCurrent(plan) { continue }
-                let result = try await store.move(plan, in: current, batchID: group, automatic: automatic)
-                entries.append(result)
-                if batch.count > 1 { work = "Processed \(entries.count) of \(batch.count)…" }
-            }
-            history = try store.history()
-        } catch { stopForRecovery(error); return }
-
-        guard !entries.isEmpty else { return }
-        watcher.didMove(folderID: current.id, names: Set(entries.filter { $0.error == nil }.map(\.source)))
-        if automatic {
-            watcher.didFail(folderID: current.id, names: Set(entries.filter { $0.error != nil }.map(\.source)))
-        }
-        if first.folderID == selection {
-            if automatic {
-                let changed = Set(entries.map(\.source))
-                plans?.removeAll { changed.contains($0.source.lastPathComponent) }
-                unmatched.removeAll { changed.contains($0.name) }
-                if unmatched.isEmpty { showUnmatched = false }
-            } else { resetPreview() }
-        }
-        let failed = entries.filter { $0.error != nil }.count
-        let count = entries.count - failed
-        let trashed = entries.filter { $0.error == nil && $0.trashed == true }.count
-        let result = "\(automatic ? "Automatically moved" : "Moved") \(count) file\(count == 1 ? "" : "s")."
-            + (trashed > 0 ? " \(trashed) sent to Trash." : "")
-        if !automatic || failed > 0 || current.id == selection {
-            tell(failed == 0 ? result : "\(current.title) · \(result) \(failed) skipped. See Activity for details.", error: failed > 0)
-        }
-    }
-
-    // If the second database write fails, keep the encrypted intent intact.
-    // Opening the store again reconciles the operation without repeating it.
-    private func stopForRecovery(_ error: Error) {
-        for id in Array(active) { pause(id) }
-        resetPreview()
-        store = nil
-        failure = "Automation stopped. Check disk space and try again to verify the last action. \(error.localizedDescription)"
-    }
-
-    func canRestore(_ entry: Activity) -> Bool {
-        guard let folder, entry.folderID == folder.id, entry.canUndo else { return false }
-        return entry.receipt?.matches(folder) == true
-    }
-
-    var latestBatch: [Activity] {
-        guard let last = activity.first(where: { canRestore($0) }), let batch = last.batchID else { return [] }
-        return activity.filter { $0.batchID == batch && canRestore($0) }
-    }
-
-    func undoLast() { undo(latestBatch) }
-
-    func undo(_ requested: [Activity]) {
-        guard !busy, let folder, let store, !requested.isEmpty, sheet == nil else { return }
-        let entries = requested.filter { canRestore($0) }
-        guard !entries.isEmpty else { return }
-        let byName = Dictionary(grouping: entries) { $0.source.lowercased() }
-        guard byName.values.allSatisfy({ $0.count == 1 }) else {
-            tell("Two moves have the same original name. Undo one at a time.", error: true)
-            return
-        }
-        work = "Restoring files…"
-        settings = false
-        page = .activity
-        resetPreview()
-        Task {
-            defer { completed() }
-            var restored = 0
-            var blocked: String?
-            do {
-                for entry in entries {
-                    let result = try await store.undo(entry.id, in: folder)
-                    if result.undoneAt != nil {
-                        restored += 1
-                        watcher.didRestore(folderID: folder.id, names: [entry.source])
-                        arrivals[folder.id]?.remove(entry.source)
-                    } else { blocked = result.undoError }
-                }
-                history = try store.history()
-                if let blocked {
-                    tell(entries.count == 1 ? blocked : "Restored \(restored) of \(entries.count). See Activity for details.", error: true)
-                } else {
-                    tell("Restored \(restored) file\(restored == 1 ? "" : "s"). Restored files stay in place until you move them manually.")
-                }
-            } catch { stopForRecovery(error) }
-        }
+    func didRestore(_ name: String, in folderID: UUID) {
+        watcher.didRestore(folderID: folderID, names: [name])
+        arrivals[folderID]?.remove(name)
     }
 }

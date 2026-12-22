@@ -160,7 +160,10 @@ Starting with version 1.2.1, the app checks the [latest Folder Rules release](ht
 | Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
 | Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
 | Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
-| Workspace.swift | Main-actor ownership of the store and UI, serialized work, off-main planning and file operations |
+| Workspace.swift, Workspace+Moves.swift | Main-actor ownership of the store and watchers, serialized preview, move and undo workflows, off-main planning |
+| Folder/ | Rules, imports, activity and file previews. Each preview owns its selection and updates counts as files are checked or moved. |
+| Editor/ | Rule fields, filename templates and live samples. The sample and Save action use the same draft conversion. |
+| Commands.swift, Palette.swift | Keyboard handling and searchable commands. The palette tracks the highlighted action by ID through live updates. |
 | Packaging | App metadata, original icon and its SwiftUI source |
 
 Run from the repository root.

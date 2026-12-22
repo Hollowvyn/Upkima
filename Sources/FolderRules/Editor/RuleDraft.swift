@@ -1,0 +1,75 @@
+import Foundation
+import RuleCore
+
+/// Keep partially typed values and hidden options until preview or save.
+struct RuleDraft: Equatable {
+    enum Effect { case move, trash, protect }
+
+    let isNew: Bool
+    var rule: Rule
+    var extensions: String
+    var limit: Bool
+    var count: String
+    var effect: Effect {
+        didSet {
+            guard isNew, oldValue != effect, oldValue != .protect, effect != .protect else { return }
+            for starter in [RuleTemplate.cleanup, .downloads, .screenshots] {
+                let trashName = starter.title.replacingOccurrences(of: "Archive ", with: "Trash ")
+                if effect == .trash && rule.name == starter.title { rule.name = trashName }
+                if effect == .move && rule.name == trashName { rule.name = starter.title }
+            }
+        }
+    }
+
+    init(_ input: Rule?, in folder: WatchedFolder?) {
+        let rule = input ?? Rule(name: "", extensions: [], destination: "")
+        isNew = folder?.rules.contains { $0.id == rule.id } != true
+        self.rule = rule
+        extensions = rule.extensions.joined(separator: ", ")
+        limit = rule.keepNewest != nil
+        count = String(rule.keepNewest ?? 20)
+        effect = rule.ignore == true ? .protect : rule.trash == true ? .trash : .move
+    }
+
+    var conditions: Conditions {
+        get { rule.conditions ?? Conditions() }
+        set {
+            var value = newValue
+            if value.age == .any && conditions.age != .any { value.days = "" }
+            if value.sizeOperator == .any && conditions.sizeOperator != .any {
+                value.amount = ""
+                value.unit = .mib
+            }
+            rule.conditions = value == Conditions() ? nil : value
+        }
+    }
+
+    var hasRetention: Bool { limit || conditions.age != .any }
+    var canWatch: Bool { rule.enabled && effect != .protect }
+    var hasInput: Bool { !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty }
+
+    var parsedRule: Rule {
+        var result = rule
+        result.name = rule.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entered = extensions.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.extensions = entered.isEmpty ? [] : entered.components(separatedBy: ",").map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        result.ignore = effect == .protect ? true : nil
+        result.trash = effect == .trash ? true : nil
+        result.keepNewest = nil
+        if limit && effect != .protect {
+            // Invalid input must reach validation, never silently turn retention off.
+            result.keepNewest = count.allSatisfy { $0.isNumber && $0.isASCII } ? Int(count) ?? 0 : 0
+        }
+        if result.renamePattern != nil { result.prefix = "" }
+        if effect != .move {
+            result.prefix = ""
+            result.renamePattern = nil
+            result.externalDestination = nil
+            result.needsDestination = nil
+            result.destination = ""
+        }
+        return result
+    }
+}
