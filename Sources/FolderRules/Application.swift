@@ -27,7 +27,7 @@ enum FolderRules {
 
     @MainActor private static func makeWorkspace() -> Workspace {
         #if DEBUG
-        if CommandLine.arguments.contains("--ui-test") {
+        if CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--ui-test-updates") {
             let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
             return Workspace(directory: directory, testing: true)
         }
@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
         if !model.testing {
+            AppUpdateServices.prepareNotifications()
             setupStatusItem()
             model.hotkeyWorks = installHotkey()
         }
@@ -90,7 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             await model.open()
             if model.failure != nil { show() }
             #if DEBUG
-            if model.testing { await runKeyboardTest() }
+            if model.testing {
+                if CommandLine.arguments.contains("--ui-test-updates") { showAppUpdates() }
+                else { await runKeyboardTest() }
+            }
             #endif
         }
     }
@@ -105,7 +109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model.work != nil { NSSound.beep(); return .terminateCancel }
+        guard model.canQuit else {
+            if model.appUpdates.isInstalling { showAppUpdates() }
+            NSSound.beep()
+            return .terminateCancel
+        }
         do { try model.checkpointBeforeQuit() }
         catch {
             show()
@@ -155,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // A draft belongs to its sheet until the user saves or dismisses it.
-        model.sheet == nil && sender.attachedSheet == nil
+        !model.hasPresentation && sender.attachedSheet == nil
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -168,6 +176,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc func commands() { show(); model.palette() }
+    @objc func showAppUpdates() {
+        show()
+        model.appUpdates.showingAll = false
+        model.appUpdates.search = ""
+        model.showAppUpdates()
+    }
     @objc func settings() { show(); model.showSettings() }
     @objc func preview() { show(); model.preview() }
     @objc func toggle() { model.toggleWatch() }
@@ -177,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // Leave editing undo in the responder chain whenever a field is active.
     @objc private func dispatchUndo(_ sender: NSMenuItem) {
         guard let window, NSApp.keyWindow === window, window.attachedSheet == nil,
-              !(window.firstResponder is NSTextView), !model.showCommands, !model.settings else {
+              !(window.firstResponder is NSTextView), !model.showCommands, model.destination == .folder else {
             NSApp.sendAction(Selector(("undo:")), to: nil, from: sender)
             return
         }
@@ -224,26 +238,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             row.target = self
             row.isEnabled = enabled
         }
-        let ready = !model.busy && model.sheet == nil
+        let ready = !model.busy && !model.hasPresentation
         let label = model.failure != nil ? "Storage unavailable" : model.progress ?? model.work ??
             (model.issues.isEmpty ? "Watching \(model.active.count) of \(model.config.folders.count) folders" : "Folder access needs attention")
         item(label, #selector(show), enabled: false)
         item("Open Folder Rules", #selector(show))
         item(model.hotkeyWorks ? "Search Commands…     ⌃⌥⌘R" : "Search Commands…", #selector(commands), enabled: ready)
-        if let folder = model.folder, model.canPreview {
+        if model.destination == .folder, let folder = model.folder, model.canPreview {
             menu.addItem(.separator())
             item("Preview \(folder.title)", #selector(preview), enabled: ready)
             let actionTitle = model.active.contains(folder.id) ? "Pause " :
                 (folder.includeExisting == true ? "Auto-Move Existing and New in " : "Watch New Files in ")
             item(actionTitle + folder.title, #selector(toggle), enabled: ready && model.canWatch)
         }
-        if let folder = model.folder, model.latestBatchID != nil {
+        if model.destination == .folder, let folder = model.folder, model.latestBatchID != nil {
             item("Undo Last Move in " + folder.title, #selector(undoMove), enabled: ready)
         }
         menu.addItem(.separator())
+        let count = model.appUpdates.updateCount
+        item(count > 0 ? "App Updates (\(count))" : "App Updates", #selector(showAppUpdates), enabled: ready)
         item(model.updates.newer ? "Settings…  •  Update available" : "Settings…", #selector(settings), enabled: ready)
         menu.addItem(withTitle: "Quit Folder Rules", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-            .isEnabled = model.work == nil
+            .isEnabled = model.canQuit
     }
 
     private func installHotkey() -> Bool {

@@ -61,7 +61,7 @@ struct WorkspaceRulesTests {
         model.confirmImport(source: 0)
         model.confirmImport(source: 0)
         let imported = try #require(model.folder?.rules.first)
-        #expect(model.sheet == nil && !model.settings)
+        #expect(model.sheet == nil && model.destination == .folder)
         #expect(model.folder?.rules.count == 1)
         #expect(!imported.enabled && imported.id != rule.id)
         #expect(model.config.folders[1].rules.isEmpty)

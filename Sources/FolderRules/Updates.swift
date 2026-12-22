@@ -101,7 +101,7 @@ extension Workspace {
     }
 
     func requestUpdate(prepare: (String) async throws -> Void, quit: () -> Void) async {
-        guard !busy, sheet == nil, store != nil, pendingUpdate == nil,
+        guard !busy, !appUpdates.isInstalling, sheet == nil, store != nil, pendingUpdate == nil,
               case let .homebrew(release) = updates.offer else { return }
         work = "Preparing the update with Homebrew…"
         do {

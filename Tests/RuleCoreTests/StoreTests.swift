@@ -55,6 +55,23 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(try store.history(), Array(entries.suffix(500).reversed()))
     }
 
+    func testAppUpdateDataStaysEncryptedAndSeparateFromFolderSettings() throws {
+        let record = Data("ApplicationInventory-PrivateApp".utf8)
+        let config = Configuration()
+        do {
+            let store = try Store(directory: directory, testing: true)
+            XCTAssertNil(try store.loadAppUpdates())
+            try store.saveAppUpdates(record)
+            XCTAssertEqual(try store.load(), config)
+        }
+        let bytes = try Data(contentsOf: directory.appendingPathComponent("Testing.sqlite"))
+        XCTAssertNil(bytes.range(of: record))
+        let reopened = try Store(directory: directory, testing: true)
+        XCTAssertEqual(try reopened.loadAppUpdates(), record)
+        XCTAssertEqual(try reopened.load(), config)
+        XCTAssertEqual(try reopened.history(), [])
+    }
+
     func testMissingOrWrongKeyDoesNotReplaceExistingRecords() throws {
         let filename = "Testing.sqlite"
         let saved = entry(1)

@@ -7,7 +7,7 @@ extension Workspace {
         guard !busy, let folder, canPreview else { return }
         do { try config.validateRoutes(protectedPath: directory.path) }
         catch { fail(error); return }
-        settings = false
+        destination = .folder
         page = .preview
         review = nil
         notice = nil
@@ -23,7 +23,7 @@ extension Workspace {
     }
 
     func applySelection() {
-        guard !busy, !settings, page == .preview, let folder, let review, !review.showUnmatched else { return }
+        guard !busy, destination == .folder, page == .preview, let folder, let review, !review.showUnmatched else { return }
         let batch = review.selectedPlans
         guard batch.first?.folderID == folder.id else { return }
         let count = batch.lazy.filter(\.trash).count
@@ -78,7 +78,7 @@ extension Workspace {
         let failed = skipped.count
         let result = "\(automatic ? "Automatically moved" : "Moved") \(count) file\(count == 1 ? "" : "s")."
             + (trashed > 0 ? " \(trashed) sent to Trash." : "")
-        if !automatic || failed > 0 || current.id == selection {
+        if !automatic || failed > 0 || (destination == .folder && current.id == selection) {
             tell(failed == 0 ? result : "\(current.title) · \(result) \(failed) skipped. See Activity for details.", error: failed > 0)
         }
     }
@@ -111,7 +111,10 @@ extension Workspace {
         return history.filter { $0.batchID == batch && canRestore($0) }
     }
 
-    func undoLast() { undo(latestBatch) }
+    func undoLast() {
+        guard destination == .folder else { return }
+        undo(latestBatch)
+    }
 
     func undo(_ requested: [Activity]) {
         guard !busy, let folder, let store, !requested.isEmpty, sheet == nil else { return }
@@ -123,7 +126,7 @@ extension Workspace {
             return
         }
         work = "Restoring files…"
-        settings = false
+        destination = .folder
         page = .activity
         review = nil
         Task {

@@ -119,12 +119,30 @@ package final class Store {
 
     package func clearHistory() throws { try db.execute("DELETE FROM history") }
 
+    // This optional record is independent of folder settings, history and exports.
+    package func loadAppUpdates() throws -> Data? {
+        let sql = "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'app_updates'"
+        guard try db.scalar(sql) != 0 else { return nil }
+        let query = try SQLiteStatement(db.handle, "SELECT record FROM app_updates WHERE id = 1")
+        guard try query.step() else { return nil }
+        return try open(query.data(), kind: .appUpdates)
+    }
+
+    package func saveAppUpdates(_ data: Data) throws {
+        try db.transaction {
+            try db.execute("CREATE TABLE IF NOT EXISTS app_updates(id INTEGER PRIMARY KEY CHECK(id = 1), record BLOB NOT NULL)")
+            let sql = "INSERT OR REPLACE INTO app_updates (id, record) VALUES (1, ?)"
+            try SQLiteStatement(db.handle, sql).run(seal(data, kind: .appUpdates))
+        }
+    }
+
     private enum Record: String {
         case configuration = "configuration-v1"
         case activity = "activity-v1"
         case intent = "intent-v1"
         case exclusions = "exclusions-v1"
         case checkpoints = "watch-checkpoints-v1"
+        case appUpdates = "app-updates-v1"
     }
 
     private func seal(_ value: some Encodable, kind: Record) throws -> Data {

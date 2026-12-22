@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import RuleCore
 import Testing
 @testable import FolderRules
@@ -20,7 +20,7 @@ struct CommandsTests {
 
         model.search = "SeTtInGs"
         model.runCommand()
-        #expect(model.settings)
+        #expect(model.destination == .settings)
         #expect(!model.showCommands)
     }
 
@@ -52,5 +52,62 @@ struct CommandsTests {
             return
         }
         #expect(rule?.id == rules[0].id)
+    }
+
+    @Test func appUpdatesPreservesFolderPreviewAndIsolatesActions() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = Workspace(directory: directory.appending(component: "Store"), testing: true)
+        await model.open()
+        let inbox = directory.appending(component: "Inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        let receipt = inbox.appending(component: "Receipt.pdf")
+        try Data().write(to: receipt)
+        var folder = try WatchedFolder.selected(path: inbox.path)
+        folder.rules = [Rule(name: "Receipts", extensions: ["pdf"], destination: "Filed")]
+        var config = Configuration()
+        config.folders = [folder]
+        try #require(model.save(config))
+        model.select(folder.id)
+        let review = await PreviewSelection.prepare(try Engine.review(folder))
+        model.review = review
+        model.select(folder.id, page: .preview)
+        try #require(review.selectedCount == 1)
+        model.palette()
+        model.search = "app updates"
+        model.runCommand()
+        #expect(model.destination == .appUpdates)
+        #expect(!model.showCommands)
+        #expect(!model.commandChoices.contains { $0.title.contains("Move ") || $0.title == "Preview matches" })
+        for key in ["\r", "z", "n"] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: 0, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0))
+            #expect(!model.handle(event))
+        }
+        model.applySelection()
+        #expect(!model.busy && model.sheet == nil && model.history.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: receipt.path))
+        model.showSettings()
+        model.closeSettings()
+        #expect(model.destination == .appUpdates)
+        model.openFolder(folder.id)
+        #expect(model.destination == .folder && model.page == .preview)
+        #expect(model.review === review && model.review?.selectedCount == 1)
+    }
+
+    @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() {
+        let model = Workspace(directory: .temporaryDirectory, testing: true)
+        model.showAppUpdates()
+        #expect(model.destination == .folder)
+        model.completed()
+        #expect(model.destination == .appUpdates)
+        model.select(nil)
+        model.sheet = .editor(nil)
+        model.showAppUpdates()
+        #expect(model.sheet != nil && model.destination == .folder)
+        model.sheet = nil
+        model.sheetClosed()
+        #expect(model.destination == .appUpdates)
     }
 }

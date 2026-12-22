@@ -9,12 +9,14 @@ struct SettingsView: View {
             HStack {
                 Text("Settings").font(.system(size: 23, weight: .semibold))
                 Spacer()
-                Button("Done") { model.select(model.selection) }
+                Button("Done", action: model.closeSettings)
             }
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     GeneralSettings(model: model)
+                    Divider()
+                    AppUpdateSettings(model: model.appUpdates)
                     Divider()
                     UpdateSettings(model: model)
                     Divider()
@@ -59,7 +61,7 @@ private struct UpdateSettings: View {
     var body: some View {
         let updates = model.updates
         VStack(alignment: .leading, spacing: 9) {
-            Text("Updates").font(.headline)
+            Text("Folder Rules updates").font(.headline)
             HStack {
                 Toggle("Check for Folder Rules updates at launch", isOn:
                         Binding(get: { model.config.checkUpdates }, set: model.setUpdates))
@@ -80,7 +82,10 @@ private struct UpdateSettings: View {
                 if case .homebrew = updates.offer {
                     HStack(spacing: 12) {
                         Button("Update & Restart", action: model.updateAndRestart).buttonStyle(ActionStyle())
-                        Text("Folder Rules will quit while Homebrew installs the update, then reopen.")
+                            .disabled(model.appUpdates.isInstalling)
+                        Text(model.appUpdates.isInstalling
+                             ? "Wait for app updates to finish before restarting Folder Rules."
+                             : "Folder Rules will quit while Homebrew installs the update, then reopen.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }

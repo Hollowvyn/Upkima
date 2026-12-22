@@ -25,13 +25,13 @@ extension Workspace {
 
     func newRule() {
         guard !busy, sheet == nil, folder != nil else { return }
-        settings = false
+        destination = .folder
         sheet = .editor(nil)
     }
 
     func editRule(_ rule: Rule, in folderID: UUID) {
         guard !busy, sheet == nil, selection == folderID, folder?.rules.contains(rule) == true else { return }
-        settings = false
+        destination = .folder
         sheet = .editor(rule)
     }
 
@@ -41,7 +41,7 @@ extension Workspace {
         if let sheet {
             guard case .editor(nil) = sheet else { return }
         }
-        settings = false
+        destination = .folder
         sheet = .editor(template.draft(existing: folder.rules))
     }
 
@@ -55,7 +55,7 @@ extension Workspace {
         guard case .restore(let backup) = sheet else { return }
         let rules = backup.rules(forIndex: source)
         guard !rules.isEmpty, changeRules({ $0.append(contentsOf: rules) }) else { return }
-        settings = false
+        destination = .folder
         sheet = nil
         tell("Imported \(rules.count) disabled rules.")
     }

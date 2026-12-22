@@ -160,9 +160,21 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB. Configurations using Protect, keep-newest limits or Trash use backup format 2. Simpler backups remain compatible with format 1.
 3. To preserve history as well, quit and back up the entire application support directory with the original login Keychain using an encrypted Mac backup. Restore both together while the app is closed. A copied database alone cannot be opened without the original key. If the key is lost, preserve the old database separately before starting fresh and importing a JSON backup.
 
+## App Updates
+
+Open **App Updates** above Settings or from the menu bar. **All Apps** lists the apps in Applications and your personal Applications folder. **Updates** shows verified offers and any action needed. Use the available shortcut to check apps managed by the App Store or a vendor.
+
+The sidebar count includes updates that need review. **Update Selected** counts only the selected apps Homebrew can update. Eligible major releases are selected and labeled. Updates that need an administrator, a licensing decision or additional package changes appear for review.
+
+Click **Update Selected** to install the reviewed versions. If selected apps are open, approve which ones may quit and reopen. You can also skip them and use **Quit & Update** later. If an app stays open or the offered version changes, review its row for the next action.
+
+Checks run daily while Folder Rules is in the menu bar. Change the interval or enable notifications under **Settings → App Updates**. Use **Check Now** from the App Updates screen. After a missed check, Folder Rules catches up when the Mac wakes or the app opens. Failed checks keep the last result visible with a warning.
+
+The check downloads Homebrew's public cask catalog and matches it to local app versions on your Mac. The catalog request includes no app inventory, paths or installed versions. Folder Rules stores the check schedule and results in its encrypted local database.
+
 ## Update checks
 
-Open **Settings** and click **Check Now**. If you want a reminder, turn on **Check for Folder Rules updates at launch**. It’s off by default. Turning it on checks immediately and each time the app opens.
+To update Folder Rules itself, open **Settings** and click **Check Now**. For reminders, turn on **Check for Folder Rules updates at launch**. It’s off by default. Turning it on checks immediately and each time the app opens.
 
 **When a new version is available**
 

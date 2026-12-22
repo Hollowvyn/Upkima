@@ -1,0 +1,188 @@
+import AppUpdates
+import SwiftUI
+
+struct AppUpdatesView: View {
+    let model: AppUpdatesViewModel
+    let showSettings: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            UpdateHeader(model: model)
+            UpdateTabs(model: model)
+            Divider()
+            if let warning = model.warning {
+                Banner(notice: Notice(text: warning, error: true)).padding(.top, 10)
+            }
+            AppList(model: model, showSettings: showSettings)
+            UpdateFooter(model: model)
+        }.padding(.horizontal, 28).padding(.top, 42).padding(.bottom, 18)
+    }
+}
+
+private struct UpdateHeader: View {
+    let model: AppUpdatesViewModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("App Updates").font(.system(size: 23, weight: .semibold))
+                Group {
+                    if let checked = model.lastChecked {
+                        Text("Last checked \(checked.formatted(date: .abbreviated, time: .shortened))  ·  \(model.cadence.rawValue)")
+                    } else {
+                        Text("Not checked yet  ·  \(model.cadence.rawValue)")
+                    }
+                }.font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.isScanning { ProgressView().controlSize(.small) }
+            Button(model.isScanning ? "Checking…" : "Check Now", action: model.checkNow)
+                .disabled(model.isBusy).help("Check for app updates (⌘R)")
+        }.padding(.bottom, 12)
+    }
+}
+
+private struct UpdateTabs: View {
+    @Bindable var model: AppUpdatesViewModel
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        HStack(spacing: 19) {
+            tab("Updates (\(model.updateCount))", all: false)
+            tab("All Apps", all: true)
+            Spacer()
+            HStack(spacing: 5) {
+                Button { searching = true } label: {
+                    Label("Search apps", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                }.keyboardShortcut("f").help("Search apps (⌘F)")
+                TextField("Search apps", text: $model.search).textFieldStyle(.plain)
+                    .focused($searching).onExitCommand { model.search = ""; searching = false }
+                if !model.search.isEmpty {
+                    Button { model.search = "" } label: {
+                        Label("Clear search", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                    }
+                }
+            }.buttonStyle(.plain)
+                .padding(.horizontal, 8).frame(width: 174, height: 26)
+                .background(Color.rail.opacity(0.7), in: .rect(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(searching ? Color.pine : Color.hairline))
+        }
+    }
+
+    private func tab(_ title: String, all: Bool) -> some View {
+        let selected = model.showingAll == all
+        return Button { model.showingAll = all } label: {
+            Text(title).fontWeight(.medium)
+                .foregroundStyle(selected ? Color.pine : .secondary)
+                .frame(height: 39).contentShape(.rect)
+                .overlay(alignment: .bottom) {
+                    if selected { Capsule().fill(Color.pine).frame(height: 2) }
+                }
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct AppList: View {
+    let model: AppUpdatesViewModel
+    let showSettings: () -> Void
+
+    var body: some View {
+        let query = model.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = model.apps.filter { app in
+            (model.showingAll || app.available != nil) &&
+                (query.isEmpty || app.name.localizedCaseInsensitiveContains(query)
+                 || app.id.localizedCaseInsensitiveContains(query))
+        }
+        if rows.isEmpty {
+            if !query.isEmpty {
+                EmptyPane(symbol: "magnifyingglass", title: "No matching apps",
+                          message: "Try another name or clear the search.") {
+                    Button("Clear Search") { model.search = "" }
+                }
+            } else if model.isScanning {
+                EmptyPane(symbol: "arrow.triangle.2.circlepath", title: "Checking for updates…",
+                          message: "You can close this window while Folder Rules checks your apps.") {}
+            } else if model.lastChecked == nil || model.warning != nil {
+                EmptyPane(symbol: "arrow.triangle.2.circlepath", title: "No verified updates",
+                          message: "Check now to compare your installed apps with Homebrew releases.") {
+                    if !model.showingAll && !model.apps.isEmpty { allAppsButton }
+                }
+            } else if model.apps.isEmpty {
+                EmptyPane(symbol: "app.dashed", title: "No apps found",
+                          message: "Folder Rules checks Applications on your Mac and in your home folder.") {}
+            } else {
+                EmptyPane(symbol: "checkmark", title: "No Homebrew updates available",
+                          message: "Check All Apps for the App Store and other updaters.") {
+                    allAppsButton
+                }
+            }
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { app in
+                        AppUpdateRow(app: app, model: model, showSettings: showSettings)
+                        Divider()
+                    }
+                }
+            }.id(model.showingAll)
+        }
+    }
+
+    private var allAppsButton: some View {
+        Button("Show All Apps") { model.showingAll = true }
+    }
+}
+
+private struct UpdateFooter: View {
+    let model: AppUpdatesViewModel
+
+    var body: some View {
+        let count = model.apps.count { model.selected.contains($0.id) && model.canUpdate($0) }
+        HStack(spacing: 14) {
+            if model.isInstalling {
+                ProgressView().controlSize(.small)
+                Text(model.progress ?? "Preparing updates…")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                Spacer()
+                Button("Stop After Current", action: model.stopAfterCurrent)
+                    .disabled(!model.runningPrompt.isEmpty)
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let message = model.message {
+                        Text(message).lineLimit(3).help(message).textSelection(.enabled)
+                    }
+                    if count > 0 || model.message == nil {
+                        Text(model.search.isEmpty ? "\(count) selected  ·  Homebrew" : "\(count) selected across all results")
+                            .foregroundStyle(.secondary)
+                    }
+                }.font(.callout)
+                Spacer()
+                Button(count == 0 ? "Update Selected" : "Update Selected (\(count))", action: model.updateSelected)
+                    .buttonStyle(ActionStyle()).fixedSize().disabled(count == 0 || model.isBusy)
+            }
+        }.padding(.top, 16)
+    }
+}
+
+struct AppUpdateSettings: View {
+    let model: AppUpdatesViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("App Updates").font(.headline)
+            HStack {
+                Picker("Check installed apps", selection: Binding(get: { model.cadence }, set: model.setCadence)) {
+                    ForEach(ScanCadence.allCases, id: \.self) { cadence in
+                        Text(cadence.rawValue).tag(cadence)
+                    }
+                }.fixedSize()
+                Spacer()
+                if model.canRequestNotifications {
+                    Button("Enable Notifications", action: model.enableNotifications)
+                }
+            }
+            Text("Folder Rules checks for new Homebrew releases while it’s running. You choose which apps to update.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

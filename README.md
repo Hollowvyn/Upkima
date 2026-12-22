@@ -27,6 +27,8 @@ open "/Applications/Folder Rules.app"
 
 For Homebrew updates, open **Settings → Check Now**. When a new version is available, click **Update & Restart**. Folder Rules reopens after the upgrade.
 
+Open **App Updates** in the sidebar to review the other apps on your Mac. It checks daily for verified Homebrew updates and installs the apps you approve. [Using App Updates](GUIDE.md#app-updates)
+
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-folder-rules)
 
 [Download the 1.3.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)

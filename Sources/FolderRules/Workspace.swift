@@ -1,3 +1,4 @@
+import AppUpdates
 import Foundation
 import Observation
 import RuleCore
@@ -21,9 +22,12 @@ enum Sheet: Identifiable {
 
 @MainActor @Observable
 final class Workspace {
+    enum Destination { case folder, appUpdates, settings }
+
     let directory: URL
     let testing: Bool
     let updates = Updates()
+    let appUpdates: AppUpdatesViewModel
     var pendingUpdate: String?
 
     private(set) var config = Configuration()
@@ -36,7 +40,9 @@ final class Workspace {
             if oldValue == .activity && page != .activity { activityFilter = ActivityFilter() }
         }
     }
-    var settings = false
+    var destination = Destination.folder
+    private var beforeSettings = Destination.folder
+    private var pendingAppUpdates = false
     var sheet: Sheet?
     var notice: Notice?
     var failure: String?
@@ -65,6 +71,7 @@ final class Workspace {
     init(directory: URL, testing: Bool) {
         self.directory = directory
         self.testing = testing
+        appUpdates = AppUpdateServices.makeModel(testing: testing)
     }
 
     var folder: WatchedFolder? {
@@ -72,6 +79,8 @@ final class Workspace {
         return config.folders.first { $0.id == selection }
     }
     var busy: Bool { work != nil || failure != nil }
+    var canQuit: Bool { work == nil && !appUpdates.isInstalling }
+    var hasPresentation: Bool { sheet != nil || !appUpdates.runningPrompt.isEmpty }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
 
@@ -100,6 +109,7 @@ final class Workspace {
             store = connection
             config = configuration
             selection = config.folders.first?.id
+            AppUpdateServices.start(workspace: self)
             if config.checkUpdates && !testing { updates.check() }
             for folder in configuration.folders where folder.watching {
                 work = "Starting \(folder.title)…"
@@ -129,11 +139,16 @@ final class Workspace {
         } catch { fail(error); return false }
     }
 
-    // MARK: - Folders and rules
+    // MARK: - Navigation
+
+    // Keep the previous folder and its preview while reviewing app updates.
+    func openFolder(_ id: UUID) {
+        select(id, page: destination != .folder && selection == id ? page : .rules)
+    }
 
     func select(_ id: UUID?, page next: Page = .rules) {
-        guard !busy, sheet == nil else { return }
-        settings = false
+        guard !busy, !hasPresentation else { return }
+        destination = .folder
         notice = nil
         if selection != id {
             review = nil
@@ -145,12 +160,30 @@ final class Workspace {
     }
 
     func showSettings() {
-        guard !busy, sheet == nil else { return }
+        guard !busy, !hasPresentation else { return }
         login = testing ? .notRegistered : SMAppService.mainApp.status
         activityFilter = ActivityFilter()
-        settings = true
+        if destination != .settings { beforeSettings = destination }
+        destination = .settings
         notice = nil
     }
+
+    func closeSettings() {
+        guard destination == .settings, !hasPresentation else { return }
+        destination = beforeSettings
+        notice = nil
+    }
+
+    func showAppUpdates() {
+        // A notification can arrive before the store opens or during a rule edit.
+        pendingAppUpdates = busy || sheet != nil
+        guard !pendingAppUpdates else { return }
+        showCommands = false
+        destination = .appUpdates
+        notice = nil
+    }
+
+    // MARK: - Folders and rules
 
     func add(_ url: URL) {
         guard !busy else { return }
@@ -291,6 +324,7 @@ final class Workspace {
     func completed() {
         progress = nil
         work = nil
+        if pendingAppUpdates { showAppUpdates() }
         drain()
     }
 
@@ -309,7 +343,10 @@ final class Workspace {
         }
     }
 
-    func sheetClosed() { drain() }
+    func sheetClosed() {
+        if pendingAppUpdates { showAppUpdates() }
+        drain()
+    }
 
     func didRestore(_ name: String, in folderID: UUID) {
         watcher.didRestore(folderID: folderID, names: [name])

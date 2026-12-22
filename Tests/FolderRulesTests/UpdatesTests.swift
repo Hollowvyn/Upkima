@@ -74,4 +74,26 @@ struct UpdatesTests {
         model.updates.stop()
         #expect(!model.updates.newer)
     }
+
+    @Test func approvedAppBatchBlocksRestartButLeavesFolderWorkAvailable() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = Workspace(directory: root, testing: true)
+        await model.open()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.appUpdates.isScanning && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(!model.appUpdates.selected.isEmpty)
+        model.appUpdates.updateSelected()
+        #expect(!model.canQuit)
+        #expect(!model.busy)
+        model.updates.offer = .homebrew("1.3.0")
+        await model.requestUpdate(prepare: { _ in Issue.record("Unexpected self-update") },
+                                  quit: { Issue.record("Quit during an update batch") })
+        #expect(model.pendingUpdate == nil)
+        while model.appUpdates.runningPrompt.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(!model.appUpdates.runningPrompt.isEmpty)
+        model.appUpdates.cancelPrompt()
+        #expect(model.canQuit)
+        #expect(model.appUpdates.results.isEmpty)
+    }
 }

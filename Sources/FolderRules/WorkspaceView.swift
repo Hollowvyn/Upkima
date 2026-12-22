@@ -24,6 +24,12 @@ struct WorkspaceView: View {
             case .restore(let backup): ImportSheet(model: model, backup: backup)
             }
         }
+        .sheet(isPresented: Binding(
+            get: { model.sheet == nil && !model.appUpdates.runningPrompt.isEmpty },
+            set: { if !$0 && !model.appUpdates.runningPrompt.isEmpty { model.appUpdates.cancelPrompt() } }
+        )) {
+            RunningAppsSheet(model: model.appUpdates)
+        }
     }
 }
 
@@ -37,14 +43,19 @@ private struct WorkspaceDetail: View {
                     Button("Try Again", action: retry).buttonStyle(ActionStyle())
                 }
             } else {
-                if model.settings {
+                switch model.destination {
+                case .settings:
                     SettingsView(model: model)
-                } else if let folder = model.folder {
-                    FolderView(model: model, folder: folder)
-                } else if model.work == nil {
-                    WelcomePane(chooseFolder: model.chooseFolder)
-                } else {
-                    Spacer()
+                case .appUpdates:
+                    AppUpdatesView(model: model.appUpdates, showSettings: model.showSettings)
+                case .folder:
+                    if let folder = model.folder {
+                        FolderView(model: model, folder: folder)
+                    } else if model.work == nil {
+                        WelcomePane(chooseFolder: model.chooseFolder)
+                    } else {
+                        Spacer()
+                    }
                 }
                 if let notice = model.notice {
                     Banner(notice: notice) { model.notice = nil }

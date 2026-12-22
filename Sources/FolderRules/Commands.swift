@@ -31,12 +31,12 @@ extension Workspace {
 
     var commandChoices: [Command] {
         var result: [Command] = []
-        if let folder {
+        if destination == .folder, let folder {
             let title = folder.title
             let id = folder.id
             if canPreview {
                 result.append(Command("Preview matches", "eye", "⌘R", detail: title) { self.preview() })
-                if page == .preview, !settings, let review, !review.showUnmatched, review.selectedCount > 0 {
+                if page == .preview, let review, !review.showUnmatched, review.selectedCount > 0 {
                     result.append(Command("Move \(review.selectedCount) selected", "folder", "⌘↩") { self.applySelection() })
                 }
             }
@@ -81,19 +81,20 @@ extension Workspace {
         }
         result += [
             Command("Add folder", "folder.badge.plus", "⌘O") { self.chooseFolder() },
+            Command("App Updates", "arrow.triangle.2.circlepath") { self.showAppUpdates() },
             Command("Settings", "gearshape", "⌘,") { self.showSettings() },
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
         ]
         for item in config.folders {
             let id = item.id
-            result.append(Command("Open \(item.title)", "folder", detail: item.path, id: "folder-\(id)") { self.select(id) })
+            result.append(Command("Open \(item.title)", "folder", detail: item.path, id: "folder-\(id)") { self.openFolder(id) })
         }
         return result
     }
 
     func palette() {
-        guard !busy, sheet == nil else { return }
+        guard !busy, !hasPresentation else { return }
         search = ""
         showCommands = true
     }
@@ -107,7 +108,7 @@ extension Workspace {
     }
 
     func runCommand(id: Command.ID? = nil) {
-        guard showCommands, !busy, sheet == nil else { return }
+        guard showCommands, !busy, !hasPresentation else { return }
         let matches = commands
         guard let target = id ?? selectedCommandID ?? matches.first?.id,
               let command = matches.first(where: { $0.id == target }) else { return }
@@ -117,7 +118,7 @@ extension Workspace {
 
     /// Called only for key-down events delivered to our own command window.
     func handle(_ event: NSEvent) -> Bool {
-        guard sheet == nil else { return false }
+        guard !hasPresentation else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if showCommands {
             switch event.keyCode {
@@ -133,12 +134,16 @@ extension Workspace {
         }
         guard flags == .command, !busy, !event.isARepeat else { return false }
         switch event.charactersIgnoringModifiers {
-        case "z" where !settings && !(NSApp.keyWindow?.firstResponder is NSTextView): undoLast()
+        case "z" where destination == .folder && !(NSApp.keyWindow?.firstResponder is NSTextView): undoLast()
         case "k": palette()
         case "o": chooseFolder()
-        case "n": newRule()
-        case "r": preview()
-        case "\r", "\u{3}": applySelection()
+        case "n" where destination == .folder: newRule()
+        case "r" where destination == .appUpdates:
+            if !appUpdates.isBusy { appUpdates.checkNow() }
+        case "r" where destination == .folder: preview()
+        case "\r", "\u{3}":
+            guard destination == .folder else { return false }
+            applySelection()
         case ",": showSettings()
         case "1": select(selection)
         case "2": select(selection, page: .preview)

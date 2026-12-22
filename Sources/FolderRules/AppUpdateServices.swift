@@ -1,0 +1,231 @@
+import AppKit
+import AppUpdates
+import HomebrewUpdate
+import UserNotifications
+
+/// System adapters and persistence wiring for the App Updates feature.
+@MainActor
+enum AppUpdateServices {
+    private static let notifications = AppUpdateNotifications()
+    private static var wakeObserver: NSObjectProtocol?
+
+    static func makeModel(testing: Bool) -> AppUpdatesViewModel {
+        if testing { return AppUpdatesViewModel(operations: AppUpdateDemo().operations, notificationOption: false) }
+        let discovery = AppDiscovery()
+        return AppUpdatesViewModel(
+            operations: AppUpdateOperations(
+                scan: { try await discovery.scan() },
+                inspect: { inspectInstalledCopy($0) },
+                preflight: { try await target(for: $0).preflight() },
+                upgrade: { try await target(for: $0).upgrade() },
+                running: { !runningCopies(of: $0).isEmpty },
+                quit: { await quit($0) },
+                reopen: { await reopen($0) },
+                open: { open($0) },
+                notify: { await notifications.deliver($0) },
+                requestNotifications: { await notifications.authorize() }
+            ),
+            notificationOption: AppUpdateNotifications.available
+        )
+    }
+
+    static func start(workspace: Workspace) {
+        guard let store = workspace.store else { return }
+        if workspace.testing {
+            workspace.appUpdates.start(record: AppUpdateRecord(), save: { _ in }, automatic: false)
+            workspace.appUpdates.checkNow()
+            return
+        }
+        let record: AppUpdateRecord
+        do {
+            record = try store.loadAppUpdates().map { try JSONDecoder().decode(AppUpdateRecord.self, from: $0) }
+                ?? AppUpdateRecord()
+        } catch {
+            workspace.appUpdates.showStorageError()
+            return
+        }
+        workspace.appUpdates.start(record: record) { [weak workspace] record in
+            guard let store = workspace?.store else { throw ServiceError.storageUnavailable }
+            try store.saveAppUpdates(JSONEncoder().encode(record))
+        }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { [weak workspace] _ in
+                Task { @MainActor in workspace?.appUpdates.checkIfDue() }
+            }
+        }
+    }
+
+    static func prepareNotifications() {
+        if AppUpdateNotifications.available { UNUserNotificationCenter.current().delegate = notifications }
+    }
+
+    nonisolated private static func target(for app: InstalledApp) throws -> CaskTarget {
+        guard case let .homebrew(offer) = app.route else { throw ServiceError.noOffer }
+        return CaskTarget(
+            brew: offer.brew, token: offer.token, app: app.url,
+            installed: offer.installed, release: offer.release, bundleID: app.bundleID, current: app.version
+        )
+    }
+
+    private static func runningCopies(of app: InstalledApp) -> [NSRunningApplication] {
+        let path = app.url.resolvingSymlinksInPath().path
+        return NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).filter {
+            !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath().path == path
+        }
+    }
+
+    private static func quit(_ app: InstalledApp) async -> Bool {
+        let copies = runningCopies(of: app)
+        guard copies.count == 1, let running = copies.first, running.terminate() else { return false }
+
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(12)
+        while !running.isTerminated, clock.now < deadline {
+            do { try await clock.sleep(for: .milliseconds(150)) }
+            catch { return false }
+        }
+        // The worker separately checks whether the app reopened.
+        return running.isTerminated
+    }
+
+    private static func reopen(_ app: InstalledApp) async -> Bool {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: configuration)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func open(_ app: InstalledApp) {
+        let workspace = NSWorkspace.shared
+        switch app.route {
+        case .appStore:
+            if let url = URL(string: "macappstore://showUpdatesPage"), workspace.open(url) { return }
+            if let store = workspace.urlForApplication(withBundleIdentifier: "com.apple.AppStore") {
+                workspace.open(store)
+            }
+        case .nativeAccess:
+            if let manager = workspace.urlForApplication(withBundleIdentifier: "com.native-instruments.nativeaccess2") {
+                workspace.open(manager)
+            } else {
+                workspace.activateFileViewerSelecting([app.url])
+            }
+        case .openApp, .review:
+            workspace.open(app.url)
+        case .unknown, .current:
+            workspace.activateFileViewerSelecting([app.url])
+        case .homebrew, .selfUpdate:
+            break
+        }
+    }
+
+    private enum ServiceError: LocalizedError {
+        case storageUnavailable, noOffer
+
+        var errorDescription: String? {
+            switch self {
+            case .storageUnavailable: "Local storage is unavailable."
+            case .noOffer: "Homebrew hasn’t confirmed an update for this copy."
+            }
+        }
+    }
+}
+
+@MainActor
+private final class AppUpdateNotifications: NSObject, UNUserNotificationCenterDelegate {
+    static var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
+    private nonisolated static let category = "app-updates"
+
+    func authorize() async -> Bool {
+        guard Self.available else { return false }
+        return (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
+    }
+
+    func deliver(_ names: [String]) async -> Bool {
+        guard Self.available, !names.isEmpty else { return false }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            return false
+        }
+        let content = UNMutableNotificationContent()
+        content.categoryIdentifier = Self.category
+        content.title = names.count == 1 ? "1 new app update" : "\(names.count) new app updates"
+        let listed = names.prefix(3).formatted(.list(type: .and))
+        content.body = names.count > 3 ? "\(listed), and \(names.count - 3) more" : listed
+        do {
+            try await center.add(UNNotificationRequest(identifier: Self.category, content: content, trigger: nil))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.notification.request.content.categoryIdentifier == Self.category,
+              response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        await MainActor.run { (NSApp.delegate as? AppDelegate)?.showAppUpdates() }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        notification.request.content.categoryIdentifier == Self.category ? [.banner, .list] : []
+    }
+}
+
+/// A self-contained UI fixture. It cannot invoke Homebrew, scan installed apps or touch Launch Services.
+@MainActor
+private final class AppUpdateDemo {
+    private let initial: [InstalledApp] = [
+        app("Notion", "7.46.1", "7.48.0", token: "notion"),
+        app("Postman", "11.9.0", "12.41.3", token: "postman", major: true),
+        app("Discord", "0.0.427", "0.0.428", token: "discord"),
+        app("Visual Studio Code", "1.150.0", "1.151.1", token: "visual-studio-code"),
+        InstalledApp(url: URL(fileURLWithPath: "/Demo/Docker.app"), bundleID: "demo.docker", name: "Docker Desktop",
+                     version: "4.102.0", build: "", available: "4.103.0", route: .review, note: "Needs administrator review."),
+        InstalledApp(url: URL(fileURLWithPath: "/Demo/Kontakt 7.app"), bundleID: "demo.kontakt7", name: "Kontakt 7",
+                     version: "7.10.9", build: "", route: .nativeAccess)
+    ]
+    private var updated: Set<String> = []
+    private var running: Set<String> = ["Notion", "Discord"]
+
+    private static func app(_ name: String, _ installed: String, _ release: String, token: String, major: Bool = false) -> InstalledApp {
+        let offer = CaskOffer(brew: URL(fileURLWithPath: "/Demo/brew"), token: token, installed: installed, release: release)
+        return InstalledApp(url: URL(fileURLWithPath: "/Demo/\(name).app"), bundleID: "demo.\(token)", name: name,
+                            version: installed, build: "", available: release, route: .homebrew(offer), isMajor: major)
+    }
+
+    private func apps() -> ScanResult {
+        ScanResult(apps: initial.map { app in
+            guard updated.contains(app.id), let version = app.available else { return app }
+            return InstalledApp(url: app.url, bundleID: app.bundleID, name: app.name, version: version, build: "", route: .current)
+        })
+    }
+
+    private func inspect(_ app: InstalledApp) -> InstallationState {
+        if updated.contains(app.id), let target = app.available { return .target(version: target, build: "") }
+        return .original
+    }
+
+    var operations: AppUpdateOperations {
+        AppUpdateOperations(
+            scan: { await self.apps() },
+            inspect: { await self.inspect($0) },
+            preflight: { _ in },
+            upgrade: { await self.markUpdated($0) },
+            running: { self.running.contains($0.name) },
+            quit: { self.running.remove($0.name) != nil },
+            reopen: { self.running.insert($0.name); return true },
+            open: { _ in },
+            notify: { _ in false },
+            requestNotifications: { false }
+        )
+    }
+
+    private func markUpdated(_ app: InstalledApp) { updated.insert(app.id) }
+}

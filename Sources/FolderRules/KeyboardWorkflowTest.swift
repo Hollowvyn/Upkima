@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AppUpdates
 import RuleCore
 import RuleStorage
 
@@ -99,6 +100,7 @@ extension AppDelegate {
                 throw TestFailure(message: "The read-only list changed the pending batch")
             }
             model.review?.showUnmatched = false
+            try await checkAppUpdates()
             try key("\r", 36, .command)
             try await settle()
             guard model.page == .activity, model.history.count == 1, model.history.first?.error == nil,
@@ -107,6 +109,15 @@ extension AppDelegate {
                   try model.store?.history() == model.history
             else { throw TestFailure(message: "⌘Return failed to move and record the selected file") }
             try snapshot("activity")
+            showAppUpdates()
+            try await settle()
+            try key("z", 6, .command)
+            try await settle()
+            guard model.destination == .appUpdates, model.history.first?.undoneAt == nil,
+                  files.fileExists(atPath: output.path), let selectedID = model.selection
+            else { throw TestFailure(message: "App Updates allowed folder undo") }
+            model.openFolder(selectedID)
+            try await settle()
             try key("f", 3, .command)
             try await settle()
             guard window?.firstResponder is NSTextView else { throw TestFailure(message: "⌘F failed to focus Activity") }
@@ -119,7 +130,7 @@ extension AppDelegate {
             try key("\u{1b}", 53)
             try key(",", 43, .command)
             try await settle()
-            guard model.settings else { throw TestFailure(message: "⌘, failed to open settings") }
+            guard model.destination == .settings else { throw TestFailure(message: "⌘, failed to open settings") }
             try snapshot("settings")
             model.updates.status = "Folder Rules 1.3.0 is available."
             model.updates.offer = .homebrew("1.3.0")
@@ -227,6 +238,93 @@ extension AppDelegate {
         model.store = nil
         try? files.removeItem(at: directory)
         exit(status)
+    }
+
+    private func checkAppUpdates() async throws {
+        let updates = model.appUpdates
+        guard let preview = model.review, let folder = model.selection else {
+            throw TestFailure(message: "Missing folder preview before reviewing apps")
+        }
+        try await searchAndRun([("u", 32), ("p", 35), ("d", 2), ("a", 0)])
+        try key("\r", 36, .command)
+        try await settle()
+        guard model.destination == .appUpdates, updates.updateCount == 5, updates.selected.count == 4,
+              model.history.isEmpty, model.review === preview, preview.selectedCount == 1 else {
+            throw TestFailure(message: "App Updates lost the preview, moved a file or miscounted the demo")
+        }
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
+        guard menu.item(withTitle: "App Updates (5)") != nil,
+              menu.item(withTitle: "Preview Downloads") == nil else {
+            throw TestFailure(message: "Menu bar retained an inactive folder action or stale count")
+        }
+        try snapshot("app-updates")
+        if ProcessInfo.processInfo.environment["TEST_SNAPSHOTS"] != nil, let window {
+            let original = window.appearance
+            defer { window.appearance = original }
+            for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                window.appearance = NSAppearance(named: appearance)
+                try await settle()
+                try snapshot("app-updates-\(name)")
+            }
+        }
+        updates.showingAll = true
+        try await settle()
+        try snapshot("all-apps")
+        try await closeWindow()
+        showAppUpdates()
+        try await settle()
+        guard !updates.showingAll, updates.selected.count == 4 else {
+            throw TestFailure(message: "Opening the update notification lost the batch")
+        }
+
+        updates.updateSelected()
+        let firstPrompt = try await quitPrompt(count: 2)
+        try snapshot("app-updates-running", target: firstPrompt)
+        try key("\u{1b}", 53, target: firstPrompt)
+        try await settle()
+        guard !updates.isBusy, updates.results.isEmpty, updates.selected.count == 4 else {
+            throw TestFailure(message: "Cancel changed the approved apps")
+        }
+        updates.updateSelected()
+        _ = try await quitPrompt(count: 2)
+        guard let notion = updates.runningPrompt.first(where: { $0.name == "Notion" }),
+              let discord = updates.runningPrompt.first(where: { $0.name == "Discord" }) else {
+            throw TestFailure(message: "Expected only the two open demo apps")
+        }
+        updates.confirmQuit([notion.id])
+        try await settle()
+        guard updates.updateCount == 2, updates.results.values.filter({ $0 == .updated }).count == 3,
+              case .skipped = updates.results[discord.id], updates.isRunning(discord), updates.isRunning(notion) else {
+            throw TestFailure(message: "Batch did not reopen Notion, skip Discord and keep Docker for review")
+        }
+        try snapshot("app-updates-skipped")
+        updates.quitAndUpdate(discord)
+        let retry = try await quitPrompt(count: 1)
+        try key("\r", 36, target: retry)
+        try await settle()
+        guard updates.results[discord.id] == .updated, updates.isRunning(discord),
+              updates.updateCount == 1, model.canQuit else {
+            throw TestFailure(message: "Individual Quit & Update did not verify and reopen Discord")
+        }
+        model.openFolder(folder)
+        try await settle()
+        guard model.destination == .folder, model.page == .preview, model.review === preview else {
+            throw TestFailure(message: "Returning to the folder lost the selected preview")
+        }
+        print("PASS · App Updates → menu count → reopen → cancel → selective quit → skipped retry → preview")
+    }
+
+    private func quitPrompt(count: Int) async throws -> NSWindow {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while window?.attachedSheet?.isKeyWindow != true && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard let prompt = window?.attachedSheet, model.appUpdates.runningPrompt.count == count, !model.canQuit else {
+            throw TestFailure(message: "Expected a quit prompt for \(count) apps and a protected batch")
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        return prompt
     }
 
     private func checkCleanup(in root: URL) async throws {

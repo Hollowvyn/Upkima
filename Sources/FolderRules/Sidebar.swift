@@ -29,6 +29,23 @@ struct Sidebar: View {
             }.padding(.init(top: 23, leading: 9, bottom: 6, trailing: 4))
             FolderList(model: model)
             Divider().padding(.vertical, 11)
+            Button(action: model.showAppUpdates) {
+                let selected = model.destination == .appUpdates
+                let count = model.appUpdates.updateCount
+                HStack {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Text("App Updates").fontWeight(selected ? .medium : .regular)
+                    Spacer()
+                    if count > 0 {
+                        Text("\(count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                            .padding(.horizontal, 6).frame(minWidth: 19, minHeight: 18)
+                            .background(Color.pine.opacity(0.12), in: .capsule)
+                            .accessibilityLabel("\(count) updates available")
+                    }
+                }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
+                    .foregroundStyle(selected ? Color.pine : .primary)
+                    .background(selected ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
+            }.accessibilityAddTraits(model.destination == .appUpdates ? .isSelected : [])
             Button(action: model.showSettings) {
                 HStack {
                     Image(systemName: "gearshape")
@@ -39,8 +56,8 @@ struct Sidebar: View {
                     Spacer()
                     KeyHint("⌘,")
                 }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
-                    .background(model.settings ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
-            }.accessibilityAddTraits(model.settings ? .isSelected : [])
+                    .background(model.destination == .settings ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
+            }.accessibilityAddTraits(model.destination == .settings ? .isSelected : [])
         }.padding(.horizontal, 14).padding(.top, 44).padding(.bottom, 14)
             .buttonStyle(.plain).background(Color.rail).disabled(model.failure != nil)
     }
@@ -57,8 +74,8 @@ private struct FolderList: View {
         ScrollView {
             LazyVStack(spacing: 3) {
                 ForEach(folders) { folder in
-                    Button { model.select(folder.id) } label: {
-                        FolderLabel(folder: folder, selected: !model.settings && model.selection == folder.id,
+                    Button { model.openFolder(folder.id) } label: {
+                        FolderLabel(folder: folder, selected: model.destination == .folder && model.selection == folder.id,
                                     issue: model.issues[folder.id], watching: model.active.contains(folder.id))
                     }.help(folder.path)
                 }
