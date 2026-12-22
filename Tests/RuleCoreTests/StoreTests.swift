@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import XCTest
 @testable import RuleCore
+@testable import RuleStorage
 
 final class StoreTests: XCTestCase {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

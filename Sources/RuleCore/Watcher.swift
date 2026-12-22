@@ -1,81 +1,88 @@
 import Foundation
 
+private enum InitialInventory {
+    case origins([String: FileOrigin])
+    case files(WatchRoot.Inventory)
+}
+
 /// One subscription owns the state for one selected directory. Files move
 /// from a pending observation to a stable observation on a later scan. Wall
 /// time is only used by rule predicates, never to measure a quiet interval.
 @MainActor
 private final class Subscription {
-    struct Observation {
-        let file: Snapshot
-        var deadline: ContinuousClock.Instant?
-    }
-
     let root: WatchRoot
-    let signals: FileWatcher
+    let source: FileWatcher
     let includeExisting: Bool
     var consumer: Task<Void, Never>?
-    private var alarm: Task<Void, Never>?
-    private var scheduled: ContinuousClock.Instant?
-    private var observations: [String: Observation] = [:]
-    private var exclusions: [String: WatchExclusion] = [:]
+    private(set) var nextCheck: ContinuousClock.Instant?
+    private var pending: [String: ContinuousClock.Instant] = [:]
+    private var observations: [String: Snapshot] = [:]
+    private var protectedFiles: [String: FileOrigin] = [:]
+    var skippable: [String: FileOrigin] { evaluation.ranking ? [:] : protectedFiles }
+    private var failures: [String: Snapshot] = [:]
     private var evaluation: TimeEvaluation
     private var replay = false
     private let id: UUID
     private(set) var revision = 0
 
-    init(folder: WatchedFolder, root: WatchRoot, signals: FileWatcher, includeExisting: Bool,
-         exclusions: [WatchExclusion], restoring: WatchBaseline?, initial: WatchRoot.Inventory) {
+    init(folder: WatchedFolder, root: WatchRoot, source: FileWatcher, includeExisting: Bool,
+         exclusions: [WatchExclusion], restoring: WatchBaseline?, initial: InitialInventory) {
         self.root = root
-        self.signals = signals
+        self.source = source
         self.includeExisting = includeExisting
         id = folder.id
         evaluation = TimeEvaluation(folder.rules)
+        let inventory: WatchRoot.Inventory
+        switch initial {
+        case .origins(let files):
+            protectedFiles = files
+            return
+        case .files(let files):
+            inventory = files
+        }
         for item in exclusions where item.folderID == id {
-            self.exclusions[item.filename] = item
+            if item.restored { protectedFiles[item.filename] = FileOrigin(item.fingerprint) }
+            else { failures[item.filename] = item.fingerprint }
         }
         if !includeExisting {
             let valid = restoring?.applies(to: id, stamp: root.stamp) == true
-            for (name, file) in initial.ready {
+            for (name, file) in inventory.ready {
                 if valid && restoring?.contains(name, file) != true { continue }
                 // A pre-existing identity is protected even after in-place
                 // edits, just like a file the user has explicitly restored.
-                if self.exclusions[name]?.matches(file) != true {
-                    self.exclusions[name] = WatchExclusion(folderID: id, filename: name,
-                                                          restored: true, fingerprint: file)
-                }
+                if failures[name]?.unchanged(as: file) != true { protectedFiles[name] = FileOrigin(file) }
             }
         }
-        _ = inspect(initial, now: Date())
+        _ = inspect(inventory, now: Date())
     }
 
     deinit {
         consumer?.cancel()
-        alarm?.cancel()
     }
 
     func checkpoint(omitting queued: Set<String>) -> WatchBaseline {
         // Undo takes effect synchronously. A scan may still be pending when
         // the app quits, so use the identity captured during the restoration.
-        var skip = exclusions.compactMapValues { $0.restored ? $0.fingerprint : nil }
-        for (name, entry) in observations where exclusions[name] == nil {
-            if entry.deadline == nil && !replay && !queued.contains(name) && !evaluation.awaitsChange(name) {
-                skip[name] = entry.file
+        var skip = protectedFiles
+        for (name, entry) in observations where !isExcluded(name) {
+            if pending[name] == nil && !replay && !queued.contains(name) && !evaluation.awaitsChange(name) {
+                skip[name] = FileOrigin(entry)
             }
         }
-        return WatchBaseline(folderID: id, stamp: root.stamp, observed: skip)
+        return WatchBaseline(folderID: id, stamp: root.stamp, protected: skip)
     }
 
-    private func requestScan() {
+    private func requestScan(_ request: ScanRequest = .full) {
         // An operation may have finished during the asynchronous enumeration.
         // Never merge a pre-operation result into the post-operation state.
         revision &+= 1
-        signals.rescan()
+        source.signals.send(request)
     }
 
     func refresh(rules: [Rule]? = nil) {
         if let rules { evaluation = TimeEvaluation(rules) }
         if rules != nil || includeExisting {
-            exclusions = exclusions.filter { $0.value.restored }
+            failures.removeAll()
             replay = true
         }
         requestScan()
@@ -84,98 +91,158 @@ private final class Subscription {
     func remove(_ names: Set<String>) {
         for name in names {
             observations[name] = nil
-            exclusions[name] = nil
+            pending[name] = nil
+            protectedFiles[name] = nil
+            failures[name] = nil
         }
-        requestScan()
+        requestScan(.items(names))
     }
 
     func protect(_ names: Set<String>, restored: Bool) throws {
         for name in names {
             let file = try root.current(name, includeBusy: true)
-            exclusions[name] = file.map {
-                WatchExclusion(folderID: id, filename: name, restored: restored, fingerprint: $0)
+            protectedFiles[name] = restored ? file.map(FileOrigin.init) : nil
+            failures[name] = restored ? nil : file
+            if restored {
+                observations[name] = nil
+                pending[name] = nil
             }
-            if restored { observations[name] = nil }
         }
-        requestScan()
+        requestScan(.items(names))
+    }
+
+    private func isExcluded(_ name: String) -> Bool {
+        protectedFiles[name] != nil || failures[name] != nil
     }
 
     func isCurrent(_ name: String) -> Bool {
-        guard exclusions[name] == nil, let entry = observations[name], entry.deadline == nil else { return false }
-        return (try? root.current(name)) == entry.file
+        guard !isExcluded(name), let entry = observations[name], pending[name] == nil else { return false }
+        return (try? root.current(name)) == entry
     }
 
     func isCurrent(_ plan: Plan) -> Bool {
         let source = plan.source.lastPathComponent
-        guard exclusions[source] == nil, let entry = observations[source],
-              entry.deadline == nil, entry.file == plan.original else { return false }
+        guard !isExcluded(source), pending[source] == nil,
+              observations[source] == plan.original else { return false }
         // Ranking is over the whole directory, including names that do not
         // themselves qualify for automatic filing. An unseen or changing
         // peer may not displace a previously retained file.
         for (name, expected) in plan.retained {
-            guard let peer = observations[name], peer.deadline == nil, peer.file == expected else { return false }
+            guard pending[name] == nil, observations[name] == expected else { return false }
         }
         return (try? root.verifies(plan)) == true
+    }
+
+    func nextRequest() -> ScanRequest? {
+        guard let request = source.signals.take() else { return nil }
+        // Date transitions and keep-newest decisions can affect other files.
+        return replay || evaluation.needsStableFiles ? .full : request
+    }
+
+    func wake(at tick: ContinuousClock.Instant, reconcile: Bool) {
+        if reconcile {
+            nextCheck = nil
+            source.signals.send(.full)
+        } else if let nextCheck, nextCheck <= tick {
+            self.nextCheck = nil
+            if evaluation.needsStableFiles {
+                source.signals.send(.full)
+                return
+            }
+            var due = Set<String>()
+            for (name, deadline) in pending where deadline <= tick {
+                guard due.count < ScanRequest.limit else {
+                    source.signals.send(.full)
+                    return
+                }
+                due.insert(name)
+            }
+            if !due.isEmpty { source.signals.send(.items(due)) }
+        }
     }
 
     func inspect(_ inventory: WatchRoot.Inventory, now: Date) -> Set<String> {
         let files = inventory.ready
         let tick = ContinuousClock.now
-        var next: ContinuousClock.Instant?
         var fresh = Set<String>()
         var stable: [String: Snapshot] = [:]
         var peerSettled = false
 
-        // A transfer sidecar can temporarily make an existing file ineligible.
-        // Only forget an exclusion when the name actually leaves the folder.
-        for name in exclusions.keys where !inventory.present.contains(name) {
-            exclusions[name] = nil
-        }
-        for name in observations.keys where files[name] == nil {
-            observations[name] = nil
-        }
-        for (name, file) in files {
-            if exclusions[name]?.matches(file) == false { exclusions[name] = nil }
-            let protected = exclusions[name] != nil
-            var arrived = false
-            if observations[name]?.file != file {
-                let deadline = tick + .milliseconds(1500)
-                observations[name] = Observation(file: file, deadline: deadline)
+        // A partial inventory says nothing about other paths. A busy file
+        // remains present and must keep its baseline or undo protection.
+        switch inventory.request {
+        case .full:
+            for name in protectedFiles.keys where !inventory.present.contains(name) { protectedFiles[name] = nil }
+            for name in failures.keys where !inventory.present.contains(name) { failures[name] = nil }
+            for name in observations.keys where files[name] == nil {
+                observations[name] = nil
+                pending[name] = nil
             }
-            if let deadline = observations[name]?.deadline {
-                if deadline > tick {
-                    // Keep the deadline in case the rules change. Protected
-                    // files only need a wakeup if they can displace a peer.
-                    if !protected || evaluation.canRank(name) {
-                        next = min(next ?? deadline, deadline)
-                    }
-                    continue
+        case .items(let names):
+            for name in names where files[name] == nil {
+                if !inventory.present.contains(name) {
+                    protectedFiles[name] = nil
+                    failures[name] = nil
                 }
-                observations[name]?.deadline = nil
+                observations[name] = nil
+                pending[name] = nil
+            }
+        }
+
+        for (name, file) in files {
+            if let previous = protectedFiles[name], previous != FileOrigin(file) { protectedFiles[name] = nil }
+            if failures[name]?.unchanged(as: file) == false { failures[name] = nil }
+            // A protected baseline already holds the identity. Only ranked
+            // peers need a second observation before they can displace a file.
+            if protectedFiles[name] != nil && !evaluation.canRank(name) {
+                observations[name] = nil
+                pending[name] = nil
+                continue
+            }
+            if observations[name] != file {
+                observations[name] = file
+                pending[name] = tick + .milliseconds(1500)
+                continue
+            }
+            var arrived = false
+            if let deadline = pending[name] {
+                guard deadline <= tick else { continue }
+                pending[name] = nil
                 arrived = true
             }
-            if protected {
+            if isExcluded(name) {
                 if arrived && evaluation.canRank(name) { peerSettled = true }
             } else {
                 if evaluation.needsStableFiles { stable[name] = file }
                 if arrived || replay { fresh.insert(name) }
             }
         }
-        schedule(next)
+        nextCheck = pending.values.min()
         replay = false
         if peerSettled { fresh.formUnion(stable.keys.filter(evaluation.canRank)) }
         return evaluation.ready(fresh, among: stable, now: now)
     }
+}
 
-    private func schedule(_ deadline: ContinuousClock.Instant?) {
-        guard scheduled != deadline else { return }
-        scheduled = deadline
-        alarm?.cancel()
-        guard let deadline else { return }
-        alarm = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            self?.signals.rescan()
-        }
+/// A shared reconciliation tick can make many folders due together. Only one
+/// full inventory needs to be constructed at a time, off the main actor.
+private actor InventoryReader {
+    func initial(_ root: WatchRoot, originsOnly: Bool) throws -> InitialInventory {
+        try Task.checkCancellation()
+        if originsOnly { return .origins(try root.initialOrigins()) }
+        return .files(try root.inventory())
+    }
+
+    nonisolated func read(_ root: WatchRoot, _ request: ScanRequest,
+                          skipping protected: [String: FileOrigin]) async throws -> WatchRoot.Inventory {
+        try Task.checkCancellation()
+        if case .items = request { return try root.inventory(request) }
+        return try await fullInventory(root, skipping: protected)
+    }
+
+    private func fullInventory(_ root: WatchRoot, skipping protected: [String: FileOrigin]) throws -> WatchRoot.Inventory {
+        try Task.checkCancellation()
+        return try root.inventory(skipping: protected)
     }
 }
 
@@ -183,6 +250,10 @@ private final class Subscription {
 public final class ArrivalWatcher {
     private var active: [UUID: Subscription] = [:]
     private var starting: [UUID: UUID] = [:]
+    private let reader = InventoryReader()
+    private var recovery: ContinuousClock.Instant?
+    private var scheduled: ContinuousClock.Instant?
+    private var alarm: Task<Void, Never>?
     private let clock: @MainActor @Sendable () -> Date
     private let reconciliationInterval: Duration
     private let onArrival: @MainActor @Sendable (UUID, Set<String>) -> Void
@@ -193,7 +264,7 @@ public final class ArrivalWatcher {
                 onArrival: @escaping @MainActor @Sendable (UUID, Set<String>) -> Void,
                 onIssue: @escaping @MainActor @Sendable (UUID, String) -> Void) {
         clock = now
-        self.reconciliationInterval = reconciliationInterval
+        self.reconciliationInterval = max(reconciliationInterval, .milliseconds(50))
         self.onArrival = onArrival
         self.onIssue = onIssue
     }
@@ -207,22 +278,32 @@ public final class ArrivalWatcher {
         defer { if starting[id] == token { starting[id] = nil } }
 
         let root = try WatchRoot(folder: folder)
-        let signals = try FileWatcher(path: folder.path, reconciliationInterval: reconciliationInterval)
-        let initial = try await Self.read(root)
+        let source = try FileWatcher(path: folder.path)
+        let baselineOnly = !includingExisting && excluding.isEmpty && restoring == nil
+            && !TimeEvaluation(folder.rules).ranking
+        let initial = try await reader.initial(root, originsOnly: baselineOnly)
         try Task.checkCancellation()
         guard starting[id] == token else { throw CancellationError() }
 
-        let watch = Subscription(folder: folder, root: root, signals: signals, includeExisting: includingExisting,
+        let watch = Subscription(folder: folder, root: root, source: source, includeExisting: includingExisting,
                                  exclusions: excluding, restoring: restoring, initial: initial)
         active[id] = watch
-        watch.consumer = Task { [weak self, weak watch, changes = signals.changes] in
+        reschedule()
+        watch.consumer = Task { [weak self, weak watch, reader, changes = source.signals.changes] in
             for await _ in changes {
                 guard let version = watch?.revision, !Task.isCancelled else { break }
+                guard let request = watch?.nextRequest() else { continue }
                 do {
-                    let files = try await Self.read(root)
+                    let files = try await reader.read(root, request, skipping: watch?.skippable ?? [:])
                     guard let self, let watch, !Task.isCancelled else { break }
-                    guard watch.revision == version else { continue }
+                    guard watch.revision == version else {
+                        // A mutation invalidated this batch. Include its paths
+                        // in recovery even if the newer request is incremental.
+                        watch.source.signals.send(.full)
+                        continue
+                    }
                     let due = watch.inspect(files, now: self.clock())
+                    self.reschedule()
                     if !due.isEmpty { self.onArrival(id, due) }
                 } catch {
                     if !Task.isCancelled, watch != nil { self?.fail(id, error) }
@@ -232,8 +313,35 @@ public final class ArrivalWatcher {
         }
     }
 
-    nonisolated private static func read(_ root: WatchRoot) async throws -> WatchRoot.Inventory {
-        try root.inventory()
+    deinit { alarm?.cancel() }
+
+    // One cancellable sleep covers every subscription, including the
+    // one-minute safety check. No timer survives the last stop.
+    private func reschedule() {
+        guard !active.isEmpty else {
+            alarm?.cancel()
+            alarm = nil
+            scheduled = nil
+            recovery = nil
+            return
+        }
+        let periodic = recovery ?? (.now + reconciliationInterval)
+        recovery = periodic
+        let deadline = min(periodic, active.values.lazy.compactMap(\.nextCheck).min() ?? periodic)
+        guard deadline != scheduled else { return }
+        scheduled = deadline
+        alarm?.cancel()
+        alarm = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, tolerance: .milliseconds(25), clock: .continuous) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            let now = ContinuousClock.now
+            self.scheduled = nil
+            let reconcile = now >= periodic
+            if reconcile { self.recovery = now + self.reconciliationInterval }
+            for watch in self.active.values { watch.wake(at: now, reconcile: reconcile) }
+            self.reschedule()
+        }
     }
 
     public func checkpoint(folderID: UUID, excluding queued: Set<String> = []) -> WatchBaseline? {
@@ -283,5 +391,6 @@ public final class ArrivalWatcher {
     public func stop(_ id: UUID) {
         starting[id] = nil
         active.removeValue(forKey: id)?.consumer?.cancel()
+        reschedule()
     }
 }

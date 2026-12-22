@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+import RuleStorage
 
 @Suite struct CleanupSafetyTests {
     private final class Fixture {

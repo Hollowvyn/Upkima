@@ -29,30 +29,6 @@ public struct Plan: Identifiable, Sendable, Equatable {
     var timeSensitive = false
 }
 
-struct Identity: Codable, Equatable, Sendable {
-    let device: dev_t
-    let inode: ino_t
-
-    init(_ item: stat) {
-        device = item.st_dev
-        inode = item.st_ino
-    }
-}
-
-struct Snapshot: Codable, Equatable, Sendable {
-    let identity: Identity
-    let size: off_t
-    let birth, modified, changed: [Int]
-
-    init(_ item: stat) {
-        identity = Identity(item)
-        size = item.st_size
-        birth = [item.st_birthtimespec.tv_sec, item.st_birthtimespec.tv_nsec]
-        modified = [item.st_mtimespec.tv_sec, item.st_mtimespec.tv_nsec]
-        changed = [item.st_ctimespec.tv_sec, item.st_ctimespec.tv_nsec]
-    }
-}
-
 struct RuleError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
@@ -164,7 +140,7 @@ public enum Engine {
 
         static func newestFirst(_ a: Self, _ b: Self) -> Bool {
             let left = a.original.modified, right = b.original.modified
-            if left != right { return right.lexicographicallyPrecedes(left) }
+            if left != right { return left > right }
             return a.name < b.name
         }
     }

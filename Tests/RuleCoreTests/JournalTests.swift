@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import RuleStorage
 
 /// Each test owns a database and a watched folder. Closing the store between
 /// steps simulates quitting after the intent or rename but before completion.
@@ -98,7 +99,7 @@ private final class JournalFixture {
         let f = try JournalFixture()
         let entry = Activity(folderID: f.folder.id, ruleName: f.plan.ruleName,
                              source: f.plan.source.lastPathComponent, destination: f.plan.displayDestination)
-        try f.reopen().stage(entry, plan: f.plan)
+        try f.reopen().stage(entry, source: #require(f.plan.stagingSource))
         if afterCreation { _ = try Engine.prepare(f.plan) }
         let result = try #require(try f.reopen().reconcile())
         #expect(result.id == entry.id && result.error != nil && !result.canUndo)

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RuleCore
+import RuleStorage
 import ServiceManagement
 
 enum Page: String, CaseIterable {
@@ -27,7 +28,13 @@ final class Workspace {
     private(set) var config = Configuration()
     var history: [Activity] = []
     private(set) var selection: UUID?
-    var page = Page.rules
+    // A closed window can be recreated while the same activity page is open.
+    var activityFilter = ActivityFilter()
+    var page = Page.rules {
+        didSet {
+            if oldValue == .activity && page != .activity { activityFilter = ActivityFilter() }
+        }
+    }
     var settings = false
     var sheet: Sheet?
     var notice: Notice?
@@ -124,18 +131,22 @@ final class Workspace {
     // MARK: - Folders and rules
 
     func select(_ id: UUID?, page next: Page = .rules) {
-        guard !busy else { return }
+        guard !busy, sheet == nil else { return }
         settings = false
         notice = nil
-        if selection != id { review = nil }
+        if selection != id {
+            review = nil
+            activityFilter = ActivityFilter()
+        }
         selection = id
         page = next
         if next == .preview && review == nil && canPreview { preview() }
     }
 
     func showSettings() {
-        guard !busy else { return }
+        guard !busy, sheet == nil else { return }
         login = testing ? .notRegistered : SMAppService.mainApp.status
+        activityFilter = ActivityFilter()
         settings = true
         notice = nil
     }

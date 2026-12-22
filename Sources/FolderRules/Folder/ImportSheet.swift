@@ -40,17 +40,9 @@ struct ImportSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Import \(rules.count)", action: importRules)
+                Button("Import \(rules.count)") { model.confirmImport(source: selected) }
                     .keyboardShortcut(.defaultAction).disabled(rules.isEmpty)
             }
         }.padding(24).frame(width: 480).background(Color.rail)
-    }
-
-    private func importRules() {
-        let rules = backup.rules(forIndex: selected)
-        guard !rules.isEmpty, model.changeRules({ $0.append(contentsOf: rules) }) else { return }
-        model.settings = false
-        model.tell("Imported \(rules.count) disabled rules.")
-        dismiss()
     }
 }

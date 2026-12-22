@@ -16,7 +16,7 @@ struct RuleList: View {
         ScrollView {
             LazyVStack(spacing: 9) {
                 ForEach(Array(folder.rules.enumerated()), id: \.element.id) { index, rule in
-                    RuleRow(model: model, rule: rule, index: index, total: folder.rules.count)
+                    RuleRow(model: model, folderID: folder.id, rule: rule, index: index, total: folder.rules.count)
                 }
             }
         }
@@ -61,13 +61,14 @@ private struct WatchStatus: View {
 
 private struct RuleRow: View {
     let model: Workspace
+    let folderID: UUID
     let rule: Rule
     let index: Int
     let total: Int
 
     private var enabled: Binding<Bool> {
         Binding(get: { rule.enabled }, set: { value in
-            changeRules { $0[index].enabled = value }
+            change(.enabled(value))
         })
     }
 
@@ -82,8 +83,8 @@ private struct RuleRow: View {
                 .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(rule.needsDestination == true)
             Menu {
                 Button("Edit Rule…", action: edit)
-                Button("Move Up") { changeRules { $0.swapAt(index, index - 1) } }.disabled(index == 0)
-                Button("Move Down") { changeRules { $0.swapAt(index, index + 1) } }.disabled(index + 1 == total)
+                Button("Move Up") { change(.moveUp) }.disabled(index == 0)
+                Button("Move Down") { change(.moveDown) }.disabled(index + 1 == total)
                 Divider()
                 Button("Delete Rule…", role: .destructive, action: delete)
             } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton)
@@ -92,17 +93,15 @@ private struct RuleRow: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.hairline))
     }
 
-    private func edit() { model.sheet = .editor(rule) }
+    private func edit() { model.editRule(rule, in: folderID) }
 
-    private func changeRules(_ edit: (inout [Rule]) -> Void) {
-        // A menu or confirmation can outlive the row at this position.
-        guard let rules = model.folder?.rules, rules.count == total, rules[index] == rule else { return }
-        model.changeRules(edit)
+    private func change(_ change: Workspace.RuleChange) {
+        model.updateRule(rule, at: index, in: folderID, change: change)
     }
 
     private func delete() {
         guard model.confirm("Delete \(rule.name)?", "Already moved files stay in place.", "Delete") else { return }
-        changeRules { $0.remove(at: index) }
+        change(.delete)
     }
 }
 

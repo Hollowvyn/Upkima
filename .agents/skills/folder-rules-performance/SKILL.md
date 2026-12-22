@@ -14,6 +14,7 @@ Run the relevant check from the repository root on macOS.
 | Workload | Check | What to compare |
 | --- | --- | --- |
 | Quiet startup, sparse ranked editor sample, repeated age checks | `.agents/skills/folder-rules-performance/scripts/measure.sh` | Median of three trials for each phase, in process CPU milliseconds. Check follow-up inspections separately. |
+| One arrival at a time | `.agents/skills/folder-rules-performance/scripts/measure.sh --arrival` | Median CPU and elapsed time for three individual writes after startup. Each must settle and still be current. This measures notification through delivery, excluding database and move costs. |
 | Burst of arrivals | `swift test -c release --filter LargeFolderTests.tenThousandEntryBurst` | Activation and delivery latency, peak RSS, exactly 512 moves and 12 blocked conflicts. |
 | Long idle | `.agents/skills/folder-rules-performance/scripts/measure.sh --idle` | Process CPU and accepted follow-up inspections over 130 seconds. Attach Instruments to the printed PID for wakeups and event sources. |
 | UI stalls during real work | `TEST_LARGE_FOLDER=1 ./test-ui.sh` on an unlocked Mac, then Swift Tasks and Main Thread in Instruments as needed | Main-actor work, task count and the interaction that stalled. The harness focuses a real window. |
@@ -24,11 +25,19 @@ Compare the first three seconds after activation separately from sustained idle.
 
 For UI tests use the debug harness. The release app ignores `--ui-test` and can open the real store and resume live watchers.
 
+## Background performance targets
+
+Use one quiet folder with 10,000 existing files, a new-files-only PDF rule and the window closed after two open/close cycles. Report the build, the observation interval and whether the process includes AppKit, storage and menu bar services.
+
+- Aim for less than 0.1% of one CPU core over 130 seconds after activation. Divide process CPU milliseconds by 1,300. Expect two scheduled safety checks. Investigate extra scans on a quiet fixture.
+- Aim for a physical footprint below 30 MB after closing and 2–5 threads at rest. Sample repeatedly. Keep peak burst RSS and virtual address space separate from physical footprint.
+- Check for hangs during search, filing and undo. A successful keyboard run verifies behavior. Use Instruments to investigate stalls and a 24-hour run to assess sustained memory growth.
+
 ## Find work that can disappear
 
-- **Watching** — Trace `FileWatcher` → `ArrivalWatcher` → `Subscription.inspect` → `TimeEvaluation.ready` in `Sources/RuleCore`. Distinguish FSEvents, settling alarms, explicit rescans and periodic recovery. Preserve one buffered signal per subscription, cancellation on stop and the revision check after asynchronous reads. Avoid one task or timer per entry. Keep the 1.5-second monotonic stability window for eligible files and retained peers. Preserve the minute check for missed events and age transitions.
+- **Watching** — Trace `FileWatcher` → `ScanSignals` → `ArrivalWatcher` → `Subscription.inspect` → `TimeEvaluation.ready` in `Sources/RuleCore`. Distinguish FSEvents, settling, explicit rescans and periodic recovery. Preserve the union of pending paths, full recovery on ambiguity or overflow, cancellation on stop and the revision check after asynchronous reads. A partial inventory cannot invalidate unrelated files. Keep the shared alarm, the 1.5-second stability window for eligible files and retained peers, and the minute check for missed events and age transitions.
 - **Rules and samples** — Trace `DraftPreview.load` and `Engine.scan`. Check cancellation during enumeration and before publishing. Keep the editor's 500-entry sample bound except when ranking requires all peers. Reserve destinations in the same order as full preview. Compute invariant rule data once per pass. Calendar-day thresholds use the current wall clock, including after wake.
-- **UI and storage** — Follow `Sources/FolderRules/Workspace*.swift` through `Store.move` or `Store.undo`. Keep view state on the main actor. Look for discarded formatting, repeated history decoding and work performed before the first suspension. Preserve the single pending journal operation, live identity checks, exclusion updates and recovery order. Never run mutations concurrently to improve a timing.
+- **UI and storage** — Follow `Sources/FolderRules/Workspace*.swift` through `Store.move` or `Store.undo` in `Sources/RuleStorage`. Keep view state on the main actor. Look for discarded formatting, repeated history decoding and work performed before the first suspension. Preserve the single pending journal operation, live identity checks, exclusion updates and recovery order. Never run mutations concurrently to improve a timing.
 
 ## Verify the behavior
 

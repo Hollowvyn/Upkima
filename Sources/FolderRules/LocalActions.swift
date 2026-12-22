@@ -1,5 +1,6 @@
 import AppKit
 import RuleCore
+import RuleStorage
 import ServiceManagement
 import UniformTypeIdentifiers
 

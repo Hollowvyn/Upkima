@@ -84,13 +84,20 @@ struct PreviewSelectionTests {
         model.review = review
         review.toggleAll()
         model.select(folder.id, page: .activity)
+        model.activityFilter.query = "invoice"
+        model.select(folder.id, page: .activity)
+        #expect(model.activityFilter.query == "invoice")
         model.select(folder.id, page: .preview)
         #expect(model.review === review)
         #expect(model.review?.selectedCount == 0)
+        #expect(model.activityFilter == ActivityFilter())
         try #require(model.changeRules { $0[0].destination = "Archive" })
         #expect(model.review == nil)
         model.review = review
+        model.select(folder.id, page: .activity)
+        model.activityFilter.query = "invoice"
         model.select(nil)
         #expect(model.review == nil)
+        #expect(model.activityFilter == ActivityFilter())
     }
 }

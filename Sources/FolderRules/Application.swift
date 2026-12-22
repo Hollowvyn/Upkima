@@ -62,12 +62,13 @@ final class CommandWindow: NSWindow {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var status: NSStatusItem?
     private var hotkey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     let model: Workspace
-    private(set) lazy var window = CommandWindow(workspace: model)
+    private(set) var window: CommandWindow?
+    private var lastFrame: NSRect?
 
     init(model: Workspace) {
         self.model = model
@@ -120,8 +121,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func show() {
         NSApp.activate(ignoringOtherApps: true)
-        window.deminiaturize(nil)
-        window.makeKeyAndOrderFront(nil)
+        if window == nil {
+            let created = CommandWindow(workspace: model)
+            created.delegate = self
+            if let lastFrame, NSScreen.screens.contains(where: { $0.visibleFrame.contains(lastFrame) }) {
+                created.setFrame(lastFrame, display: false)
+            }
+            window = created
+        }
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // A draft belongs to its sheet until the user saves or dismisses it.
+        model.sheet == nil && sender.attachedSheet == nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? CommandWindow, closing === window else { return }
+        lastFrame = closing.frame
+        // ARC owns the window. Detach SwiftUI even if AppKit retains the
+        // window temporarily. The workspace keeps watching and processing.
+        closing.contentView = nil
+        window = nil
     }
 
     @objc func commands() { show(); model.palette() }
@@ -133,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // AppKit tries menu shortcuts before sending a key-down to the window.
     // Leave editing undo in the responder chain whenever a field is active.
     @objc private func dispatchUndo(_ sender: NSMenuItem) {
-        guard NSApp.keyWindow === window, window.attachedSheet == nil,
+        guard let window, NSApp.keyWindow === window, window.attachedSheet == nil,
               !(window.firstResponder is NSTextView), !model.showCommands, !model.settings else {
             NSApp.sendAction(Selector(("undo:")), to: nil, from: sender)
             return

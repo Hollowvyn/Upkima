@@ -18,20 +18,19 @@ struct ActivityList: View {
 }
 
 private struct ActivityHistory: View {
-    let model: Workspace
+    @Bindable var model: Workspace
     let activity: [Activity]
     let undoCount: Int
 
-    @State private var filter = ActivityFilter()
     @State private var today = Date.now
 
     var body: some View {
-        let entries = filter.results(in: activity, now: today)
-        ActivityToolbar(activity: activity, undoCount: undoCount, undoLast: model.undoLast, filter: $filter)
+        let entries = model.activityFilter.results(in: activity, now: today)
+        ActivityToolbar(activity: activity, undoCount: undoCount, undoLast: model.undoLast, filter: $model.activityFilter)
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in today = .now }
         if entries.isEmpty {
             EmptyPane(symbol: "magnifyingglass", title: "No matching activity", message: "Try a different file name or filter.") {
-                Button("Clear Filters") { filter = ActivityFilter() }
+                Button("Clear Filters") { model.activityFilter = ActivityFilter() }
             }
         } else {
             FileList(items: entries) { entry in

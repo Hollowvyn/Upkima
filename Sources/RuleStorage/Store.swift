@@ -1,13 +1,14 @@
 import CryptoKit
 import Darwin
 import Foundation
+import RuleCore
 
 /// A single-owner SQLite connection. The app serializes access on its main actor.
-public final class Store {
+package final class Store {
     private let db: StoreDatabase
     private let key: SymmetricKey
 
-    public convenience init(directory: URL, testing: Bool = false) throws {
+    package convenience init(directory: URL, testing: Bool = false) throws {
         let filename = testing ? "Testing.sqlite" : "FolderRules.sqlite"
         try self.init(directory: directory, filename: filename) { isNew in
             if testing { return StoreKey.testKey }
@@ -64,7 +65,7 @@ public final class Store {
         if version < 3 { try db.execute("PRAGMA user_version = 3") }
     }
 
-    public func load() throws -> Configuration {
+    package func load() throws -> Configuration {
         let query = try SQLiteStatement(db.handle, "SELECT record FROM settings WHERE id = 1")
         guard try query.step() else {
             throw StorageError("Saved settings are missing. Restore your database backup.")
@@ -72,7 +73,7 @@ public final class Store {
         return try open(query.data(), kind: .configuration)
     }
 
-    public func save(_ configuration: Configuration) throws {
+    package func save(_ configuration: Configuration) throws {
         let previous = try load()
         try db.transaction {
             try writeSettings(configuration)
@@ -96,7 +97,7 @@ public final class Store {
     }
 
     /// Input is oldest first. Only the 500 most recently recorded actions are retained.
-    public func append(_ entries: [Activity]) throws {
+    package func append(_ entries: [Activity]) throws {
         guard !entries.isEmpty else { return }
         try db.transaction { try insertHistory(entries) }
     }
@@ -109,14 +110,14 @@ public final class Store {
         try db.execute("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 500)")
     }
 
-    public func history() throws -> [Activity] {
+    package func history() throws -> [Activity] {
         let query = try SQLiteStatement(db.handle, "SELECT record FROM history ORDER BY id DESC LIMIT 500")
         var results: [Activity] = []
         while try query.step() { results.append(try open(query.data(), kind: .activity)) }
         return results
     }
 
-    public func clearHistory() throws { try db.execute("DELETE FROM history") }
+    package func clearHistory() throws { try db.execute("DELETE FROM history") }
 
     private enum Record: String {
         case configuration = "configuration-v1"
@@ -155,8 +156,8 @@ extension Store {
 
     /// A missing subfolder can be created while preparing a receipt. Journal
     /// this phase separately so even a crash during mkdir leaves a record.
-    func stage(_ entry: Activity, plan: Plan) throws {
-        let intent = Intent(entry: entry, reversing: false, stagingSource: plan.original)
+    func stage(_ entry: Activity, source: Snapshot) throws {
+        let intent = Intent(entry: entry, reversing: false, stagingSource: source)
         try SQLiteStatement(db.handle, "INSERT INTO journal(id,record) VALUES(1,?)")
             .run(seal(intent, kind: .intent))
     }
@@ -191,7 +192,7 @@ extension Store {
             .run(seal(items, kind: .exclusions))
     }
 
-    public func exclusions(for folder: WatchedFolder) throws -> [WatchExclusion] {
+    package func exclusions(for folder: WatchedFolder) throws -> [WatchExclusion] {
         let saved = try exclusions()
         let retained = try saved.filter { item in
             if item.folderID != folder.id { return true }
@@ -259,7 +260,7 @@ extension Store {
 
     /// Check locations and identity only. Never repeat an interrupted action.
     @discardableResult
-    public func reconcile() throws -> Activity? {
+    package func reconcile() throws -> Activity? {
         guard let intent = try pending() else { return nil }
         var entry = intent.entry
         guard let folder = try load().folders.first(where: { $0.id == entry.folderID }) else {
@@ -267,12 +268,11 @@ extension Store {
         }
         if let original = intent.stagingSource {
             // The rename cannot start until the fully prepared receipt is durable.
-            let current = try? Directory(folder.path, expected: folder.selection)
-                .readyFile(entry.source, includeBusy: true)
-            entry.error = current == original
+            let unchanged = original.matchesStagedSource(entry.source, in: folder)
+            entry.error = unchanged
                 ? "Stopped before moving the file. The new subfolder may be empty. Preview to retry."
                 : "The source changed during preparation. Check both locations in Finder."
-            try finish(entry, folder: folder, reversing: false, pause: current != original)
+            try finish(entry, folder: folder, reversing: false, pause: !unchanged)
             return entry
         }
         guard let receipt = entry.receipt, receipt.matches(folder) else {
@@ -305,37 +305,26 @@ extension Store {
     /// Only the UI's serialized workspace runs these operations. The database
     /// stays on the main actor. Filesystem work runs away from the UI thread.
     @MainActor
-    public func move(_ plan: Plan, in folder: WatchedFolder, batchID: UUID, automatic: Bool) async throws -> Activity {
+    package func move(_ plan: Plan, in folder: WatchedFolder, batchID: UUID, automatic: Bool) async throws -> Activity {
         guard plan.folderID == folder.id else { throw StorageError("Select the matching folder.") }
         var entry = Activity(folderID: folder.id, ruleName: plan.ruleName, source: plan.source.lastPathComponent,
                              destination: plan.displayDestination)
         entry.batchID = batchID
         entry.automatic = automatic
         entry.trashed = plan.trash ? true : nil
-        let staged = plan.blockedReason == nil && plan.destinationFolder == nil && plan.externalDestination == nil
-        if staged { try stage(entry, plan: plan) }
+        let stagingSource = plan.stagingSource
+        if let stagingSource { try stage(entry, source: stagingSource) }
         let prepared: MoveReceipt
         do {
-            prepared = try await Task.detached {
-                if plan.timeSensitive, plan.blockedReason == nil {
-                    // A day boundary can change the winning rule without a write.
-                    let refreshed = try Engine.preview(folder, only: [plan.source.lastPathComponent]).first
-                    guard let refreshed, refreshed.ruleID == plan.ruleID,
-                          refreshed.trash == plan.trash, refreshed.destination == plan.destination,
-                          refreshed.original == plan.original, refreshed.blockedReason == nil else {
-                        throw RuleError("The cleanup conditions changed. Preview again before moving this file.")
-                    }
-                }
-                return try Engine.prepare(plan)
-            }.value
+            prepared = try await Task.detached { try Engine.prepare(plan, in: folder) }.value
         } catch {
             entry.error = error.localizedDescription
-            try finish(entry, folder: folder, reversing: false, journaled: staged)
+            try finish(entry, folder: folder, reversing: false, journaled: stagingSource != nil)
             return entry
         }
         guard prepared.matches(folder) else { throw StorageError("The selected folder changed. Preview again.") }
         entry.receipt = prepared
-        if staged { try promote(entry) }
+        if stagingSource != nil { try promote(entry) }
         else { try begin(entry, reversing: false) }
         do {
             entry.receipt = try await Task.detached { try Engine.perform(prepared) }.value
@@ -348,7 +337,7 @@ extension Store {
     }
 
     @MainActor
-    public func undo(_ id: UUID, in folder: WatchedFolder) async throws -> Activity {
+    package func undo(_ id: UUID, in folder: WatchedFolder) async throws -> Activity {
         guard var entry = try history().first(where: { $0.id == id && $0.folderID == folder.id }),
               entry.canUndo, let receipt = entry.receipt, receipt.matches(folder),
               try load().folders.contains(where: { $0.id == folder.id && $0.hasSameSelection(as: folder) })
@@ -369,7 +358,7 @@ extension Store {
 extension Store {
     /// A clean quit is the only point where a baseline is persisted. Taking
     /// the record once prevents replay of a stale baseline after a crash.
-    public func saveCheckpoints(_ checkpoints: [WatchBaseline]) throws {
+    package func saveCheckpoints(_ checkpoints: [WatchBaseline]) throws {
         let config = try load()
         let eligible = Set(config.folders.filter { $0.watching && $0.includeExisting != true }.map(\.id))
         let allowed = checkpoints.filter { eligible.contains($0.folderID) }
@@ -380,7 +369,7 @@ extension Store {
         }
     }
 
-    public func takeCheckpoints() throws -> [WatchBaseline] {
+    package func takeCheckpoints() throws -> [WatchBaseline] {
         var results: [WatchBaseline] = []
         try db.transaction {
             let query = try SQLiteStatement(db.handle, "SELECT record FROM checkpoints WHERE id=1")

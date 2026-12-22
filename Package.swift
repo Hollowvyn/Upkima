@@ -7,8 +7,9 @@ let package = Package(
     products: [.executable(name: "FolderRules", targets: ["FolderRules"])],
     targets: [
         .target(name: "RuleCore"),
-        .executableTarget(name: "FolderRules", dependencies: ["RuleCore"]),
-        .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore"]),
+        .target(name: "RuleStorage", dependencies: ["RuleCore"]),
+        .executableTarget(name: "FolderRules", dependencies: ["RuleCore", "RuleStorage"]),
+        .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore", "RuleStorage"]),
         .testTarget(name: "FolderRulesTests", dependencies: ["FolderRules", "RuleCore"])
     ],
     swiftLanguageModes: [.v6]

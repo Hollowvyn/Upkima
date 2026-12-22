@@ -76,7 +76,20 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     }
 }
 
+extension Plan {
+    /// A new local subfolder may be created before a full receipt exists.
+    package var stagingSource: Snapshot? {
+        guard blockedReason == nil, destinationFolder == nil, externalDestination == nil else { return nil }
+        return original
+    }
+}
+
 extension Snapshot {
+    package func matchesStagedSource(_ name: String, in folder: WatchedFolder) -> Bool {
+        let current = try? Directory(folder.path, expected: folder.selection).readyFile(name, includeBusy: true)
+        return current == self
+    }
+
     /// Renaming can advance ctime. All preflight checks use full equality.
     func matchesAcrossRename(_ other: Snapshot) -> Bool {
         identity == other.identity && birth == other.birth && size == other.size && modified == other.modified
@@ -128,6 +141,21 @@ private struct Entry {
             return nil
         }
         throw RuleError("Couldn’t verify the file at exactly one of the recorded locations.")
+    }
+}
+
+extension Engine {
+    package static func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt {
+        if plan.timeSensitive, plan.blockedReason == nil {
+            // A day boundary can change the winning rule without a write.
+            let refreshed = try preview(folder, only: [plan.source.lastPathComponent]).first
+            guard let refreshed, refreshed.ruleID == plan.ruleID,
+                  refreshed.trash == plan.trash, refreshed.destination == plan.destination,
+                  refreshed.original == plan.original, refreshed.blockedReason == nil else {
+                throw RuleError("The cleanup conditions changed. Preview again before moving this file.")
+            }
+        }
+        return try prepare(plan)
     }
 }
 

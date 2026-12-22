@@ -27,6 +27,10 @@ struct Measure {
         guard files.count == 10_000 else { throw RuleError("Incomplete fixture") }
 
         print("10,000 files | process CPU in milliseconds | warm inventory | new files only")
+        if CommandLine.arguments.dropFirst().first == "--arrival" {
+            try await measureArrivals(folder, directory: directory)
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--idle" {
             print("Observe the isolated watcher for 130 seconds. PID \(getpid())")
             fflush(nil)
@@ -60,6 +64,33 @@ struct Measure {
             let end = try cpuMilliseconds()
             print(String(format: "trial %d | ranked sample %.2f ms | 10 age evaluations %.2f ms",
                          trial, sampled - start, end - sampled))
+        }
+    }
+
+    private static func measureArrivals(_ folder: WatchedFolder, directory: URL) async throws {
+        var arrivals: [String] = []
+        var issue: String?
+        let watcher = ArrivalWatcher(
+            onArrival: { _, names in arrivals.append(contentsOf: names) },
+            onIssue: { _, message in issue = message }
+        )
+        try await watcher.start(folder)
+        defer { watcher.stop(folder.id) }
+        for trial in 1...3 {
+            let name = "new-\(trial).pdf"
+            let start = try cpuMilliseconds()
+            let began = ContinuousClock.now
+            try Data().write(to: directory.appending(component: name))
+            while arrivals.isEmpty && issue == nil && began.duration(to: .now) < .seconds(10) {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let cpu = try cpuMilliseconds() - start
+            if let issue { throw RuleError(issue) }
+            guard arrivals == [name], watcher.isCurrent(folderID: folder.id, filename: name) else {
+                throw RuleError("Expected a single settled arrival")
+            }
+            arrivals.removeAll()
+            print(String(format: "arrival %d | %.2f ms CPU", trial, cpu), "| elapsed", began.duration(to: .now))
         }
     }
 

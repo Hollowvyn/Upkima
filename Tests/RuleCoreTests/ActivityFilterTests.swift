@@ -1,5 +1,6 @@
 import Foundation
 import RuleCore
+import RuleStorage
 import Testing
 
 @Suite struct ActivityFilterTests {

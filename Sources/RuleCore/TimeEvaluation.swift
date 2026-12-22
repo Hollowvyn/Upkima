@@ -1,11 +1,5 @@
 import Foundation
 
-extension Snapshot {
-    var modificationDate: Date {
-        Date(timeIntervalSince1970: Double(modified[0]) + Double(modified[1]) / 1_000_000_000)
-    }
-}
-
 /// Track changes to the answers of date predicates, including the expiry
 /// of a protection rule. The planner still decides which action wins.
 struct TimeEvaluation: Sendable {

@@ -75,8 +75,7 @@ extension Workspace {
             }
             for rule in folder.rules {
                 result.append(Command("Edit \(rule.name)", "pencil", detail: rule.destinationLabel, id: "rule-\(rule.id)") {
-                    self.settings = false
-                    self.sheet = .editor(rule)
+                    self.editRule(rule, in: id)
                 })
             }
         }
@@ -91,12 +90,6 @@ extension Workspace {
             result.append(Command("Open \(item.title)", "folder", detail: item.path, id: "folder-\(id)") { self.select(id) })
         }
         return result
-    }
-
-    func newRule() {
-        guard !busy, folder != nil else { return }
-        settings = false
-        sheet = .editor(nil)
     }
 
     func palette() {

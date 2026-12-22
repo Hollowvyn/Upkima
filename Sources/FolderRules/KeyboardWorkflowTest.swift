@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import RuleCore
+import RuleStorage
 
 /// Run in a separate debug process on the macOS WindowServer. Input is delivered
 /// only to this app's own window. No global event tap or Accessibility grant.
@@ -43,13 +44,16 @@ extension AppDelegate {
             try snapshot("rules")
             model.sheet = .editor(model.folder?.rules.first)
             try await Task.sleep(for: .milliseconds(850))
-            guard let draft = window.attachedSheet else { throw TestFailure(message: "Editor did not open") }
+            guard let draft = window?.attachedSheet else { throw TestFailure(message: "Editor did not open") }
+            guard window.map({ windowShouldClose($0) }) == false else {
+                throw TestFailure(message: "Closing the window could discard an editor draft")
+            }
             try snapshot("live-preview", target: draft)
             try key("\u{1b}", 53, target: draft)
             try await settle()
             try key("n", 45, .command)
             try await Task.sleep(for: .milliseconds(550))
-            guard let sheet = window.attachedSheet else {
+            guard let sheet = window?.attachedSheet else {
                 throw TestFailure(message: "⌘N did not present the editor")
             }
             try snapshot("editor", target: sheet)
@@ -58,8 +62,8 @@ extension AppDelegate {
             guard model.sheet == nil else { throw TestFailure(message: "Escape did not cancel the new rule") }
             try key("k", 40, .command)
             try await settle()
-            guard model.showCommands, window.firstResponder is NSTextView else {
-                throw TestFailure(message: "⌘K failed to focus the search field. First responder: \(String(describing: window.firstResponder))")
+            guard model.showCommands, window?.firstResponder is NSTextView else {
+                throw TestFailure(message: "⌘K failed to focus the search field. First responder: \(String(describing: window?.firstResponder))")
             }
             for (letter, code) in [("p", 35), ("r", 15), ("e", 14), ("v", 9)] {
                 try key(letter, UInt16(code))
@@ -81,6 +85,14 @@ extension AppDelegate {
             model.review?.showUnmatched = true
             try await settle()
             try snapshot("unmatched")
+            model.review?.toggleAll()
+            try await closeWindow()
+            show()
+            try await settle()
+            guard model.review?.showUnmatched == true, model.review?.selectedCount == 0 else {
+                throw TestFailure(message: "Reopening the window changed the pending selection")
+            }
+            model.review?.toggleAll()
             try key("\r", 36, .command)
             try await settle()
             guard model.history.isEmpty, model.review?.selectedCount == 1 else {
@@ -97,7 +109,7 @@ extension AppDelegate {
             try snapshot("activity")
             try key("f", 3, .command)
             try await settle()
-            guard window.firstResponder is NSTextView else { throw TestFailure(message: "⌘F failed to focus Activity") }
+            guard window?.firstResponder is NSTextView else { throw TestFailure(message: "⌘F failed to focus Activity") }
             try key("x", 7)
             try await settle()
             try key("z", 6, .command)
@@ -113,6 +125,7 @@ extension AppDelegate {
             try await settle()
             try await searchAndRun([("w", 13), ("a", 0), ("t", 17), ("c", 8), ("h", 4)])
             guard model.active.count == 1 else { throw TestFailure(message: "Watcher didn’t start") }
+            try await closeWindow()
             let next = inbox.appendingPathComponent("Invoice-043.pdf")
             try bytes.write(to: next)
             let end = ContinuousClock.now + .seconds(12)
@@ -122,7 +135,12 @@ extension AppDelegate {
             guard model.history.first?.source == next.lastPathComponent, model.history.first?.error == nil,
                   try Data(contentsOf: inbox.appendingPathComponent("Invoices/Filed-Invoice-043.pdf")) == bytes
             else { throw TestFailure(message: "New arrival didn’t move automatically") }
+            guard window == nil, model.active.count == 1 else {
+                throw TestFailure(message: "Automation stopped or reopened the closed window")
+            }
+            show()
             try await settle()
+            print("PASS · closed window released SwiftUI, kept preview choices and processed a background move")
             try key("z", 6, .command)
             try await settle()
             guard model.history.first?.automatic == true, model.history.first?.undoneAt != nil,
@@ -162,7 +180,7 @@ extension AppDelegate {
             if stress {
                 try key("k", 40, .command)
                 try await settle()
-                guard model.showCommands, window.firstResponder is NSTextView else {
+                guard model.showCommands, window?.firstResponder is NSTextView else {
                     throw TestFailure(message: "Could not focus search with 10,000 entries")
                 }
                 try key("\u{1b}", 53)
@@ -231,11 +249,11 @@ extension AppDelegate {
             guard model.commands.count == 1 else { throw TestFailure(message: "Missing template for \(model.search)") }
             try key("\r", 36)
             try await Task.sleep(for: .milliseconds(850))
-            guard let draft = window.attachedSheet else { throw TestFailure(message: "Template didn't open") }
+            guard let draft = window?.attachedSheet else { throw TestFailure(message: "Template didn't open") }
             try snapshot(word.count == 4 ? "protect" : "cleanup", target: draft)
             try key("\r", 36, target: draft)
             try await Task.sleep(for: .milliseconds(600))
-            if window.attachedSheet != nil {
+            if window?.attachedSheet != nil {
                 try snapshot("sheet-after-return", target: draft)
                 throw TestFailure(message: "Return did not save the \(word.count)-key template. \(model.notice?.text ?? "")")
             }
@@ -252,7 +270,7 @@ extension AppDelegate {
         bin.destination = ""
         model.sheet = .editor(bin)
         try await Task.sleep(for: .milliseconds(800))
-        guard let draft = window.attachedSheet else { throw TestFailure(message: "Trash editor didn't open") }
+        guard let draft = window?.attachedSheet else { throw TestFailure(message: "Trash editor didn't open") }
         try snapshot("trash", target: draft)
         try key("\u{1b}", 53, target: draft)
         try await settle()
@@ -291,31 +309,48 @@ extension AppDelegate {
     }
 
     private func key(_ string: String, _ keyCode: UInt16, _ mods: NSEvent.ModifierFlags = [], target: NSWindow? = nil) throws {
+        guard let destination = target ?? window else { throw TestFailure(message: "No window for key event") }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: (target ?? window).windowNumber,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: destination.windowNumber,
                 context: nil, characters: string, charactersIgnoringModifiers: string,
                 isARepeat: false, keyCode: keyCode) else { throw TestFailure(message: "Cannot create key event") }
             NSApp.sendEvent(event)
         }
     }
 
+    private func closeWindow() async throws {
+        let hostReleased = { [weak host = window?.contentView] in host == nil }
+        guard !hostReleased() else { throw TestFailure(message: "Missing window content") }
+        window?.performClose(nil)
+        menuNeedsUpdate(NSMenu())
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !hostReleased() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard window == nil, hostReleased() else {
+            throw TestFailure(message: "A closed window or its hosted UI was retained")
+        }
+    }
+
     private func settle(line: Int = #line) async throws {
         for attempt in 0..<80 {
             try await Task.sleep(for: .milliseconds(100))
-            // Recover once if another app took focus between test steps.
-            if attempt == 9, !NSApp.isActive, window.attachedSheet == nil { show() }
-            if model.work == nil && window.isKeyWindow {
+            // AppKit can keep the process active while a replaced window
+            // loses key status. Retry only for an existing, visible window.
+            if attempt == 9, let window, window.isVisible, !window.isKeyWindow,
+               window.attachedSheet == nil { show() }
+            if model.work == nil && window?.isKeyWindow == true {
                 try await Task.sleep(for: .milliseconds(170))
-                if model.work == nil && window.isKeyWindow { return }
+                if model.work == nil && window?.isKeyWindow == true { return }
             }
         }
-        throw TestFailure(message: "Timed out at line \(line). Work: \(model.work ?? "idle"). Key window: \(window.isKeyWindow). Run on an unlocked Mac with the test window focused.")
+        throw TestFailure(message: "Timed out at line \(line). Work: \(model.work ?? "idle"). Key window: \(window?.isKeyWindow == true). Run on an unlocked Mac with the test window focused.")
     }
 
     private func snapshot(_ name: String, target: NSWindow? = nil) throws {
         guard let path = ProcessInfo.processInfo.environment["TEST_SNAPSHOTS"],
-              let view = (target ?? window).contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+              let view = (target ?? window)?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let data = bitmap.representation(using: .png, properties: [:])

@@ -1,6 +1,18 @@
 import CryptoKit
 import Foundation
 
+/// An in-place edit does not revoke baseline or undo protection. Store only
+/// the two identity fields used across launches, once per protected name.
+struct FileOrigin: Sendable, Equatable {
+    let inode: ino_t
+    let birth: FileTimestamp
+
+    init(_ file: Snapshot) {
+        inode = file.identity.inode
+        birth = file.birth
+    }
+}
+
 /// A complete set of identities safe to skip after a clean quit. Never use a
 /// partial set, as a missing entry authorizes processing a new arrival.
 public struct WatchBaseline: Codable, Sendable, Equatable {
@@ -11,10 +23,14 @@ public struct WatchBaseline: Codable, Sendable, Equatable {
     private let root: Data
 
     init(folderID: UUID, stamp: FolderStamp, observed: [String: Snapshot]) {
+        self.init(folderID: folderID, stamp: stamp, protected: observed.mapValues(FileOrigin.init))
+    }
+
+    init(folderID: UUID, stamp: FolderStamp, protected: [String: FileOrigin]) {
         self.folderID = folderID
         root = Self.digest(stamp)
-        overflow = observed.count > Self.limit
-        identities = overflow ? [] : Set(observed.map(Self.digest))
+        overflow = protected.count > Self.limit
+        identities = overflow ? [] : Set(protected.lazy.map(Self.digest))
     }
 
     func applies(to folderID: UUID, stamp: FolderStamp) -> Bool {
@@ -23,7 +39,7 @@ public struct WatchBaseline: Codable, Sendable, Equatable {
     }
 
     func contains(_ name: String, _ file: Snapshot) -> Bool {
-        identities.contains(Self.digest(name, file))
+        identities.contains(Self.digest(name, FileOrigin(file)))
     }
 
     // Storage v1 uses decimal inode and birth time fields. The volume's
@@ -33,9 +49,9 @@ public struct WatchBaseline: Codable, Sendable, Equatable {
         return Data(SHA256.hash(data: Data(record.utf8)))
     }
 
-    private static func digest(_ name: String, _ file: Snapshot) -> Data {
-        let born = file.birth.map(String.init).joined(separator: ":")
-        let record = "file:\(file.identity.inode):\(born):\(name.precomposedStringWithCanonicalMapping)"
+    private static func digest(_ name: String, _ file: FileOrigin) -> Data {
+        let born = "\(file.birth.seconds):\(file.birth.nanoseconds)"
+        let record = "file:\(file.inode):\(born):\(name.precomposedStringWithCanonicalMapping)"
         return Data(SHA256.hash(data: Data(record.utf8)))
     }
 }

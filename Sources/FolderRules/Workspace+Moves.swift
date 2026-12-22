@@ -1,5 +1,6 @@
 import Foundation
 import RuleCore
+import RuleStorage
 
 extension Workspace {
     func preview() {

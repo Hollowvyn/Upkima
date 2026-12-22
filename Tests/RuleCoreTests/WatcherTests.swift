@@ -1,5 +1,6 @@
 import Foundation
 @testable import RuleCore
+import RuleStorage
 import Testing
 
 @MainActor
@@ -297,21 +298,22 @@ final class WatchFixture {
 }
 
 @Test @MainActor func periodicReconciliationSignalsWithoutFileEvents() async throws {
-    let fixture = try WatchFixture()
-    defer { try? fixture.cleanup() }
-    let watcher = try FileWatcher(path: fixture.folder.path, reconciliationInterval: .milliseconds(200))
-    let stream = watcher.changes
-    let signalled = await withTaskGroup(of: Bool.self) { group in
-        group.addTask {
-            for await _ in stream { return true }
-            return false
-        }
-        group.addTask {
-            try? await Task.sleep(for: .seconds(2))
-            return false
-        }
-        defer { group.cancelAll() }
-        return await group.next() ?? false
-    }
-    withExtendedLifetime(watcher) { #expect(signalled) }
+    let first = try WatchFixture()
+    defer { try? first.cleanup() }
+    let second = try WatchFixture()
+    defer { try? second.cleanup() }
+    var scans = 0
+    let watcher = ArrivalWatcher(now: { scans += 1; return Date() }, reconciliationInterval: .milliseconds(150),
+                                 onArrival: { _, _ in Issue.record("No files expected") },
+                                 onIssue: { _, message in Issue.record("Watch failed: \(message)") })
+    try await watcher.start(first.folder)
+    try await watcher.start(second.folder)
+    try await first.wait { scans >= 2 }
+    watcher.stop(first.folder.id)
+    let before = scans
+    try await second.wait { scans > before }
+    watcher.stop(second.folder.id)
+    let finished = scans
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(scans == finished)
 }

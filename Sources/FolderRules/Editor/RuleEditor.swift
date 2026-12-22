@@ -67,8 +67,7 @@ struct RuleEditor: View {
         let activate = willStart
         let result = draft.parsedRule
         do {
-            try Engine.validate(result)
-            guard model.changeRules({ result.place(in: &$0) }) else {
+            guard try model.saveRule(result) else {
                 problem = model.notice?.text ?? "Couldn’t save the rule. Try again."
                 return
             }

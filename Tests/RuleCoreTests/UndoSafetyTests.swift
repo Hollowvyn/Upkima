@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import RuleStorage
 
 private var fm: FileManager { .default }
 

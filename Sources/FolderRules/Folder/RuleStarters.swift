@@ -72,11 +72,3 @@ private struct TemplateCard: View {
             .contentShape(.rect)
     }
 }
-
-extension Workspace {
-    func startTemplate(_ template: RuleTemplate) {
-        guard !busy, let folder else { return }
-        settings = false
-        sheet = .editor(template.draft(existing: folder.rules))
-    }
-}

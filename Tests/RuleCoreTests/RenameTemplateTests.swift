@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+import RuleStorage
 
 @Suite struct RenameTemplateTests {
     private func localDate(month: Int = 2, day: Int = 9) throws -> Date {

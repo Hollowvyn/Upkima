@@ -131,7 +131,7 @@ Activity and undo cover the latest **500 attempts across all folders**. Older en
 | Login Items | Optional. Turn on **Launch at login** in Settings to register the bundled app with macOS. If approval is required, the app explains the reason before opening Login Items. |
 | Keyboard | A single Carbon hotkey registration handles the global shortcut. Local keyboard handling is scoped to the app window. No global keyboard monitor, Accessibility, Input Monitoring or screen recording access is needed. If registration fails, use the menu bar or ⌘K. |
 
-The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules never read file bodies. FSEvents triggers a rescan of immediate entries. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
+The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules never read file bodies. For ordinary file events, the watcher checks changed names directly. It rescans immediate entries when a rule depends on other files or elapsed time, a notification is ambiguous, or the periodic safety check runs. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
 
 - **Database** — ~/Library/Application Support/Folder Rules/FolderRules.sqlite. SQLite stores AES-GCM encrypted settings, history, the pending operation, catch-up checkpoints and watcher exclusions. Table structure and record sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
 - **Key** — generic password **Folder Rules database key**, service **local.FolderRules.storage**, account **database-key-v1**. The app uses the local login Keychain without enabling synchronization. The key is never written to the repository, configuration exports or diagnostics.
@@ -151,16 +151,26 @@ Starting with version 1.2.1, the app checks the [latest Folder Rules release](ht
 
 ## Architecture and tests
 
+Folder Rules uses MVVM with three Swift package targets. `FolderRules` depends on `RuleCore` and `RuleStorage`. `RuleStorage` depends on `RuleCore`. Neither library imports SwiftUI or AppKit.
+
+| Layer | Owner | Example |
+| --- | --- | --- |
+| Presentation | `FolderRules` | A SwiftUI view sends a command to the observable `Workspace` view model. AppKit owns the menu bar and recreates the hosted window on demand. |
+| Rules and file operations | `RuleCore` | The same planner decides which rule wins in editor samples, manual previews and automatic filing. macOS adapters monitor directories and verify file identities. |
+| Persistence | `RuleStorage` | The store records a durable intent before a move, then commits the result and clears the journal. It owns the database connection, record encryption and key access. |
+
+The workspace lives for the app session. Closing its window frees the hosted UI while watches, outstanding work and preview choices survive. One shared alarm handles settling deadlines and one-minute recovery checks. The watcher merges pending file names up to 1,024 distinct entries. Overflow, dropped events, renames, hard links and transfer markers trigger a full check. Each watch validates its root and each move checks live metadata before it runs.
+
 | Component | Responsibility |
 | --- | --- |
 | Sources/RuleCore/Engine.swift | Shared first-match planner, immutable previews and metadata checks |
 | Conditions.swift, RenameTemplate.swift, RuleSample.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
 | UndoSafety.swift | Verified move receipts, exclusive moves, reversal and interruption recovery |
 | FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift, TimeEvaluation.swift | Native FSEvents, settling, time-based reevaluation, ranking and catch-up |
-| Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
+| Sources/RuleStorage | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
 | Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
 | Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
-| Workspace.swift, Workspace+Moves.swift | Main-actor ownership of the store and watchers, serialized preview, move and undo workflows, off-main planning |
+| Workspace.swift, Workspace+Rules.swift, Workspace+Moves.swift | Main-actor ownership of the store and watchers, rule editing and imports, serialized preview, move and undo workflows, off-main planning |
 | Folder/ | Rules, imports, activity and file previews. Each preview owns its selection and updates counts as files are checked or moved. |
 | Editor/ | Rule fields, filename templates and live samples. The sample and Save action use the same draft conversion. |
 | Commands.swift, Palette.swift | Keyboard handling and searchable commands. The palette tracks the highlighted action by ID through live updates. |
@@ -173,9 +183,16 @@ swift test
 ./test-ui.sh
 ```
 
-The first command runs Swift Testing and XCTest, including real FSEvents, filesystem moves and SQLite reopen checks. The UI command builds a debug executable and briefly focuses a real window on an unlocked Mac. It sends AppKit events to its own window, verifies editor dismissal, command search, preview, selected move, persisted log, settings, text versus file undo, both auto-move modes, a separate destination, template renaming, batch undo and pause. The debug-only harness uses throwaway folders, a separate test database and a process-local key. It skips the real global shortcut, login registration and the network. Keep the test window focused. No account or permissions setup is required. For a real-window check while a 10,000-entry folder is watched, run **TEST_LARGE_FOLDER=1 ./test-ui.sh**. The core benchmark also creates 10,000 temporary entries, reports timing and peak process memory, verifies 512 moves and 12 blocked conflicts, and cleans up its fixtures.
+`swift test` runs Swift Testing and XCTest, including real FSEvents, filesystem moves and SQLite reopen checks. `./test-ui.sh` builds a debug executable and briefly focuses a real window on an unlocked Mac. It sends AppKit events to its own window, verifies editor dismissal, command search, preview, selected move, persisted log, settings, text versus file undo, both auto-move modes, a separate destination, template renaming, batch undo and pause. The debug-only harness uses throwaway folders, a separate test database and a process-local key. It skips the real global shortcut, login registration and the network. Keep the test window focused. No account or permissions setup is required. For a real-window check while a 10,000-entry folder is watched, run **TEST_LARGE_FOLDER=1 ./test-ui.sh**. The core benchmark also creates 10,000 temporary entries, reports timing and peak process memory, verifies 512 moves and 12 blocked conflicts, and cleans up its fixtures.
 
 Trash tests use a temporary stand-in by default. To also exercise the actual macOS Trash, run **TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip**. It creates one uniquely named disposable file, moves it to Trash and invokes the normal Undo path. It never lists or clears Trash.
+
+To measure CPU locally, run [the isolated benchmark](.agents/skills/folder-rules-performance/SKILL.md) from the repository root. Each run builds optimized RuleCore and uses disposable files. It never launches the installed app.
+
+```sh
+.agents/skills/folder-rules-performance/scripts/measure.sh --arrival
+.agents/skills/folder-rules-performance/scripts/measure.sh --idle
+```
 
 ## Uninstall
 
