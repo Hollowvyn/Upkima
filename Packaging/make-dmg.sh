@@ -5,6 +5,11 @@ cd "$(dirname "$0")/.."
 bundle="$1"
 mode="$2"
 info="$bundle/Contents/Info.plist"
+if [[ "${bundle##*/}" != "Folder Rules.app" ||
+      "$(plutil -extract CFBundleIdentifier raw "$info")" != local.FolderRules.app ]]; then
+    echo "An Upkima release bundle is required." >&2
+    exit 1
+fi
 version="$(plutil -extract CFBundleShortVersionString raw "$info")"
 arch="$(lipo -archs "$bundle/Contents/MacOS/FolderRules")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$arch" =~ ^(arm64|x86_64)$ ]] || {

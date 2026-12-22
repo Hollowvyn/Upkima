@@ -7,12 +7,20 @@ enum StoreKey {
     // Keep tests isolated from the user's Keychain. Never store a test secret in the repo.
     static let testKey = SymmetricKey(size: .bits256)
 
+    #if DEBUG
+    private static let service = "local.FolderRules.debug.storage"
+    private static let label = "Folder Rules Debug database key"
+    #else
+    private static let service = "local.FolderRules.storage"
+    private static let label = "Folder Rules database key"
+    #endif
+
     private static var item: [String: Any] {
         // The local file-based login Keychain supports ad-hoc signing without
         // provisioning entitlements. Never opt into iCloud Keychain sync.
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "local.FolderRules.storage",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: "database-key-v1"
         ]
     }
@@ -47,7 +55,7 @@ enum StoreKey {
 
         let key = SymmetricKey(size: .bits256)
         var newItem = item
-        newItem[kSecAttrLabel as String] = "Folder Rules database key"
+        newItem[kSecAttrLabel as String] = label
         newItem[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
         let added = SecItemAdd(newItem as CFDictionary, nil)
         guard added == errSecSuccess else { throw accessError(added) }

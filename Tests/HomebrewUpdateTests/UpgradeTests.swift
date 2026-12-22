@@ -76,6 +76,10 @@ struct UpgradeTests {
         defer { close(legacy) }
         try #require(flock(legacy, LOCK_SH | LOCK_NB) == 0)
         #expect(UpdateLock(directory: directory) == nil)
+        let debugIdentifier = "local.FolderRules.debug.app"
+        let debug = try #require(UpdateLock(directory: directory, bundleIdentifier: debugIdentifier))
+        defer { debug.unlock() }
+        #expect(UpdateLock(directory: directory, bundleIdentifier: debugIdentifier) == nil)
         try #require(flock(legacy, LOCK_UN) == 0)
         let app = try #require(UpdateLock(directory: directory))
         #expect(flock(legacy, LOCK_SH | LOCK_NB) != 0)

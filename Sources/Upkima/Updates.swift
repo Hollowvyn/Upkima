@@ -44,7 +44,7 @@ final class Updates {
     }
 
     func check() {
-        guard !isChecking else { return }
+        guard !AppBuild.isDebug, !isChecking else { return }
         status = ""
         offer = nil
         isChecking = true
@@ -77,7 +77,7 @@ final class Updates {
 
     private nonisolated static func managedCopy() async -> HomebrewInstall? {
         let bundle = Bundle.main
-        guard let install = HomebrewInstall.detect(app: bundle.bundleURL),
+        guard !AppBuild.isDebug, let install = HomebrewInstall.detect(app: bundle.bundleURL),
               install.version == bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
               FileManager.default.isExecutableFile(atPath: helper.path) else { return nil }
         return install
@@ -89,6 +89,7 @@ final class Updates {
     }
 
     static func startHelper(_ release: String) throws {
+        guard !AppBuild.isDebug else { throw HomebrewInstall.Problem.changed }
         let process = Process()
         process.executableURL = helper
         process.arguments = [String(getpid()), release]

@@ -9,7 +9,8 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 FolderArt(size: 31)
-                Text("Upkima").font(.system(size: 17, weight: .semibold))
+                Text(AppBuild.name).font(.system(size: 17, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }.padding(.bottom, 18).padding(.leading, 6)
             Button(action: model.palette) {
                 HStack {

@@ -87,17 +87,17 @@ Look for **OK**. If the check fails, discard the download. A match confirms that
 
 ## Build from source
 
-With Xcode 16 or later, Swift 6 and a selected macOS SDK, open Terminal in a trusted checkout of this repository and run one command.
+With Xcode 16 or later, open `Upkima.xcodeproj`, select **Upkima Debug → My Mac**, and press **Run** (⌘R). To run the Debug build from Terminal, use
 
 ```sh
 ./run.sh
 ```
 
-The script creates **Folder Rules.app** in the repository, signs it locally, verifies it and opens it as Upkima. Once you have the source and toolchain, the build needs no downloads, account, API key or environment file.
+The script builds and signs `.build/Upkima Debug.app` with the purple icon and opens it. Use `./run.sh --build` to assemble the bundle without opening it. Xcode and Terminal use the same debug bundle ID, data directory, and Keychain item.
 
-Double-click the app on subsequent launches. Keep it in a stable location when using launch at login. Quit before rebuilding a changed binary. A rebuild can cause macOS to ask again for Keychain or folder access. Use a local checkout outside a synced directory if you want to keep the source and builds off your file provider.
+Debug runs alongside the installed release with separate rules, activity, and Keychain storage. App Updates uses sample apps and simulates Homebrew upgrades. Quit any Terminal-launched debug copy before switching to Xcode Run.
 
-To update a source build, quit the app and run `./run.sh` in the updated checkout. To package without launching, use `./run.sh --dmg` or `./run.sh --package` for a ZIP. Both write to `.build/`. See [Build and publish](#build-and-publish) for publishing a new Homebrew version.
+To build release packages, use `./run.sh --dmg` or `./run.sh --package` for a ZIP. Both write to `.build/`. See [Build and publish](#build-and-publish) for publishing a new Homebrew version.
 
 ## Build and publish
 

@@ -6,8 +6,8 @@ import Foundation
 public final class UpdateLock {
     private let descriptor: Int32
 
-    public init?(directory: URL = .temporaryDirectory) {
-        let path = directory.appending(component: "local.FolderRules.app.update.lock").path
+    public init?(directory: URL = .temporaryDirectory, bundleIdentifier: String = "local.FolderRules.app") {
+        let path = directory.appending(component: "\(bundleIdentifier).update.lock").path
         let fd = open(path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR, 0o600)
         // The 1.4 app holds a shared lock here. Take the exclusive lock for
         // both binaries so an older process cannot straddle store migration.

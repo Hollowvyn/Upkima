@@ -27,5 +27,7 @@ jobs:
         run: swift test -c debug
       - name: Verify process restart
         run: bash Scripts/test-restart.sh
+      - name: Build the Xcode debug app
+        run: xcodebuild -project Upkima.xcodeproj -scheme 'Upkima Debug' -destination "platform=macOS,arch=$(uname -m)" -quiet build
       - name: Build release products
         run: swift build -c release

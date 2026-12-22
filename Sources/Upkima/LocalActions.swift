@@ -106,7 +106,7 @@ extension AppSession {
     func export(diagnostics: Bool) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = diagnostics ? "Upkima Diagnostics.json" : "Upkima Backup.json"
+        panel.nameFieldStringValue = "\(AppBuild.name) \(diagnostics ? "Diagnostics" : "Backup").json"
         panel.message = diagnostics
             ? "Includes versions, counts and service status only. No names, paths, file contents or activity entries."
             : "This plain JSON includes folder paths, rules and preferences. Save it somewhere private outside a watched folder."

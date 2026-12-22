@@ -5,7 +5,8 @@ let package = Package(
     name: "Upkima",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "Upkima", targets: ["Upkima"]),
+        .executable(name: "Upkima", targets: ["UpkimaExecutable"]),
+        .library(name: "UpkimaApp", targets: ["Upkima"]),
         .executable(name: "UpkimaUpdater", targets: ["UpkimaUpdater"])
     ],
     targets: [
@@ -19,10 +20,11 @@ let package = Package(
         .target(name: "AppUpdates"),
         .target(name: "MacAppUpdates", dependencies: ["AppUpdates", "HomebrewUpdate"]),
         .target(name: "AppUpdatesFeature", dependencies: ["AppUpdates", "SharedUI"]),
-        .executableTarget(name: "Upkima", dependencies: [
+        .target(name: "Upkima", dependencies: [
             "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
             "FolderFeatures", "HomebrewUpdate", "AppUpdates", "MacAppUpdates", "AppUpdatesFeature"
         ]),
+        .executableTarget(name: "UpkimaExecutable", dependencies: ["Upkima"]),
         .executableTarget(name: "UpkimaUpdater", dependencies: ["HomebrewUpdate"]),
         .testTarget(name: "HomebrewUpdateTests", dependencies: ["HomebrewUpdate"]),
         .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore"]),

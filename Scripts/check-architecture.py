@@ -24,6 +24,7 @@ PRODUCTION = {
         "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
         "FolderFeatures", "HomebrewUpdate", "AppUpdates", "MacAppUpdates", "AppUpdatesFeature",
     },
+    "UpkimaExecutable": {"Upkima"},
     "UpkimaUpdater": {"HomebrewUpdate"},
 }
 TESTS = {
@@ -38,7 +39,7 @@ TESTS = {
         "FolderFeatures", "MacFileSystem", "LocalStore",
     },
 }
-EXECUTABLES = {"Upkima", "UpkimaUpdater"}
+EXECUTABLES = {"UpkimaExecutable", "UpkimaUpdater"}
 
 # These targets implement policy or present state. Platform I/O lives in adapters or the app shell.
 SDK_IMPORTS = {
@@ -115,8 +116,13 @@ def check_manifest(manifest, errors):
     if [(p["platformName"], p["version"]) for p in manifest["platforms"]] != [("macos", "14.0")]:
         errors.append("Package.swift: expected the macOS 14 deployment target")
     products = {product["name"]: (product["type"], product["targets"]) for product in manifest["products"]}
-    if products != {name: ({"executable": None}, [name]) for name in EXECUTABLES}:
-        errors.append("Package.swift: expected the Upkima and UpkimaUpdater executable products")
+    expected_products = {
+        "Upkima": ({"executable": None}, ["UpkimaExecutable"]),
+        "UpkimaUpdater": ({"executable": None}, ["UpkimaUpdater"]),
+        "UpkimaApp": ({"library": ["automatic"]}, ["Upkima"]),
+    }
+    if products != expected_products:
+        errors.append("Package.swift: unexpected app library or executable products")
 
 
 def check_sources(source_root, targets, errors):

@@ -23,7 +23,7 @@ struct SettingsView: View {
                     UpdateSettings(model: model)
                     Divider()
                     LocalDataSettings(model: model)
-                    Text("Upkima \(Updates.version)   ·   GPLv3+")
+                    Text("\(AppBuild.name) \(Updates.version)   ·   GPLv3+")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 6).padding(.bottom, 20)
             }
@@ -45,7 +45,7 @@ private struct GeneralSettings: View {
             HStack {
                 Label("Search commands", systemImage: "magnifyingglass")
                 Spacer()
-                if model.hotkeyWorks { KeyHint("⌃⌥⌘R") }
+                if model.hotkeyWorks { KeyHint(AppBuild.shortcut) }
                 else { Text("Global shortcut unavailable. Use ⌘K in the window.").foregroundStyle(.secondary) }
             }
             Toggle("Launch at login", isOn: launchAtLogin)
@@ -62,35 +62,44 @@ private struct UpdateSettings: View {
     let model: AppSession
 
     var body: some View {
-        let updates = model.updates
         VStack(alignment: .leading, spacing: 9) {
             Text("Upkima updates").font(.headline)
-            HStack {
-                Toggle("Check for Upkima updates at launch", isOn:
-                        Binding(get: { model.config.checkUpdates }, set: { model.setUpdates($0) }))
-                    .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
-                Spacer()
-                if updates.isChecking { ProgressView().controlSize(.small) }
-                Button("Check Now", action: updates.check).disabled(updates.isChecking || model.testing)
+            if AppBuild.isDebug && !model.testing {
+                Text("Rebuild Upkima Debug from your checkout. App Updates uses sample apps and simulates Homebrew upgrades.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                releaseControls
             }
-            Text("Checks GitHub for new releases without sending folder data. You choose when to install.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !updates.status.isEmpty {
-                HStack {
-                    Text(updates.status)
-                    if updates.newer {
-                        Link("View release", destination: Updates.releasePage)
-                    }
+        }
+    }
+
+    @ViewBuilder private var releaseControls: some View {
+        let updates = model.updates
+        HStack {
+            Toggle("Check for Upkima updates at launch", isOn:
+                    Binding(get: { model.config.checkUpdates }, set: { model.setUpdates($0) }))
+                .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
+            Spacer()
+            if updates.isChecking { ProgressView().controlSize(.small) }
+            Button("Check Now", action: updates.check).disabled(updates.isChecking || model.testing)
+        }
+        Text("Checks GitHub for new releases without sending folder data. You choose when to install.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if !updates.status.isEmpty {
+            HStack {
+                Text(updates.status)
+                if updates.newer {
+                    Link("View release", destination: Updates.releasePage)
                 }
-                if case .homebrew = updates.offer {
-                    HStack(spacing: 12) {
-                        Button("Update & Restart", action: model.updateAndRestart).buttonStyle(ActionStyle())
-                            .disabled(model.appUpdates.isInstalling)
-                        Text(model.appUpdates.isInstalling
-                             ? "Wait for app updates to finish before restarting Upkima."
-                             : "Upkima will quit while Homebrew installs the update, then reopen.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
+            }
+            if case .homebrew = updates.offer {
+                HStack(spacing: 12) {
+                    Button("Update & Restart", action: model.updateAndRestart).buttonStyle(ActionStyle())
+                        .disabled(model.appUpdates.isInstalling)
+                    Text(model.appUpdates.isInstalling
+                         ? "Wait for app updates to finish before restarting Upkima."
+                         : "Upkima will quit while Homebrew installs the update, then reopen.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

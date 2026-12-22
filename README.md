@@ -39,7 +39,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 ## Architecture
 
-The [Swift package](Package.swift) has two features, **Folders** and **App Updates**, and a separate updater for Upkima itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps all twelve targets and traces Save, Move and Update through them.
+The [Swift package](Package.swift) has two features, **Folders** and **App Updates**, and a separate updater for Upkima itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps the targets and traces Save, Move and Update through them.
 
 The [app session](Sources/Upkima/AppSession.swift) owns both runtimes. Closing the [window](Sources/Upkima/Application.swift) releases SwiftUI and leaves the runtimes running. Quit stops them. Editing one folder holds its moves while other folders and app checks continue.
 
@@ -122,7 +122,9 @@ Choose **Auto-Move New Files Only** to leave existing files alone, or **Auto-Mov
 
 ## Build and test
 
-Use Xcode 16 or later. The [Swift package](Package.swift) has no third-party dependencies. Quit any running copy before launching a local build.
+Use Xcode 16 or later. Open `Upkima.xcodeproj`, select **Upkima Debug → My Mac**, and press **Run** (⌘R). The [Swift package](Package.swift) has no third-party dependencies.
+
+You can also build and run Debug from Terminal.
 
 ```sh
 git clone https://github.com/tobiolutimehin/Upkima.git
@@ -130,7 +132,7 @@ cd Upkima
 ./run.sh
 ```
 
-[`run.sh`](run.sh) builds, signs locally, and opens the app. Use `./run.sh --package` to create a ZIP without launching it.
+[`run.sh`](run.sh) builds and opens the purple **Upkima Debug** app in `.build/`. Use `./run.sh --build` to assemble it without opening. Debug has its own local data and simulates Homebrew upgrades. [Build and distribution details](DISTRIBUTION.md#build-from-source)
 
 Run the tests from the repository root. The [UI suite](test-ui.sh) briefly takes focus and needs an unlocked Mac.
 
