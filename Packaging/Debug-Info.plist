@@ -4,8 +4,8 @@
 <dict>
     <key>CFBundleIdentifier</key><string>local.FolderRules.debug.app</string>
     <key>CFBundleExecutable</key><string>UpkimaDebug</string>
-    <key>CFBundleName</key><string>Upkima Debug</string>
-    <key>CFBundleDisplayName</key><string>Upkima Debug</string>
+    <key>CFBundleName</key><string>UpkimaDebug</string>
+    <key>CFBundleDisplayName</key><string>UpkimaDebug</string>
     <key>CFBundleIconFile</key><string>UpkimaDebug.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.0.0</string>

@@ -122,7 +122,7 @@ Choose **Auto-Move New Files Only** to leave existing files alone, or **Auto-Mov
 
 ## Build and test
 
-Use Xcode 16 or later. Open `Upkima.xcodeproj`, select **Upkima Debug → My Mac**, and press **Run** (⌘R). The [Swift package](Package.swift) has no third-party dependencies.
+Use Xcode 16 or later. Open `Upkima.xcodeproj`, select **UpkimaDebug → My Mac**, and press **Run** (⌘R). The [Swift package](Package.swift) has no third-party dependencies.
 
 You can also build and run Debug from Terminal.
 
@@ -132,7 +132,7 @@ cd Upkima
 ./run.sh
 ```
 
-[`run.sh`](run.sh) builds and opens the purple **Upkima Debug** app in `.build/`. Use `./run.sh --build` to assemble it without opening. Debug has its own local data and simulates Homebrew upgrades. [Build and distribution details](DISTRIBUTION.md#build-from-source)
+[`run.sh`](run.sh) builds and opens the purple **UpkimaDebug** app in `.build/`. Use `./run.sh --build` to assemble it without opening. Debug has its own local data and simulates Homebrew upgrades. [Build and distribution details](DISTRIBUTION.md#build-from-source)
 
 Run the background checks from the repository root.
 

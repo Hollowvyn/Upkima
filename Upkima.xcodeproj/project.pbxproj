@@ -14,7 +14,7 @@
 		F01100000000000000000013 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		F01100000000000000000014 /* Debug-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Debug-Info.plist"; path = "Packaging/Debug-Info.plist"; sourceTree = "<group>"; };
 		F01100000000000000000015 /* Debug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = Debug.entitlements; path = Packaging/Debug.entitlements; sourceTree = "<group>"; };
-		F01100000000000000000016 /* Upkima Debug.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Upkima Debug.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F01100000000000000000016 /* UpkimaDebug.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "UpkimaDebug.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 
 		F01100000000000000000020 = {
 			isa = PBXGroup;
@@ -30,7 +30,7 @@
 		};
 		F01100000000000000000021 /* Products */ = {
 			isa = PBXGroup;
-			children = (F01100000000000000000016 /* Upkima Debug.app */,);
+			children = (F01100000000000000000016 /* UpkimaDebug.app */,);
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -57,7 +57,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 
-		F01100000000000000000040 /* Upkima Debug */ = {
+		F01100000000000000000040 /* UpkimaDebug */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F01100000000000000000063 /* Target configurations */;
 			buildPhases = (
@@ -67,10 +67,10 @@
 			);
 			buildRules = ();
 			dependencies = ();
-			name = "Upkima Debug";
+			name = "UpkimaDebug";
 			packageProductDependencies = (F01100000000000000000051 /* UpkimaApp */,);
-			productName = "Upkima Debug";
-			productReference = F01100000000000000000016 /* Upkima Debug.app */;
+			productName = "UpkimaDebug";
+			productReference = F01100000000000000000016 /* UpkimaDebug.app */;
 			productType = "com.apple.product-type.application";
 		};
 		F01100000000000000000041 /* Project object */ = {
@@ -85,7 +85,7 @@
 			productRefGroup = F01100000000000000000021 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (F01100000000000000000040 /* Upkima Debug */,);
+			targets = (F01100000000000000000040 /* UpkimaDebug */,);
 		};
 		F01100000000000000000050 /* Local Upkima package */ = {
 			isa = XCLocalSwiftPackageReference;

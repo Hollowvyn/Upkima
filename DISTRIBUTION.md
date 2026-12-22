@@ -87,13 +87,13 @@ Look for **OK**. If the check fails, discard the download. A match confirms that
 
 ## Build from source
 
-With Xcode 16 or later, open `Upkima.xcodeproj`, select **Upkima Debug → My Mac**, and press **Run** (⌘R). To run the Debug build from Terminal, use
+With Xcode 16 or later, open `Upkima.xcodeproj`, select **UpkimaDebug → My Mac**, and press **Run** (⌘R). To run the Debug build from Terminal, use
 
 ```sh
 ./run.sh
 ```
 
-The script builds and signs `.build/Upkima Debug.app` with the purple icon and opens it. Use `./run.sh --build` to assemble the bundle without opening it. Xcode and Terminal use the same debug bundle ID, data directory, and Keychain item.
+The script builds and signs `.build/UpkimaDebug.app` with the purple icon and opens it. Use `./run.sh --build` to assemble the bundle without opening it. Xcode and Terminal use the same debug bundle ID, data directory, and Keychain item.
 
 Debug runs alongside the installed release with separate rules, activity, and Keychain storage. App Updates uses sample apps and simulates Homebrew upgrades. Quit any Terminal-launched debug copy before switching to Xcode Run.
 

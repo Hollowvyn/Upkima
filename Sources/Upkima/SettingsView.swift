@@ -65,7 +65,7 @@ private struct UpdateSettings: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Upkima updates").font(.headline)
             if AppBuild.isDebug && !model.testing {
-                Text("Rebuild Upkima Debug from your checkout. App Updates uses sample apps and simulates Homebrew upgrades.")
+                Text("Rebuild UpkimaDebug from your checkout. App Updates uses sample apps and simulates Homebrew upgrades.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 releaseControls
