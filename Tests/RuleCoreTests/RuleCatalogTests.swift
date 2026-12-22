@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 struct RuleCatalogTests {
     @Test(arguments: RuleTemplate.allCases)

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import HomebrewUpdate
@@ -69,13 +70,20 @@ struct UpgradeTests {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let app = try #require(UpdateLock(updating: false, directory: directory))
-        #expect(UpdateLock(updating: true, directory: directory) == nil)
+        let legacy = open(directory.appending(component: "local.FolderRules.app.update.lock").path,
+                          O_CREAT | O_RDWR, 0o600)
+        try #require(legacy >= 0)
+        defer { close(legacy) }
+        try #require(flock(legacy, LOCK_SH | LOCK_NB) == 0)
+        #expect(UpdateLock(directory: directory) == nil)
+        try #require(flock(legacy, LOCK_UN) == 0)
+        let app = try #require(UpdateLock(directory: directory))
+        #expect(flock(legacy, LOCK_SH | LOCK_NB) != 0)
+        #expect(UpdateLock(directory: directory) == nil)
         app.unlock()
-        let updater = try #require(UpdateLock(updating: true, directory: directory))
-        #expect(UpdateLock(updating: false, directory: directory) == nil)
-        #expect(UpdateLock(updating: true, directory: directory) == nil)
+        let updater = try #require(UpdateLock(directory: directory))
+        #expect(UpdateLock(directory: directory) == nil)
         updater.unlock()
-        #expect(UpdateLock(updating: false, directory: directory) != nil)
+        #expect(UpdateLock(directory: directory) != nil)
     }
 }

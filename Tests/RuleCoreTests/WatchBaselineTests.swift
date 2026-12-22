@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 @Suite @MainActor
 struct WatchBaselineTests {
@@ -46,8 +47,54 @@ struct WatchBaselineTests {
         inbox.deliveries.removeAll()
         let checkpoint = try JSONDecoder().decode(WatchBaseline.self, from: bytes)
         try await watch.start(inbox.folder, restoring: checkpoint)
+        let catchUp = watch.catchUp(folderID: id)
+        let expected: Set<String> = ["replaced.pdf", "offline.pdf", "unsettled.pdf", "queued.pdf"]
+        #expect(Set(catchUp.keys) == expected)
         try await inbox.wait { !inbox.deliveries.isEmpty }
-        #expect(inbox.deliveries == [["replaced.pdf", "offline.pdf", "unsettled.pdf", "queued.pdf"]])
+        #expect(inbox.deliveries == [expected])
+        #expect(watch.delivery(folderID: id, names: expected) == catchUp)
+    }
+
+    @Test func aRestartWithoutCheckpointResumesOnlyExactUnexcludedArrivals() async throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        let folder = inbox.folder
+        let watcher = inbox.watcher
+        let root = try WatchRoot(folder: folder)
+        for name in ["resume.pdf", "replace.pdf", "edited.pdf", "missing.pdf", "busy.pdf",
+                     "restore.pdf", "failure.pdf", "unknown.pdf"] {
+            try inbox.write(name)
+        }
+        let resumed = try root.snapshot().filter { $0.key != "unknown.pdf" }
+        let restored = try #require(try WatchExclusion.capture(folder, filename: "restore.pdf"))
+        let failed = try #require(try WatchExclusion.capture(folder, filename: "failure.pdf", restored: false))
+        try Data("Replacement".utf8).write(to: inbox.directory.appending(component: "replace.pdf"), options: .atomic)
+        let edited = inbox.directory.appending(component: "edited.pdf")
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: edited.path)
+        let current = try #require(try root.current("edited.pdf"))
+        let original = try #require(resumed["edited.pdf"])
+        #expect(current.sameFile(as: original))
+        #expect(current.modified == original.modified)
+        #expect(current.changed != original.changed)
+        try FileManager.default.removeItem(at: inbox.directory.appending(component: "missing.pdf"))
+        try inbox.write("busy.pdf.part")
+
+        try await watcher.start(folder, excluding: [restored, failed], resuming: resumed)
+        #expect(watcher.staleResumptions(folderID: folder.id) == ["replace.pdf", "edited.pdf", "missing.pdf"])
+        let expected = ["resume.pdf": try #require(resumed["resume.pdf"])]
+        #expect(watcher.catchUp(folderID: folder.id) == expected)
+        #expect(watcher.delivery(folderID: folder.id, names: ["resume.pdf"]).isEmpty)
+        try await inbox.wait { !inbox.deliveries.isEmpty }
+        #expect(inbox.deliveries == [["resume.pdf"]])
+        #expect(watcher.delivery(folderID: folder.id, names: Set(resumed.keys)) == expected)
+        // The transfer marker hid a replacement at launch. Losing that marker
+        // must never turn the old saved job into approval for this copy.
+        try Data("unreviewed".utf8).write(to: inbox.directory.appending(component: "busy.pdf"), options: .atomic)
+        try FileManager.default.removeItem(at: inbox.directory.appending(component: "busy.pdf.part"))
+        try inbox.write("control.pdf")
+        try await inbox.wait { inbox.deliveries.count > 1 }
+        #expect(inbox.deliveries.last == ["control.pdf"])
+        #expect(!watcher.isCurrent(folderID: folder.id, filename: "busy.pdf"))
     }
 
     @Test func identityUsesCanonicalNameAndFolderAndSurvivesEdits() throws {

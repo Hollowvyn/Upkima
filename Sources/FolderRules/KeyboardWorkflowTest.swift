@@ -1,8 +1,13 @@
+import SharedUI
+import MacFileSystem
+import RuleApplication
+import FolderFeatures
+import AppUpdatesFeature
 #if DEBUG
 import AppKit
 import AppUpdates
 import RuleCore
-import RuleStorage
+import LocalStore
 
 /// Run in a separate debug process on the macOS WindowServer. Input is delivered
 /// only to this app's own window. No global event tap or Accessibility grant.
@@ -16,6 +21,12 @@ extension AppDelegate {
         let directory = model.directory
         let files = FileManager.default
         var status: Int32 = 1
+        defer {
+            model.runtime?.shutdown()
+            model.store = nil
+            try? files.removeItem(at: directory)
+            exit(status)
+        }
         do {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
@@ -23,6 +34,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_CLEANUP_ONLY"] == "1" {
+                try await checkCleanup(in: folder)
+                status = 0
+                return
+            }
             let inbox = folder.appendingPathComponent("Downloads")
             try files.createDirectory(at: inbox, withIntermediateDirectories: false)
             let original = inbox.appendingPathComponent("Invoice-042.pdf")
@@ -83,7 +99,7 @@ extension AppDelegate {
             guard model.review?.unmatched.map(\.name) == ["Unrelated.txt"] else {
                 throw TestFailure(message: "No explanation for the unmatched file")
             }
-            model.review?.showUnmatched = true
+            model.review?.displayUnmatched(true)
             try await settle()
             try snapshot("unmatched")
             model.review?.toggleAll()
@@ -99,14 +115,14 @@ extension AppDelegate {
             guard model.history.isEmpty, model.review?.selectedCount == 1 else {
                 throw TestFailure(message: "The read-only list changed the pending batch")
             }
-            model.review?.showUnmatched = false
+            model.review?.displayUnmatched(false)
             try await checkAppUpdates()
             try key("\r", 36, .command)
             try await settle()
             guard model.page == .activity, model.history.count == 1, model.history.first?.error == nil,
                   !files.fileExists(atPath: original.path), try Data(contentsOf: output) == bytes,
                   files.fileExists(atPath: inbox.appendingPathComponent("Unrelated.txt").path),
-                  try model.store?.history() == model.history
+                  try model.repository?.history() == model.history
             else { throw TestFailure(message: "⌘Return failed to move and record the selected file") }
             try snapshot("activity")
             showAppUpdates()
@@ -166,7 +182,7 @@ extension AppDelegate {
             try snapshot("undo")
             let pauseKeys: [(String, UInt16)] = [("p", 35), ("a", 0), ("u", 32), ("s", 1), ("e", 14)]
             try await searchAndRun(pauseKeys)
-            guard model.active.isEmpty, try model.store?.load().folders.first?.watching == false
+            guard model.active.isEmpty, try model.repository?.load().folders.first?.watching == false
             else { throw TestFailure(message: "Pause did not persist") }
             // Full mode processes a backlog and must respect the earlier undo
             // even after restarting the watcher and editing its destination.
@@ -220,7 +236,7 @@ extension AppDelegate {
             try await searchAndRun([("u", 32), ("n", 45), ("d", 2), ("o", 31)])
             try await Task.sleep(for: .seconds(3))
             guard model.history.count == 4, model.history.filter({ $0.undoneAt != nil }).count == 3,
-                  try model.store?.history() == model.history,
+                  try model.repository?.history() == model.history,
                   try files.contentsOfDirectory(atPath: archive.path).isEmpty,
                   try Data(contentsOf: next) == bytes, model.active.count == 1
             else { throw TestFailure(message: "Batch undo was incomplete or automation moved a restored file") }
@@ -235,9 +251,6 @@ extension AppDelegate {
         } catch {
             print("FAIL · \(error.localizedDescription)")
         }
-        model.store = nil
-        try? files.removeItem(at: directory)
-        exit(status)
     }
 
     private func checkAppUpdates() async throws {
@@ -268,7 +281,7 @@ extension AppDelegate {
                 try snapshot("app-updates-\(name)")
             }
         }
-        updates.showingAll = true
+        updates.send(.tabChanged(true))
         try await settle()
         try snapshot("all-apps")
         try await closeWindow()
@@ -292,14 +305,15 @@ extension AppDelegate {
               let discord = updates.runningPrompt.first(where: { $0.name == "Discord" }) else {
             throw TestFailure(message: "Expected only the two open demo apps")
         }
-        updates.confirmQuit([notion.id])
+        guard let approval = updates.quitApproval?.id else { throw TestFailure(message: "Missing quit approval") }
+        updates.send(.confirmQuit(approval, [notion.id]))
         try await settle()
         guard updates.updateCount == 2, updates.results.values.filter({ $0 == .updated }).count == 3,
               case .skipped = updates.results[discord.id], updates.isRunning(discord), updates.isRunning(notion) else {
             throw TestFailure(message: "Batch did not reopen Notion, skip Discord and keep Docker for review")
         }
         try snapshot("app-updates-skipped")
-        updates.quitAndUpdate(discord)
+        updates.send(.install([discord]))
         let retry = try await quitPrompt(count: 1)
         try key("\r", 36, target: retry)
         try await settle()
@@ -442,13 +456,16 @@ extension AppDelegate {
             // AppKit can keep the process active while a replaced window
             // loses key status. Retry only for an existing, visible window.
             if attempt == 9, let window, window.isVisible, !window.isKeyWindow,
-               window.attachedSheet == nil { show() }
+               window.attachedSheet == nil, !model.hasPresentation {
+                if NSApp.isActive { window.makeKey() }
+                else { show() }
+            }
             if model.work == nil && window?.isKeyWindow == true {
                 try await Task.sleep(for: .milliseconds(170))
                 if model.work == nil && window?.isKeyWindow == true { return }
             }
         }
-        throw TestFailure(message: "Timed out at line \(line). Work: \(model.work ?? "idle"). Key window: \(window?.isKeyWindow == true). Run on an unlocked Mac with the test window focused.")
+        throw TestFailure(message: "Timed out at line \(line). Work: \(model.work ?? "idle"). Key window: \(window?.isKeyWindow == true). Active: \(NSApp.isActive). Attached sheet: \(window?.attachedSheet != nil). Pending presentation: \(model.hasPresentation). Run on an unlocked Mac with the test window focused.")
     }
 
     private func snapshot(_ name: String, target: NSWindow? = nil) throws {

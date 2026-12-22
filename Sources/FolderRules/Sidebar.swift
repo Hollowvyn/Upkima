@@ -1,8 +1,9 @@
+import SharedUI
 import SwiftUI
 import RuleCore
 
 struct Sidebar: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,8 +18,8 @@ struct Sidebar: View {
                     Spacer()
                     KeyHint("⌘K")
                 }.padding(.horizontal, 10).frame(height: 34)
-                    .background(Color.canvas.opacity(0.88), in: .rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline))
+                    .contentShape(.rect)
+                    .modifier(CommandButtonSurface())
             }.foregroundStyle(.secondary)
             HStack {
                 Text("Folders").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
@@ -64,7 +65,7 @@ struct Sidebar: View {
 }
 
 private struct FolderList: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         let folders = model.config.folders
@@ -105,5 +106,26 @@ private struct FolderLabel: View {
         }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
             .background(selected ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
             .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct CommandButtonSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 8))
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content.background(Color.canvas, in: .rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline))
     }
 }

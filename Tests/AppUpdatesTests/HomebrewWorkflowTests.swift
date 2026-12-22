@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 @testable import AppUpdates
+import AppUpdatesFeature
 @testable import HomebrewUpdate
+@testable import MacAppUpdates
 
 @MainActor
 struct HomebrewWorkflowTests {
@@ -69,7 +71,7 @@ struct HomebrewWorkflowTests {
             owns: { CaskTarget.owns(brew: $0, token: $1, app: $2, installed: $3, root: root) }
         )
 
-        let model = AppUpdatesViewModel(operations: AppUpdateOperations(
+        let runtime = UpdateRuntime(operations: AppUpdateOperations(
             scan: { try await discovery.scan() },
             inspect: { inspectInstalledCopy($0) },
             preflight: { try await Self.target($0).preflight(root: root) },
@@ -81,7 +83,8 @@ struct HomebrewWorkflowTests {
             notify: { _ in false },
             requestNotifications: { false }
         ))
-        model.start(record: AppUpdateRecord(), save: { _ in }, automatic: false)
+        let model = AppUpdatesViewModel(runtime: runtime)
+        runtime.start(load: { AppUpdateRecord() }, save: { _ in }, automatic: false)
         model.checkNow()
         try await idle(model)
         let review = try #require(model.apps.first)

@@ -3,11 +3,11 @@ import Foundation
 
 /// An in-place edit does not revoke baseline or undo protection. Store only
 /// the two identity fields used across launches, once per protected name.
-struct FileOrigin: Sendable, Equatable {
-    let inode: ino_t
-    let birth: FileTimestamp
+package struct FileOrigin: Sendable, Equatable {
+    package let inode: ino_t
+    package let birth: FileTimestamp
 
-    init(_ file: Snapshot) {
+    package init(_ file: Snapshot) {
         inode = file.identity.inode
         birth = file.birth
     }
@@ -22,23 +22,23 @@ public struct WatchBaseline: Codable, Sendable, Equatable {
     private let identities: Set<Data>
     private let root: Data
 
-    init(folderID: UUID, stamp: FolderStamp, observed: [String: Snapshot]) {
+    package init(folderID: UUID, stamp: FolderStamp, observed: [String: Snapshot]) {
         self.init(folderID: folderID, stamp: stamp, protected: observed.mapValues(FileOrigin.init))
     }
 
-    init(folderID: UUID, stamp: FolderStamp, protected: [String: FileOrigin]) {
+    package init(folderID: UUID, stamp: FolderStamp, protected: [String: FileOrigin]) {
         self.folderID = folderID
         root = Self.digest(stamp)
         overflow = protected.count > Self.limit
         identities = overflow ? [] : Set(protected.lazy.map(Self.digest))
     }
 
-    func applies(to folderID: UUID, stamp: FolderStamp) -> Bool {
+    package func applies(to folderID: UUID, stamp: FolderStamp) -> Bool {
         !overflow && self.folderID == folderID && root == Self.digest(stamp)
             && identities.count <= Self.limit && identities.allSatisfy { $0.count == SHA256.Digest.byteCount }
     }
 
-    func contains(_ name: String, _ file: Snapshot) -> Bool {
+    package func contains(_ name: String, _ file: Snapshot) -> Bool {
         identities.contains(Self.digest(name, FileOrigin(file)))
     }
 

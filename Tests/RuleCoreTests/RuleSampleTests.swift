@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 /// Every sample uses a fresh, selected folder and the same entry points as
 /// the editor. No test needs an open store or a running watcher.

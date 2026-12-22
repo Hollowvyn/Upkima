@@ -1,3 +1,7 @@
+@testable import FolderFeatures
+import MacFileSystem
+import RuleApplication
+import AppUpdatesFeature
 import Foundation
 import RuleCore
 import Testing
@@ -9,7 +13,7 @@ import Testing
     let inbox = root.appending(component: "Inbox")
     let manager = FileManager.default
     try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
-    let model = Workspace(directory: root.appending(component: "Store"), testing: true)
+    let model = AppSession(directory: root.appending(component: "Store"), testing: true)
     await model.open()
     model.add(inbox)
     try #require(model.changeRules { $0 = [Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed")] })

@@ -1,3 +1,7 @@
+@testable import FolderFeatures
+import MacFileSystem
+import RuleApplication
+import AppUpdatesFeature
 import Foundation
 import Testing
 @testable import FolderRules
@@ -36,7 +40,7 @@ struct UpdatesTests {
     @Test func updateRequiresAnIdleWorkspaceAndAManagedOffer() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = Workspace(directory: root, testing: true)
+        let model = AppSession(directory: root, testing: true)
         await model.open()
         try #require(model.store != nil)
         func mustStayOpen() async {
@@ -78,7 +82,7 @@ struct UpdatesTests {
     @Test func approvedAppBatchBlocksRestartButLeavesFolderWorkAvailable() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = Workspace(directory: root, testing: true)
+        let model = AppSession(directory: root, testing: true)
         await model.open()
         let deadline = ContinuousClock.now + .seconds(5)
         while model.appUpdates.isScanning && ContinuousClock.now < deadline { await Task.yield() }

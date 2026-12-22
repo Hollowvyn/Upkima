@@ -1,6 +1,8 @@
+import RuleApplication
 import Foundation
 @testable import RuleCore
-import RuleStorage
+@testable import MacFileSystem
+import LocalStore
 import Testing
 
 @MainActor

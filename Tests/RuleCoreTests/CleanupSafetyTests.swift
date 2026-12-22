@@ -1,7 +1,9 @@
+import RuleApplication
 import Foundation
 import Testing
 @testable import RuleCore
-import RuleStorage
+@testable import MacFileSystem
+import LocalStore
 
 @Suite struct CleanupSafetyTests {
     private final class Fixture {

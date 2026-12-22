@@ -1,3 +1,7 @@
+@testable import FolderFeatures
+@testable import MacFileSystem
+import RuleApplication
+import AppUpdatesFeature
 import Foundation
 import Testing
 @testable import FolderRules
@@ -51,7 +55,7 @@ struct PreviewSelectionTests {
         #expect(review.selectedTrashCount == 1)
         #expect(!review.isSelected(blocked))
 
-        review.showUnmatched = true
+        review.displayUnmatched(true)
         review.setSelected(recycle, selected: false)
         review.removeFiles(named: ["duplicate.pdf", "old.txt", "untouched.png"])
         review.setSelected(recycle, selected: true)
@@ -72,7 +76,7 @@ struct PreviewSelectionTests {
     @Test func switchingPagesPreservesSelectionButChangingRulesOrFoldersClearsIt() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = Workspace(directory: root.appending(component: "Store"), testing: true)
+        let model = AppSession(directory: root.appending(component: "Store"), testing: true)
         await model.open()
         let inbox = root.appending(component: "Inbox")
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)

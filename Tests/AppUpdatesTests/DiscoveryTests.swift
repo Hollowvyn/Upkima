@@ -1,4 +1,5 @@
 @testable import AppUpdates
+@testable import MacAppUpdates
 import Foundation
 import Testing
 

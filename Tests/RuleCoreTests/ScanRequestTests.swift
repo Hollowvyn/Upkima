@@ -2,6 +2,7 @@ import CoreServices
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 struct ScanRequestTests {
     private func events(_ paths: [String], flag: Int = kFSEventStreamEventFlagItemCreated) -> ScanRequest? {

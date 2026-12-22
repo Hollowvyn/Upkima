@@ -1,7 +1,8 @@
+import SharedUI
 import SwiftUI
 
 struct Palette: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,19 +12,21 @@ struct Palette: View {
             Divider()
             HStack { Text("↑ ↓   Navigate"); Spacer(); Text("↩   Run command") }
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 11)
-        }.frame(width: 535).background(Color.canvas, in: .rect(cornerRadius: 16))
+        }.frame(width: 535)
+            .background(Color.canvas, in: .rect(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.hairline))
             .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
     }
 }
 
 private struct CommandSearch: View {
-    @Bindable var model: Workspace
+    let model: AppSession
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search commands, rules and folders", text: $model.search)
+            TextField("Search commands, rules and folders", text: Binding(get: { model.search }, set: model.searchCommands))
                 .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
                 .accessibilityIdentifier("command-search")
             KeyHint("esc")
@@ -33,7 +36,7 @@ private struct CommandSearch: View {
 }
 
 private struct CommandResults: View {
-    let model: Workspace
+    let model: AppSession
     let choices: [Command]
 
     var body: some View {
@@ -53,7 +56,7 @@ private struct CommandResults: View {
                     .onChange(of: selected) { proxy.scrollTo(selected) }
                     .onChange(of: model.search, initial: true) {
                         // Keep the highlighted action if live watcher updates reorder the list.
-                        if model.selectedCommandID == nil { model.selectedCommandID = first.id }
+                        model.highlightFirst(first.id)
                         proxy.scrollTo(selected, anchor: .top)
                     }
             } else {

@@ -104,6 +104,16 @@ package enum UpdateOutcome: Equatable, Sendable {
     case failed(String)
 }
 
+package struct AppQuitApproval: Sendable {
+    package let id: UUID
+    package let apps: [InstalledApp]
+
+    package init(id: UUID = UUID(), apps: [InstalledApp]) {
+        self.id = id
+        self.apps = apps
+    }
+}
+
 package struct AppUpdateRecord: Codable, Sendable {
     var cadence: ScanCadence = .daily
     var lastChecked: Date?

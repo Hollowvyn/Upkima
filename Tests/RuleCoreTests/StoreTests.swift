@@ -1,8 +1,9 @@
+import RuleApplication
 import CryptoKit
 import Foundation
 import XCTest
 @testable import RuleCore
-@testable import RuleStorage
+@testable import LocalStore
 
 final class StoreTests: XCTestCase {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -34,7 +35,7 @@ final class StoreTests: XCTestCase {
             try store.append([first, second])
         }
 
-        let bytes = try Data(contentsOf: directory.appendingPathComponent("Testing.sqlite"))
+        let bytes = try storeBytes(directory)
         for text in ["PrivateDocument", "PrivateInbox", "Invoices"] {
             XCTAssertNil(bytes.range(of: Data(text.utf8)))
         }
@@ -64,7 +65,7 @@ final class StoreTests: XCTestCase {
             try store.saveAppUpdates(record)
             XCTAssertEqual(try store.load(), config)
         }
-        let bytes = try Data(contentsOf: directory.appendingPathComponent("Testing.sqlite"))
+        let bytes = try storeBytes(directory)
         XCTAssertNil(bytes.range(of: record))
         let reopened = try Store(directory: directory, testing: true)
         XCTAssertEqual(try reopened.loadAppUpdates(), record)

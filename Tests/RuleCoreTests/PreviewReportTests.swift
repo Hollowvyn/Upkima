@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RuleCore
+@testable import MacFileSystem
 import Testing
 
 @Suite struct PreviewReportTests {

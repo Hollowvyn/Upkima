@@ -1,7 +1,9 @@
+import RuleApplication
 import Foundation
 import Testing
 @testable import RuleCore
-@testable import RuleStorage
+@testable import MacFileSystem
+@testable import LocalStore
 
 private var fm: FileManager { .default }
 

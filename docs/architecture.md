@@ -1,0 +1,98 @@
+# Folder Rules architecture
+
+The menu bar app owns two independent activities. One watches folders and moves files. The other checks for updates and installs explicitly approved versions. The separate FolderRulesUpdater executable only updates Folder Rules itself.
+
+## Who owns what?
+
+The Swift package has twelve production targets. The table lists every direct project dependency. The order in each row has no significance.
+
+| Target | Owns | Imports |
+| --- | --- | --- |
+| RuleCore | Rule validation, matching, ranking, immutable plans, receipts, file identities and time predicates | None |
+| RuleApplication | Rule service, repository contracts, folder repository, edit holds, file coordinator and automation runtime | RuleCore |
+| MacFileSystem | FSEvents, stable inventory, folder access, live plan construction, move and Undo effects | RuleApplication, RuleCore |
+| AppUpdates | Offers, scan cadence, approved batches, executor, outcomes and restart policy | None |
+| MacAppUpdates | Installed app inventory, version inspection, discovery and catalog access | AppUpdates, HomebrewUpdate |
+| HomebrewUpdate | Cask verification, commands and app launch lock | None |
+| LocalStore | SwiftData, the legacy SQLite importer, encryption, Keychain and store ownership | RuleApplication, RuleCore, AppUpdates |
+| SharedUI | Reusable visual controls and styles | None |
+| FolderFeatures | Folder screens, editor draft, preview choices, activity filter and import review | SharedUI, RuleApplication, RuleCore |
+| AppUpdatesFeature | Updates screen, offer selections, running-app sheet and settings controls | SharedUI, AppUpdates |
+| FolderRules | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All ten libraries |
+| FolderRulesUpdater | Wait for exit, upgrade Folder Rules, verify and reopen | HomebrewUpdate |
+
+The two feature targets cannot call each other. Only the shell constructs live dependencies. The package manifest and `Scripts/check-architecture.py` enforce target edges and check for common shortcuts such as invoking processes directly from a screen.
+
+## Follow a user action
+
+```mermaid
+flowchart LR
+    View -->|Action| VM[Observable screen model]
+    VM -->|Display state| View
+    VM -->|Command| Service[Service or runtime]
+    Event[Clock or file event] --> Service
+    Service -->|Read or commit| Repo[Repository]
+    Repo --> Store[(Encrypted SwiftData)]
+    Service -->|Authorized effect| Adapter[macOS adapter]
+    Adapter -->|Observed outcome| Service
+    Service -->|Verified result| VM
+```
+
+For an Android developer, the screen models play the role of a ViewModel. The service is a use case. The repository owns the rules for reading and committing durable state. SwiftData provides storage behind that repository. Observation refreshes views when the properties they read change. The direction of data flow comes from the actions and ownership rules in the code.
+
+- **Save a rule.** `RuleEditorViewModel.send(.save)` submits the parsed draft through the screen's injected command. The shell checks the editor identity. `RuleService` checks the folder revision, rule validity, automatic Trash approval and route safety. `FolderRepository` compares the previous configuration and commits the revised configuration and watch state together. A failed save leaves the draft and hold in place.
+- **Select an update.** A row sends the installed copy and its offer. `AppUpdatesViewModel` checks that the offer is still current, then derives the selected count. Replacing an offer invalidates the earlier choice. A scan can suggest choices. Only an install command starts a batch. The runtime checks each copy again and binds quit consent to one prompt ID.
+- **Move selected files.** `PreviewSelection` accepts changes only for the matching plan. The shell validates the current review and confirms Trash when applicable. The runtime reserves the next safe file boundary, protects the unstarted tail under an active watch and invokes the coordinator for each plan. Activity is refreshed from committed history.
+- **Retry after a storage failure.** The app detaches failed folder automation, opens the store again, checks any outstanding operation and starts watches from the verified state. Update operations require a successful progress write before the next install.
+
+Focus, disclosure and draft samples have view lifetimes. The shell keeps the current preview selection, Activity filter and update review when the window releases its views. Settings and command search use shell methods. An action that depends on a live platform capability is wired in the app or an adapter.
+
+## Navigation and lifetime
+
+`WorkspaceRouter` tracks Welcome, a folder ID with Rules, Preview or Activity, App Updates, and Settings with a return location. The app session keeps the current editor or import payload separate from the route. A stale sheet dismissal cannot release a later editing session. A pending App Updates notification can wait for startup or an open sheet. A background result can update counts or rows without opening a window, changing the selected folder or moving keyboard focus.
+
+- Closing the window releases its hosting view. AppDelegate retains one AppSession and its two runtimes.
+- A rule editor holds only its folder. An already reserved move finishes first. Other folders and update checks keep running. Save releases work against the new rules. Cancel releases it against the saved rules. A new watch starts only after saving and a successful activation.
+- Quit freezes new file execution at a safe boundary and saves clean-quit checkpoints. A failed checkpoint cancels a self-update. Cancelling an ordinary quit resumes execution. An independent worker after Quit remains out of scope.
+
+## What can run after interruption?
+
+| Situation | Decision on reopen |
+| --- | --- |
+| New Files Only, clean quit | Compare the current root and protected identities against the one-use checkpoint. Commit catch-up candidates and checkpoint consumption together. On overflow, use Preview for unknown arrivals. |
+| New Files Only, crash | Protect existing entries and recheck committed candidate snapshots. A replacement cannot inherit the old job. A busy candidate must become readable and settle first. |
+| Existing & New | Re-evaluate the selected root under the current rules and protections. A restored file stays protected across in-place edits. |
+| Automatic move interrupted before rename | Reconcile the source and destination. Only a verified automatic candidate can be planned again. |
+| Move or Undo interrupted after rename | Inspect the endpoints and commit the verified outcome once. Ambiguity pauses that folder for review. |
+| Manual Apply or Undo | Keep completed results, reconcile the single in-flight file and await a fresh user command for remaining steps. |
+| Interrupted app installation | Inspect the marked copy at the next successful scan. Further installs require user action. A failed completion write stops the remaining batch. |
+
+FSEvents provides hints. The watcher waits for stable metadata, checks retained peers for ranked rules and uses a shared alarm for timed rules and missed events. New work is bounded to 10,000 pending identities per folder. The coordinator writes an intent before directory creation and a prepared receipt before rename. The final save includes the outcome, protections, queue changes and removal of the intent. There is one durable file slot for all folders. Update work has a separate progress marker.
+
+## Local data and upgrades
+
+`LocalStore` owns a versioned SwiftData schema with CloudKit disabled. A private serial queue owns the context, verified snapshot and explicit saves. This preserves synchronous transactions for callers. Store values cross the boundary by value. Opening and journaled file effects run outside the UI actor. Configuration and admission commits still wait for the writer, so measure slow disks when changing these paths.
+
+The existing login Keychain entry protects AES-GCM records. The store authenticates the generation, record kind and ordinal and verifies a manifest when it opens. Record kinds, ordering, approximate sizes and the generation identifier remain visible. Activity retains at most 500 attempts globally. Filtering uses the in-memory snapshot. The bounded job ledger is one encrypted record and gets rewritten when candidates change. Measure sustained large backlogs before raising the limit.
+
+The importer reads schema versions 1 through 3, including the optional App Updates record. It stages a separate store, reopens it and compares the decrypted values before switching the original database path to a version 4 marker. A missing key, missing active store or failed verification stops opening. Never repair a missing store by creating a fresh key. A verified later process can remove the encrypted safety copy. Clearing Activity also removes that copy.
+
+**Downgrade warning.** Earlier builds cannot use the new store. Before trying a packaged upgrade, quit and back up the entire support directory and the matching login Keychain together. Test migration on a disposable Mac account. Restoring only the old database can reintroduce outdated watch permissions.
+
+## How to verify a change
+
+Run from the checkout on a Mac with the Swift 6 toolchain.
+
+```sh
+python3 Scripts/check-architecture.py
+swift test
+Scripts/test-restart.sh
+swift build -c release
+./run.sh --package
+TEST_JOURNALED_BURST=1 swift test -c release --filter AutomationIntegrationTests.journaledBurst
+TEST_LARGE_FOLDER=1 ./test-ui.sh
+```
+
+The restart probe uses a temporary support directory and test-only key. It kills only its own child processes. The desktop harness briefly takes focus. The package command signs and verifies a staged bundle without opening it.
+
+Before distributing a build, exercise a real 1.4 upgrade and attempted downgrade in a disposable account on the minimum supported macOS and a current Mac. Verify Keychain denial and recovery, Login Items, notifications, Trash, Homebrew handoff, cold start and long-running idle behavior. The local test suite deliberately substitutes dependencies for several of those operations.

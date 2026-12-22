@@ -5,6 +5,11 @@ public struct PreviewReport: Equatable, Sendable {
     public let plans: [Plan]
     public let unmatched: [UnmatchedFile]
     public var unmatchedCount: Int { unmatched.count }
+
+    package init(plans: [Plan], unmatched: [UnmatchedFile]) {
+        self.plans = plans
+        self.unmatched = unmatched
+    }
 }
 
 /// Kept in memory for this preview, without any file path or execution state.
@@ -14,7 +19,7 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
     public let reason: String
     public let protectedBy: UUID?
 
-    init(name: String, reason: String, protectedBy: UUID? = nil) {
+    package init(name: String, reason: String, protectedBy: UUID? = nil) {
         self.name = name
         self.reason = reason
         self.protectedBy = protectedBy
@@ -22,7 +27,7 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
 
     /// Explain the first rule that got furthest through the actual planner.
     /// A name mismatch is more useful than an unrelated rule's extension list.
-    static func explain(name: String, ext: String, size: Int64, modified: Date,
+    package static func explain(name: String, ext: String, size: Int64, modified: Date,
                         rules: [Rule], eligible: Rule?) -> Self {
         if let rule = eligible, let conditions = rule.conditions {
             let detail = conditions.metadataMismatch(name: name, size: size, modified: modified)

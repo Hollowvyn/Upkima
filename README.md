@@ -5,7 +5,7 @@
 
 <p align="center">
   Preview, automate, and undo file moves from the macOS menu bar.<br>
-  <sub>Swift 6 &nbsp;·&nbsp; SwiftUI &nbsp;·&nbsp; AppKit &nbsp;·&nbsp; SQLite</sub>
+  <sub>Swift 6 &nbsp;·&nbsp; SwiftUI &nbsp;·&nbsp; AppKit &nbsp;·&nbsp; SwiftData</sub>
 </p>
 
 <p align="center">
@@ -35,29 +35,29 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 ## Architecture
 
-The [current source](Package.swift) uses MVVM. SwiftUI views send actions to an observable [`Workspace`](Sources/FolderRules/Workspace.swift) view model. It coordinates [RuleCore](Sources/RuleCore) for matching and file operations, and [RuleStorage](Sources/RuleStorage) for persistence.
+The [Swift package](Package.swift) has two features, **Folders** and **App Updates**, and a separate updater for Folder Rules itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps all twelve targets and traces Save, Move and Update through them.
 
-Closing the [AppKit window](Sources/FolderRules/Application.swift) releases its SwiftUI views. The workspace keeps watching folders, finishes pending work, and remembers preview selections.
+The [app session](Sources/FolderRules/AppSession.swift) owns both runtimes. Closing the [window](Sources/FolderRules/Application.swift) releases SwiftUI and leaves the runtimes running. Quit stops them. Editing one folder holds its moves while other folders and app checks continue.
 
 <p align="center">
   <picture>
     <source media="(max-width: 940px) and (prefers-color-scheme: dark)" srcset="docs/images/planner-compact.svg#dark">
     <source media="(max-width: 940px)" srcset="docs/images/planner-compact.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/planner.svg#dark">
-    <img src="docs/images/planner.svg" alt="Preview and Auto-Move share Engine.scan. You confirm selected rows in Preview. Auto-Move rechecks file snapshots. Both paths call Store.move for each file.">
+    <img src="docs/images/planner.svg" alt="Preview and Auto-Move share Engine.scan. You confirm selected rows in Preview. Auto-Move rechecks file snapshots. Both paths call FileCoordinator.move for each file.">
   </picture>
 </p>
 
-The [editor’s live sample](Sources/RuleCore/RuleSample.swift), Preview, and Auto-Move share one read-only planner. [`Engine.scan`](Sources/RuleCore/Engine.swift) returns a `Plan` for each proposed move, with a snapshot of the source, the destination, and any conflict.
+The [editor’s live sample](Sources/RuleCore/RuleSample.swift), Preview, and Auto-Move share one read-only planner. [`Engine.scan`](Sources/MacFileSystem/Engine.swift) returns a `Plan` for each proposed move, with a snapshot of the source, the destination, and any conflict.
 
-- **Preview** explains skipped files and submits only [checked, unblocked rows](Sources/FolderRules/Folder/PreviewSelection.swift).
-- **Auto-Move** waits for at least 1.5 seconds of stable metadata, then [rechecks each file](Sources/RuleCore/Watcher.swift) before moving it.
+- **Preview** explains skipped files and submits only [checked, unblocked rows](Sources/FolderFeatures/Folder/PreviewSelection.swift).
+- **Auto-Move** waits for at least 1.5 seconds of stable metadata, then [rechecks each file](Sources/MacFileSystem/Watcher.swift) before moving it.
 
-The [workspace](Sources/FolderRules/Workspace+Moves.swift) serializes previews, moves, and undo on the main actor. Scans and renames run off the UI thread.
+The [automation runtime](Sources/RuleApplication/AutomationRuntime.swift) admits one file change at a time. Scans and renames run off the UI thread. Preview and automatic work share the same matching rules.
 
 ### When does one new file require a full scan?
 
-The [FSEvents watcher](Sources/RuleCore/FileWatcher.swift) normally checks only changed names. It combines up to 1,024 distinct names per pending request. Overflow, dropped events, renames, hard links, and transfer markers [trigger a full scan](Tests/RuleCoreTests/ScanRequestTests.swift).
+The [FSEvents watcher](Sources/MacFileSystem/FileWatcher.swift) normally checks only changed names. It combines up to 1,024 distinct names per pending request. Overflow, dropped events, renames, hard links, and transfer markers [trigger a full scan](Tests/RuleCoreTests/ScanRequestTests.swift).
 
 Rules based on age or rank also need a full inventory. Suppose a rule keeps the 20 newest screenshots. When you take a 21st, **the oldest of the original 20** becomes eligible for archiving. The planner [ranks eligible files](Tests/RuleCoreTests/RetentionTests.swift) by modification time, excluding files claimed by earlier rules.
 
@@ -65,32 +65,32 @@ One shared timer handles the settling period and checks every minute for missed 
 
 ### What if the app quits mid-move?
 
-A filesystem rename and a SQLite write can’t share a transaction. Folder Rules journals each move separately.
+A filesystem rename and a SwiftData save can’t share a transaction. Folder Rules journals each move separately.
 
-1. [`Store.move`](Sources/RuleStorage/Store.swift) writes the intended move to SQLite.
-2. [`Engine.perform`](Sources/RuleCore/UndoSafety.swift) rechecks file and directory identities, then uses `renameatx_np` for an exclusive, same-volume move. It rejects symlinks and never overwrites files.
+1. [`FileCoordinator.move`](Sources/RuleApplication/FileCoordinator.swift) saves intent before creating a directory and the prepared receipt before rename.
+2. [`Engine.perform`](Sources/MacFileSystem/UndoSafety.swift) rechecks file and directory identities, then uses `renameatx_np` for an exclusive, same-volume move. It rejects symlinks and never overwrites files.
 3. The store saves the result to Activity and clears the pending move in one transaction.
 
-On relaunch, [recovery](Tests/RuleCoreTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Folder Rules pauses automation for that folder.
+On relaunch, [recovery](Tests/RuleCoreTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Folder Rules pauses automation for that folder. Automatic work resumes only after identity checks. Unfinished manual batches need a new command.
 
 ### Local storage and updates
 
 Rules run offline and inspect only files directly inside selected folders. They never read file contents. There’s no account or telemetry.
 
-[SQLite records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
+[Local SwiftData records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
 
 Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdate](Sources/HomebrewUpdate) checks that Homebrew manages this copy and that the [cask](Casks/folder-rules.rb) offers the requested version. [FolderRulesUpdater](Sources/FolderRulesUpdater) waits for the app to quit, upgrades the cask, verifies the installed version, and reopens the app.
 
 <details>
 <summary>Where to start in the source</summary>
 
-The [FolderRules app](Sources/FolderRules) depends on RuleCore, RuleStorage, HomebrewUpdate, and AppUpdates. RuleStorage uses RuleCore. Both run independently of SwiftUI and AppKit. [Browse the 1.4.0 release source](https://github.com/tobiolutimehin/FolderRules/tree/v1.4.0).
+The [module graph](docs/architecture.md) describes the current checkout. [Browse the 1.4.0 release source](https://github.com/tobiolutimehin/FolderRules/tree/v1.4.0).
 
-- **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderRules/Editor), [rule changes and imports](Sources/FolderRules/Workspace+Rules.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
-- **Watching** · [File identity](Sources/RuleCore/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).
-- **Persistence** · [SQLite access](Sources/RuleStorage/StoreSQLite.swift), [Keychain access](Sources/RuleStorage/StoreKey.swift), and [portable backups](Sources/RuleCore/Backup.swift).
-- **Interface** · [Folder views](Sources/FolderRules/Folder), [keyboard shortcuts](Sources/FolderRules/Commands.swift), and [command search](Sources/FolderRules/Palette.swift).
-- **App Updates** · [Discovery, scheduling and update execution](Sources/AppUpdates), [review screen](Sources/FolderRules/AppUpdates) and [Homebrew integration](Sources/HomebrewUpdate).
+- **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/FolderRules/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
+- **Watching** · [File identity](Sources/MacFileSystem/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).
+- **Persistence** · [SwiftData](Sources/LocalStore/SwiftDataStore.swift), [legacy migration](Sources/LocalStore/Store.swift), [Keychain access](Sources/LocalStore/StoreKey.swift), and [portable backups](Sources/RuleCore/Backup.swift).
+- **Interface** · [Folder views](Sources/FolderFeatures/Folder), [keyboard shortcuts](Sources/FolderRules/Commands.swift), and [command search](Sources/FolderRules/Palette.swift).
+- **App Updates** · [Scheduling and update execution](Sources/AppUpdates), [discovery](Sources/MacAppUpdates), [review screen](Sources/AppUpdatesFeature) and [Homebrew integration](Sources/HomebrewUpdate).
 
 </details>
 
@@ -131,27 +131,30 @@ cd FolderRules
 Run the tests from the repository root. The [UI suite](test-ui.sh) briefly takes focus and needs an unlocked Mac.
 
 ```sh
+python3 Scripts/check-architecture.py
 swift test
+Scripts/test-restart.sh
 ./test-ui.sh
 ```
 
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
 
-The default suite exercises real filesystem events, moves, and SQLite recovery. Run the [10,000-entry test](Tests/RuleCoreTests/LargeFolderTests.swift) on its own to measure timing and peak memory. It verifies 512 moves and 12 blocked conflicts, then removes its temporary files.
+The default suite exercises real filesystem events, moves, and encrypted SwiftData migration. Run the [10,000-entry test](Tests/RuleCoreTests/LargeFolderTests.swift) on its own to measure timing and peak memory. It verifies 512 moves and 12 blocked conflicts, then removes its temporary files.
 
 ```sh
 swift test --filter LargeFolderTests.tenThousandEntryBurst
+TEST_JOURNALED_BURST=1 swift test -c release --filter AutomationIntegrationTests.journaledBurst
 ```
 
-The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) builds an optimized copy of RuleCore and uses disposable files. It measures three individual arrivals or 130 seconds of idle watching without launching the installed app.
+The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) builds optimized copies of RuleCore, RuleApplication and MacFileSystem and uses disposable files. It measures three individual arrivals or 130 seconds of idle watching without launching the installed app.
 
 ```sh
 .agents/skills/folder-rules-performance/scripts/measure.sh --arrival
 .agents/skills/folder-rules-performance/scripts/measure.sh --idle
 ```
 
-- `TEST_LARGE_FOLDER=1 ./test-ui.sh` exercises the UI while watching 10,000 entries.
+- `TEST_LARGE_FOLDER=1 ./test-ui.sh` exercises the UI while watching 10,000 entries. Use `TEST_CLEANUP_ONLY=1 ./test-ui.sh` to isolate the template, cleanup, Undo and Trash denial workflow.
 - Trash tests use a temporary stand-in by default. `TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip` moves one disposable file to the real macOS Trash and restores it through Undo.
 
 </details>

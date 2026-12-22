@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 @Suite struct RetentionTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)

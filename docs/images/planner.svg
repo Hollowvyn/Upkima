@@ -1,6 +1,6 @@
 <svg id="dark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 208" role="img" aria-labelledby="planner-title planner-desc">
   <title id="planner-title">How Folder Rules plans a move</title>
-  <desc id="planner-desc">Preview and Auto-Move both use Engine.scan, then the user confirms selected rows or the watcher verifies file snapshots before Store.move journals each move.</desc>
+  <desc id="planner-desc">Preview and Auto-Move both use Engine.scan, then the user confirms selected rows or the watcher verifies file snapshots before Move + log journals each move.</desc>
   <style>
     text { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; text-anchor: middle; fill: #142f2b; }
     .note { font-size: 13px; font-weight: 400; fill: #445952; }
@@ -81,6 +81,6 @@
       <path d="M-6 2H6M2-2l4 4-4 4"/>
     </g>
     <text x="672" y="116">Move &amp; log</text>
-    <text class="method" x="672" y="140">Store.move</text>
+    <text class="method" x="672" y="140">Move + log</text>
   </g>
 </svg>

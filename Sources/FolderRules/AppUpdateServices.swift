@@ -1,6 +1,7 @@
 import AppKit
 import AppUpdates
 import HomebrewUpdate
+import MacAppUpdates
 import UserNotifications
 
 /// System adapters and persistence wiring for the App Updates feature.
@@ -9,10 +10,10 @@ enum AppUpdateServices {
     private static let notifications = AppUpdateNotifications()
     private static var wakeObserver: NSObjectProtocol?
 
-    static func makeModel(testing: Bool) -> AppUpdatesViewModel {
-        if testing { return AppUpdatesViewModel(operations: AppUpdateDemo().operations, notificationOption: false) }
+    static func makeRuntime(testing: Bool) -> UpdateRuntime {
+        if testing { return UpdateRuntime(operations: AppUpdateDemo().operations, notificationOption: false) }
         let discovery = AppDiscovery()
-        return AppUpdatesViewModel(
+        return UpdateRuntime(
             operations: AppUpdateOperations(
                 scan: { try await discovery.scan() },
                 inspect: { inspectInstalledCopy($0) },
@@ -29,30 +30,27 @@ enum AppUpdateServices {
         )
     }
 
-    static func start(workspace: Workspace) {
-        guard let store = workspace.store else { return }
-        if workspace.testing {
-            workspace.appUpdates.start(record: AppUpdateRecord(), save: { _ in }, automatic: false)
-            workspace.appUpdates.checkNow()
+    static func start(session: AppSession) {
+        guard session.store != nil else { return }
+        let runtime = session.appUpdateRuntime
+        if session.testing {
+            runtime.start(load: { AppUpdateRecord() }, save: { _ in }, automatic: false)
+            runtime.send(.checkNow)
             return
         }
-        let record: AppUpdateRecord
-        do {
-            record = try store.loadAppUpdates().map { try JSONDecoder().decode(AppUpdateRecord.self, from: $0) }
-                ?? AppUpdateRecord()
-        } catch {
-            workspace.appUpdates.showStorageError()
-            return
-        }
-        workspace.appUpdates.start(record: record) { [weak workspace] record in
-            guard let store = workspace?.store else { throw ServiceError.storageUnavailable }
+        runtime.start(load: { [weak session] in
+            guard let store = session?.store else { throw ServiceError.storageUnavailable }
+            guard let data = try store.loadAppUpdates() else { return AppUpdateRecord() }
+            return try JSONDecoder().decode(AppUpdateRecord.self, from: data)
+        }, save: { [weak session] record in
+            guard let store = session?.store else { throw ServiceError.storageUnavailable }
             try store.saveAppUpdates(JSONEncoder().encode(record))
-        }
+        })
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-            ) { [weak workspace] _ in
-                Task { @MainActor in workspace?.appUpdates.checkIfDue() }
+            ) { [weak runtime] _ in
+                Task { @MainActor in runtime?.send(.checkIfDue) }
             }
         }
     }

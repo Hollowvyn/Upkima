@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 @Suite struct DestinationTests {
     private func withInbox(_ test: (URL, WatchedFolder, URL) throws -> Void) throws {

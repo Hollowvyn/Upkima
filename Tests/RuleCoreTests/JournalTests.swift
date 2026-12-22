@@ -1,8 +1,10 @@
+import RuleApplication
 import CryptoKit
 import Foundation
 import Testing
 @testable import RuleCore
-@testable import RuleStorage
+@testable import MacFileSystem
+@testable import LocalStore
 
 /// Each test owns a database and a watched folder. Closing the store between
 /// steps simulates quitting after the intent or rename but before completion.
@@ -53,7 +55,7 @@ private final class JournalFixture {
     }
 
     func checkEncrypted() throws {
-        let db = try Data(contentsOf: database)
+        let db = try storeBytes(root)
         for value in [folder.path, plan.source.lastPathComponent, plan.ruleName, batch.uuidString] {
             #expect(db.range(of: Data(value.utf8)) == nil)
         }
@@ -242,7 +244,7 @@ private final class JournalFixture {
             #expect(!isNew)
             return StoreKey.testKey
         }
-        #expect(try StoreDatabase(url: legacy).scalar("PRAGMA user_version") == 3)
+        #expect(try StoreDatabase(url: legacy).scalar("PRAGMA user_version") == 4)
         let folder = try #require(try store.load().folders.first)
         #expect(folder.watching)
         #expect(folder.includeExisting != true)

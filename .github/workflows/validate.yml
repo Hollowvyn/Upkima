@@ -1,0 +1,31 @@
+name: Validate macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: swift --version
+      - name: Check architecture
+        run: python3 Scripts/check-architecture.py
+      - name: Run debug tests
+        run: swift test -c debug
+      - name: Verify process restart
+        run: bash Scripts/test-restart.sh
+      - name: Build release products
+        run: swift build -c release

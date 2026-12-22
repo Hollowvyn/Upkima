@@ -1,8 +1,10 @@
+import SharedUI
+import AppUpdatesFeature
 import SwiftUI
 import ServiceManagement
 
 struct SettingsView: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -30,7 +32,7 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    let model: Workspace
+    let model: AppSession
 
     private var launchAtLogin: Binding<Bool> {
         Binding(get: { model.login == .enabled || model.login == .requiresApproval }, set: model.setLogin)
@@ -56,7 +58,7 @@ private struct GeneralSettings: View {
 }
 
 private struct UpdateSettings: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         let updates = model.updates
@@ -95,7 +97,7 @@ private struct UpdateSettings: View {
 }
 
 private struct LocalDataSettings: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {

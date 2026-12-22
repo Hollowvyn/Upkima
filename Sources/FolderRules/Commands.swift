@@ -1,3 +1,4 @@
+import FolderFeatures
 import AppKit
 import RuleCore
 
@@ -20,7 +21,7 @@ struct Command: Identifiable {
     }
 }
 
-extension Workspace {
+extension AppSession {
     var commands: [Command] { matchingCommands(in: commandChoices) }
 
     func matchingCommands(in choices: [Command]) -> [Command] {
@@ -97,6 +98,18 @@ extension Workspace {
         guard !busy, !hasPresentation else { return }
         search = ""
         showCommands = true
+    }
+
+    func closePalette() { showCommands = false }
+
+    func searchCommands(_ query: String) {
+        guard showCommands else { return }
+        search = query
+    }
+
+    func highlightFirst(_ id: Command.ID) {
+        guard showCommands, selectedCommandID == nil, commands.first?.id == id else { return }
+        selectedCommandID = id
     }
 
     func moveCommandSelection(by step: Int) {

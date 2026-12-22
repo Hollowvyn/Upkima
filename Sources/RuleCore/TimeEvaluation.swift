@@ -2,14 +2,14 @@ import Foundation
 
 /// Track changes to the answers of date predicates, including the expiry
 /// of a protection rule. The planner still decides which action wins.
-struct TimeEvaluation: Sendable {
+package struct TimeEvaluation: Sendable {
     private let timed: [Rule]
     private let ranked: [Rule]
     private var previous: [String: Set<UUID>] = [:]
-    var ranking: Bool { !ranked.isEmpty }
-    var needsStableFiles: Bool { ranking || !timed.isEmpty }
+    package var ranking: Bool { !ranked.isEmpty }
+    package var needsStableFiles: Bool { ranking || !timed.isEmpty }
 
-    init(_ rules: [Rule]) {
+    package init(_ rules: [Rule]) {
         timed = rules.filter { $0.enabled && ($0.conditions?.age ?? .any) != .any }
         ranked = rules.filter { $0.enabled && $0.keepNewest != nil }
     }
@@ -19,15 +19,15 @@ struct TimeEvaluation: Sendable {
             && (rule.conditions ?? Conditions()).matchesName(name, text: rule.contains)
     }
 
-    func awaitsChange(_ name: String) -> Bool {
+    package func awaitsChange(_ name: String) -> Bool {
         canRank(name) || timed.contains { accepts($0, name) }
     }
 
-    func canRank(_ name: String) -> Bool {
+    package func canRank(_ name: String) -> Bool {
         ranked.contains { accepts($0, name) }
     }
 
-    mutating func ready(_ newlySettled: Set<String>, among delivered: [String: Snapshot], now: Date) -> Set<String> {
+    package mutating func ready(_ newlySettled: Set<String>, among delivered: [String: Snapshot], now: Date) -> Set<String> {
         var due = newlySettled
         if !timed.isEmpty {
             let checks = timed.map { ($0, $0.conditions?.ageBoundary(at: now)) }

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 @Suite @MainActor
 struct LargeFolderTests {

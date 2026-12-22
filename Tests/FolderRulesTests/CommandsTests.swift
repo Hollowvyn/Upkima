@@ -1,3 +1,7 @@
+@testable import FolderFeatures
+import MacFileSystem
+import RuleApplication
+import AppUpdatesFeature
 import AppKit
 import RuleCore
 import Testing
@@ -6,7 +10,7 @@ import Testing
 @MainActor
 struct CommandsTests {
     @Test func typingResetsSelectionBeforeReturnAndEmptyResultsDoNothing() {
-        let model = Workspace(directory: .temporaryDirectory, testing: true)
+        let model = AppSession(directory: .temporaryDirectory, testing: true)
         model.work = nil
         model.palette()
         model.moveCommandSelection(by: 1)
@@ -27,7 +31,7 @@ struct CommandsTests {
     @Test func identicalRulesRemainDistinctAndRemovedSelectionsNeverRunAnotherCommand() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory, testing: true)
+        let model = AppSession(directory: directory, testing: true)
         await model.open()
         let rules = (0..<2).map { _ in Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed") }
         let folder = WatchedFolder(path: "/Inbox", rules: rules)
@@ -57,7 +61,7 @@ struct CommandsTests {
     @Test func appUpdatesPreservesFolderPreviewAndIsolatesActions() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory.appending(component: "Store"), testing: true)
+        let model = AppSession(directory: directory.appending(component: "Store"), testing: true)
         await model.open()
         let inbox = directory.appending(component: "Inbox")
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
@@ -97,7 +101,7 @@ struct CommandsTests {
     }
 
     @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() {
-        let model = Workspace(directory: .temporaryDirectory, testing: true)
+        let model = AppSession(directory: .temporaryDirectory, testing: true)
         model.showAppUpdates()
         #expect(model.destination == .folder)
         model.completed()

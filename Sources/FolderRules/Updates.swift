@@ -94,23 +94,25 @@ final class Updates {
     }
 }
 
-extension Workspace {
+extension AppSession {
     func updateAndRestart() {
         guard !testing else { return }
         Task { await requestUpdate(prepare: Updates.prepare, quit: { NSApp.terminate(nil) }) }
     }
 
     func requestUpdate(prepare: (String) async throws -> Void, quit: () -> Void) async {
-        guard !busy, !appUpdates.isInstalling, sheet == nil, store != nil, pendingUpdate == nil,
+        guard canQuit, !busy, sheet == nil, store != nil, pendingUpdate == nil,
               case let .homebrew(release) = updates.offer else { return }
         work = "Preparing the update with Homebrew…"
         do {
+            try runtime?.prepareForQuit()
             try await prepare(release)
             // Keep arrivals queued until the normal quit checkpoint has saved them.
             work = nil
             pendingUpdate = release
             quit()
         } catch {
+            runtime?.resumeAfterCancelledQuit()
             tell(error.localizedDescription, error: true)
             completed()
         }

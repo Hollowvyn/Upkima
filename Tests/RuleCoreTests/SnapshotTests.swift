@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 struct SnapshotTests {
     // Produced with the v1 array-backed snapshot and checkpoint encoders.

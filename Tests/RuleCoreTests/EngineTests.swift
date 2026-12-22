@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import RuleCore
+@testable import MacFileSystem
 
 private let invoices = Rule(name: "Invoices", extensions: ["pdf", "JPG"], contains: "invoice",
                             destination: "Accounts", prefix: "Filed - ")

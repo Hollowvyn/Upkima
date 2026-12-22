@@ -1,3 +1,7 @@
+@testable import FolderFeatures
+import MacFileSystem
+import RuleApplication
+import AppUpdatesFeature
 import Foundation
 import RuleCore
 import Testing
@@ -8,7 +12,7 @@ struct WorkspaceRulesTests {
     @Test func rowActionsRespectFolderPositionAndDestination() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory, testing: true)
+        let model = AppSession(directory: directory, testing: true)
         await model.open()
         let first = Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed")
         var second = Rule(name: "Notes", extensions: ["txt"], destination: "Notes")
@@ -38,7 +42,7 @@ struct WorkspaceRulesTests {
     @Test func importUsesThePresentedBackupAndKeepsTheChosenFolder() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory, testing: true)
+        let model = AppSession(directory: directory, testing: true)
         await model.open()
         let folder = WatchedFolder(path: "/Inbox")
         let other = WatchedFolder(path: "/Other")
@@ -70,7 +74,7 @@ struct WorkspaceRulesTests {
     @Test func staleEditorCannotSaveIntoADifferentDraft() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory, testing: true)
+        let model = AppSession(directory: directory, testing: true)
         await model.open()
         let original = RuleTemplate.invoices.draft(existing: [])
         let folder = WatchedFolder(path: "/Inbox", rules: [original])
