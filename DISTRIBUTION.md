@@ -74,31 +74,6 @@ Double-click the app on subsequent launches. Keep it in a stable location when u
 
 To update a source build, quit the app and run `./run.sh` in the updated checkout. To package without launching, use `./run.sh --dmg` or `./run.sh --package` for a ZIP. Both write to `.build/`. See [Build and publish](#build-and-publish) for publishing a new Homebrew version.
 
-## Architecture and tests
-
-| Component | Responsibility |
-| --- | --- |
-| Sources/RuleCore/Engine.swift | Shared first-match planner, immutable previews and metadata checks |
-| Conditions.swift, RenameTemplate.swift, RuleSample.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
-| UndoSafety.swift | Verified move receipts, exclusive moves, reversal and interruption recovery |
-| FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift, TimeEvaluation.swift | Native FSEvents, settling, time-based reevaluation, ranking and catch-up |
-| Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
-| Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
-| Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
-| Workspace.swift | Main-actor ownership of the store and UI, serialized work, off-main planning and file operations |
-| Packaging | App metadata, original icon and its SwiftUI source |
-
-Run from the repository root.
-
-```sh
-swift test
-./test-ui.sh
-```
-
-The first command runs Swift Testing and XCTest, including real FSEvents, filesystem moves and SQLite reopen checks. The UI command builds a debug executable and briefly focuses a real window on an unlocked Mac. It sends AppKit events to its own window, verifies editor dismissal, command search, preview, selected move, persisted log, settings, text versus file undo, both auto-move modes, a separate destination, template renaming, batch undo and pause. The debug-only harness uses throwaway folders, a separate test database and a process-local key. It skips the real global shortcut, login registration and the network. Keep the test window focused. No account or permissions setup is required. For a real-window check while a 10,000-entry folder is watched, run **TEST_LARGE_FOLDER=1 ./test-ui.sh**. The core benchmark also creates 10,000 temporary entries, reports timing and peak process memory, verifies 512 moves and 12 blocked conflicts, and cleans up its fixtures.
-
-Trash tests use a temporary stand-in by default. To also exercise the actual macOS Trash, run **TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip**. It creates one uniquely named disposable file, moves it to Trash and invokes the normal Undo path. It never lists or clears Trash.
-
 ## Build and publish
 
 `./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the signature, compares the binary and property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
@@ -128,6 +103,6 @@ gh release create "v$version" --verify-tag --title "Folder Rules $version" --gen
   "Releases/$image" "Releases/$image.sha256"
 ```
 
-After publishing, download the public DMG and verify it against the staged copy. Update the direct download URL, version, filename, size, system requirements and signing guidance in [README.md](README.md). Update the checksum example here. The button links to a specific release because the asset name includes the version.
+After publishing, download the public DMG and verify it against the staged copy. Update the direct download links, release details and signing guidance in the [README](README.md#installation) and [user guide](GUIDE.md#installation). Update the checksum example here. The links target a specific release because the asset name includes the version.
 
 For an identified-developer release, arrange a Developer ID Application certificate and Apple notarization credentials. Follow Apple's [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) workflows. Sign the hardened app and disk image, notarize and staple the final image, and then generate checksums and the cask from those final bytes. The current scripts produce personal ad-hoc builds only.

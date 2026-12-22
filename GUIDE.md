@@ -1,6 +1,44 @@
 # Using Folder Rules
 
-[Install the app](README.md#installation) · [Try one file](README.md#try-it-with-one-pdf) · [Shortcuts](#keyboard-shortcuts) · [Templates](#make-one-folder-self-cleaning) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
+[About Folder Rules](README.md) · [Try one PDF](#try-it-with-one-pdf) · [Templates](#make-one-folder-self-cleaning) · [Shortcuts](#keyboard-shortcuts) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
+
+## Installation
+
+Check **Apple menu → About This Mac**. You’ll need an [Apple chip](https://support.apple.com/en-us/116943) (such as Apple M1) and **macOS 14 or later**. Intel Macs can’t run this download.
+
+[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg)
+
+Apple hasn’t notarized version 1.2.1. You may see a [warning when you first open it](#if-your-mac-blocks-folder-rules).
+
+1. In **Downloads**, double-click `FolderRules-1.2.1-arm64.dmg`.
+2. In the window that opens, drag **Folder Rules** onto **Applications**.
+3. In Finder, open **Applications** and double-click **Folder Rules**.
+
+Closing the window leaves the app running. To reopen it or quit, click the folder with a gear in the menu bar at the top of your screen.
+
+### If your Mac blocks Folder Rules
+
+If macOS can’t verify Folder Rules, [check what the warning means](https://support.apple.com/en-us/102445). **Don’t open the app** if you’re unsure or if your Mac says it’s damaged or harmful.
+
+If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Folder Rules.
+
+## Try it with one PDF
+
+1. Make a folder called **Practice** on your Desktop. Put a **copy** of any PDF inside. Rename the copy **Invoice**, keeping the `.pdf` extension.
+2. In Folder Rules, click **Choose Folder…**, select **Practice** and click **Add Folder**.
+3. Click **File invoices**. Leave **After saving** set to **Keep auto-move off** and click **Save Rule**.
+4. Click **Preview Matches**. You’ll see that **Invoice.pdf** will go into a new **Invoices** folder inside **Practice**. Nothing has moved yet.
+5. Click **Move 1 Selected**. **Activity** opens. Click **Undo** beside the file to put it back.
+
+## Organize your Downloads
+
+Click **+** next to **Folders** and add **Downloads**. If macOS asks for access, Folder Rules needs it to find and move matching files. Choose **File invoices** or try **Archive screenshots** for screenshots over a week old. Click **Save Rule**, then **Preview Matches**.
+
+Uncheck anything you want to leave in place. Click the green **Move** button to move just the checked files. [See an example preview](README.md#what-moves-and-why)
+
+To sort future downloads automatically, choose **Start Auto-Move → Auto-Move New Files Only**. This leaves existing files alone. You can stop at any time with **Auto · New Files → Pause Automatic Moves**.
+
+Folder Rules works offline without an account. It checks file names, sizes and dates without reading the contents of your documents. [More about privacy and permissions](#permissions-and-local-storage)
 
 ## Choose a folder
 

@@ -1,63 +1,115 @@
-<h1 align="center">
-  <img src="docs/images/folder-rules.png" alt="" width="88"><br>
-  Folder Rules
-</h1>
+<img src="docs/images/folder-rules.png" align="right" width="92" alt="">
 
-<p align="center">
-  Automatically sort invoices, screenshots and installers into folders on your Mac.<br>
-  Preview where each file will go and undo recent moves.
-</p>
+# Folder Rules
 
-<p align="center">
-  <a href="https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg"><img src="docs/images/download.svg" alt="Download Folder Rules for Mac" width="226"></a><br>
-  1.2.1 · 2.1 MB · Apple silicon · macOS 14+
-</p>
+Folder Rules is a macOS menu bar app for organizing files automatically. It can file invoices as they arrive in Downloads, archive screenshots after a week or keep the newest 20 files in a folder. You can preview every move before turning on automation.
 
-> **Your Mac may block this download.** Apple hasn’t notarized this version. [What to do if you see a warning](#if-your-mac-blocks-folder-rules)
+[User guide](GUIDE.md) · [Compare with Hazel 6](HAZEL-6.md) · [Build and test](#build-and-test) · [Releases](https://github.com/tobiolutimehin/FolderRules/releases) · [Issues](https://github.com/tobiolutimehin/FolderRules/issues)
 
 ## Installation
 
-Check **Apple menu → About This Mac**. You’ll need an [Apple chip](https://support.apple.com/en-us/116943) (such as Apple M1) and **macOS 14 or later**. Intel Macs can’t run this download.
+**[Download Folder Rules 1.2.1 for Mac](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg)** · 2.1 MB · Apple silicon · macOS 14 or later
 
-1. [Download Folder Rules](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg). In **Downloads**, double-click `FolderRules-1.2.1-arm64.dmg`.
-2. In the window that opens, drag **Folder Rules** onto **Applications**.
-3. In Finder, open **Applications** and double-click **Folder Rules**.
+Open the downloaded `.dmg`, drag **Folder Rules** into **Applications**, then open it from there.
 
-Closing the window leaves the app running. To reopen it or quit, click the folder with a gear in the menu bar at the top of your screen.
+[Step-by-step setup](GUIDE.md#installation) · [Updating an existing copy](DISTRIBUTION.md#before-you-update) · [Verify the download](DISTRIBUTION.md#verify-the-download)
 
-### If your Mac blocks Folder Rules
+> Apple hasn’t notarized this release, so macOS may block it on first launch. [What to do if you see a warning](GUIDE.md#if-your-mac-blocks-folder-rules)
 
-If macOS can’t verify Folder Rules, [check what the warning means](https://support.apple.com/en-us/102445). **Don’t open the app** if you’re unsure or if your Mac says it’s damaged or harmful.
+<details>
+<summary>Install with Homebrew</summary>
 
-If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Folder Rules.
+```sh
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew install --cask tobiolutimehin/folderrules/folder-rules
+```
 
-## Try it with one PDF
+Homebrew installs the same build. [Update or remove the cask](DISTRIBUTION.md#homebrew)
 
-1. Make a folder called **Practice** on your Desktop. Put a **copy** of any PDF inside. Rename the copy **Invoice**, keeping the `.pdf` extension.
-2. In Folder Rules, click **Choose Folder…**, select **Practice** and click **Add Folder**.
-3. Click **File invoices**. Leave **After saving** set to **Keep auto-move off** and click **Save Rule**.
-4. Click **Preview Matches**. You’ll see that **Invoice.pdf** will go into a new **Invoices** folder inside **Practice**. Nothing has moved yet.
-5. Click **Move 1 Selected**. **Activity** opens. Click **Undo** beside the file to put it back.
+</details>
 
-## Organize your Downloads
+## What moves and why
 
-Click **+** next to **Folders** and add **Downloads**. If macOS asks for access, Folder Rules needs it to find and move matching files. Choose **File invoices** or try **Archive screenshots** for screenshots over a week old. Click **Save Rule**, then **Preview Matches**.
-
-Uncheck anything you want to leave in place. Click the green **Move** button to move just the checked files. In this example, `Studio Invoice.pdf` stays in Downloads.
+In this Downloads folder, four of six files match a rule. Only three will move.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
   <img src="docs/images/preview.png" alt="Preview of Downloads with three moves selected. Studio Invoice.pdf is unchecked and will stay in Downloads.">
 </picture>
 
-To sort future downloads automatically, choose **Start Auto-Move → Auto-Move New Files Only**. This leaves existing files alone. You can stop at any time with **Auto · New Files → Pause Automatic Moves**.
+The **File invoices** rule matches both PDFs shown because their names contain “invoice”. Clicking **Move 3 Selected** sends `Invoice.pdf` to `Invoices/` and leaves the unchecked `Studio Invoice.pdf` in Downloads. Open **Unmatched** to see why the other two files were skipped.
 
-Folder Rules works offline without an account. It checks file names, sizes and dates without reading the contents of your documents. [More about privacy and permissions](GUIDE.md#permissions-and-local-storage)
+[Try it with one PDF](GUIDE.md#try-it-with-one-pdf) or [explore all six templates](GUIDE.md#make-one-folder-self-cleaning).
 
-## Help and updates
+## How rules run
 
-- [Using Folder Rules](GUIDE.md) · [Undo a move](GUIDE.md#undo-a-move) · [Back up your rules](GUIDE.md#backup-and-restore) · [Uninstall](GUIDE.md#uninstall)
-- [Update the app](DISTRIBUTION.md#before-you-update) · [Verify the download](DISTRIBUTION.md#verify-the-download) · [Homebrew](DISTRIBUTION.md#homebrew) · [Build from source](DISTRIBUTION.md#build-from-source)
-- [Compare with Hazel 6](HAZEL-6.md) · [Report a problem](https://github.com/tobiolutimehin/FolderRules/issues) · [Release notes](https://github.com/tobiolutimehin/FolderRules/releases/latest)
+Each folder starts paused. A rule can match files by name, extension, kind, size or time since the last edit. It can move a file, rename it during the move, send it to Trash or protect it from later rules.
+
+**The first enabled match wins.** Put **Protect marked files** above **File invoices** and `Keep-Invoice.pdf` stays in place. Reverse the order and it goes into `Invoices/`.
+
+| Action | What happens |
+| --- | --- |
+| Preview Matches | Review destinations and conflicts without changing files. Click Move to apply the selection. |
+| Auto-Move New Files Only | Process new arrivals. Files already in the folder stay put. |
+| Auto-Move Existing & New Files | Check existing files and new arrivals. Files can qualify later as they age. |
+
+Closing the window keeps automatic moves running. Use **Pause Automatic Moves** for one folder. Click the folder icon in the menu bar to reopen the window or quit the app.
+
+## File safety and privacy
+
+- **Rules only check files directly inside folders you add.** They skip subfolders and symbolic links. Moves stay on the same volume and never overwrite existing files.
+- **Activity keeps the last 500 attempts across all folders.** You can [undo a move or batch](GUIDE.md#undo-a-move) while the files are unchanged and their original names are available.
+- **Automatic moves to Trash require approval** when you turn them on. Folder Rules never empties the Trash. Once it’s emptied, the app can’t restore those files.
+- **Rules work offline.** They use filenames and metadata without reading file contents. There’s no account or telemetry. [Optional update checks](GUIDE.md#update-checks) contact GitHub without sending folder data.
+
+## Build and test
+
+Use Xcode 16 or later with Swift 6 and the macOS SDK. The project has no external package dependencies. Run this from the repository root to build, sign locally and open **Folder Rules.app**.
+
+```sh
+./run.sh
+```
+
+Run the tests on an unlocked Mac. The UI suite briefly takes focus.
+
+```sh
+swift test
+./test-ui.sh
+```
+
+The app uses SwiftUI and AppKit. [RuleCore](Sources/RuleCore) handles matching, file operations, undo and storage. [FolderRules](Sources/FolderRules) connects those operations to the menu bar, editor and preview.
+
+<details>
+<summary>Source layout</summary>
+
+| Component | Responsibility |
+| --- | --- |
+| Sources/RuleCore/Engine.swift | Shared first-match planner, immutable previews and metadata checks |
+| Conditions.swift, RenameTemplate.swift, RuleSample.swift | Filename and metadata matching, safe substitutions and cancellable editor samples |
+| UndoSafety.swift | Verified move receipts, exclusive moves, reversal and interruption recovery |
+| FileWatcher.swift, Watcher.swift, FileFingerprint.swift, WatchBaseline.swift, TimeEvaluation.swift | Native FSEvents, settling, time-based reevaluation, ranking and catch-up |
+| Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
+| Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
+| Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
+| Workspace.swift | Main-actor ownership of the store and UI, serialized work, off-main planning and file operations |
+| Packaging | App metadata, original icon and its SwiftUI source |
+
+</details>
+
+<details>
+<summary>Test coverage and optional filesystem checks</summary>
+
+`swift test` runs Swift Testing and XCTest against real FSEvents, filesystem moves and SQLite reopen checks. The benchmark creates 10,000 temporary entries, measures timing and peak process memory, checks 512 moves and 12 blocked conflicts, then cleans up.
+
+`./test-ui.sh` sends AppKit events to its own debug window. Keep that window focused. It covers command search, editing, preview, selected moves, renaming, persisted activity, settings, undo, both automatic modes and pause. It uses temporary folders, a separate database and a process-local key. It skips global shortcut registration, login registration and the network.
+
+- To exercise the UI while watching 10,000 entries, run `TEST_LARGE_FOLDER=1 ./test-ui.sh`.
+- Trash tests use a temporary stand-in by default. To move one disposable file to the real macOS Trash and restore it through Undo, run `TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip`. The test never lists or clears Trash.
+
+</details>
+
+[Build options](DISTRIBUTION.md#build-from-source) · [Package a release](DISTRIBUTION.md#build-and-publish)
+
+## License
 
 Folder Rules is distributed under [GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/FolderRules/tags).
