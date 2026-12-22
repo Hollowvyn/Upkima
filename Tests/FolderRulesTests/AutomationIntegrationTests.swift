@@ -165,7 +165,11 @@ struct AutomationIntegrationTests {
         var a = try watch(inbox)
         a.includeExisting = true
         let b = try watch(other)
-        for index in 0..<10_001 { try Data().write(to: inbox.appending(component: "\(index).txt")) }
+        try await Task.detached {
+            for index in 0..<10_001 {
+                try Data().write(to: inbox.appending(component: "\(index).txt"))
+            }
+        }.value
         let session = try await open(root, folders: [a, b])
         defer { session.runtime?.shutdown() }
         try await waitFor { session.issues[a.id] != nil }
