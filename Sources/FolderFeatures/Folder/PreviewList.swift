@@ -10,7 +10,10 @@ struct PreviewList: View {
         VStack(alignment: .leading, spacing: 0) {
             if let review, !review.unmatched.isEmpty {
                 HStack {
-                    Picker("Preview results", selection: Binding(get: { review.showUnmatched }, set: review.displayUnmatched)) {
+                    Picker("Preview results", selection: Binding(
+                        get: { review.showUnmatched },
+                        set: { review.displayUnmatched($0) }
+                    )) {
                         Text("Matches (\(review.plans.count))").tag(false)
                         Text("Unmatched (\(review.unmatched.count))").tag(true)
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()

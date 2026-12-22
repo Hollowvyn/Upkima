@@ -35,7 +35,8 @@ private struct GeneralSettings: View {
     let model: AppSession
 
     private var launchAtLogin: Binding<Bool> {
-        Binding(get: { model.login == .enabled || model.login == .requiresApproval }, set: model.setLogin)
+        Binding(get: { model.login == .enabled || model.login == .requiresApproval },
+                set: { model.setLogin($0) })
     }
 
     var body: some View {
@@ -66,7 +67,7 @@ private struct UpdateSettings: View {
             Text("Folder Rules updates").font(.headline)
             HStack {
                 Toggle("Check for Folder Rules updates at launch", isOn:
-                        Binding(get: { model.config.checkUpdates }, set: model.setUpdates))
+                        Binding(get: { model.config.checkUpdates }, set: { model.setUpdates($0) }))
                     .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
                 Spacer()
                 if updates.isChecking { ProgressView().controlSize(.small) }

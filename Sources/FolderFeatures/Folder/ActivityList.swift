@@ -27,7 +27,8 @@ private struct ActivityHistory: View {
 
     var body: some View {
         let entries = model.activityModel.filter.results(in: activity, now: today)
-        ActivityToolbar(activity: activity, undoCount: undoCount, undoLast: { model.send(.undoLast) }, filter: Binding(get: { model.activityModel.filter }, set: model.activityModel.setFilter))
+        let filter = Binding(get: { model.activityModel.filter }, set: { model.activityModel.setFilter($0) })
+        ActivityToolbar(activity: activity, undoCount: undoCount, undoLast: { model.send(.undoLast) }, filter: filter)
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in today = .now }
         if entries.isEmpty {
             EmptyPane(symbol: "magnifyingglass", title: "No matching activity", message: "Try a different file name or filter.") {

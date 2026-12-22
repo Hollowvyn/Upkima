@@ -26,7 +26,10 @@ private struct CommandSearch: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search commands, rules and folders", text: Binding(get: { model.search }, set: model.searchCommands))
+            TextField("Search commands, rules and folders", text: Binding(
+                get: { model.search },
+                set: { model.searchCommands($0) }
+            ))
                 .textFieldStyle(.plain).font(.system(size: 17)).focused($focused)
                 .accessibilityIdentifier("command-search")
             KeyHint("esc")
