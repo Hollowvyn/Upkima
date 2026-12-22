@@ -1,6 +1,6 @@
-# Folder Rules 1.2 compared with Hazel 6
+# Upkima 1.2 compared with Hazel 6
 
-Use **Folder Rules** for the files immediately inside a selected folder. It can file new downloads, keep the newest matching files, archive older ones or move them to macOS Trash. Keep a separate workflow for anything that needs to read documents, descend into a folder tree, apply Finder tags or run a sequence of actions.
+Use **Upkima** for the files immediately inside a selected folder. It can file new downloads, keep the newest matching files, archive older ones or move them to macOS Trash. Keep a separate workflow for anything that needs to read documents, descend into a folder tree, apply Finder tags or run a sequence of actions.
 
 ## A cleanup rule you can try
 
@@ -12,11 +12,11 @@ Choose **Auto-Move Existing & New Files** only after reviewing every enabled rul
 
 ## Feature comparison
 
-The links in the Hazel column go to Noodlesoft's documentation. The Folder Rules column describes the shipped build. Linked issues track gaps.
+The links in the Hazel column go to Noodlesoft's documentation. The Upkima column describes the shipped build. Linked issues track gaps.
 
-| Workflow | Folder Rules 1.2 | Hazel 6 |
+| Workflow | Upkima 1.2 | Hazel 6 |
 | --- | --- | --- |
-| Watch folders | Pause per folder, start with new arrivals or include existing files. Watch visible regular files one level deep. [Recursive processing](https://github.com/tobiolutimehin/FolderRules/issues/30) is open. | Watches chosen folders and can descend into subfolders using a [folder contents action](https://www.noodlesoft.com/manual/hazel/attributes-actions/action-reference/). |
+| Watch folders | Pause per folder, start with new arrivals or include existing files. Watch visible regular files one level deep. [Recursive processing](https://github.com/tobiolutimehin/Upkima/issues/30) is open. | Watches chosen folders and can descend into subfolders using a [folder contents action](https://www.noodlesoft.com/manual/hazel/attributes-actions/action-reference/). |
 | Choose files | Combine extensions, filename comparisons, kind inferred from extension, size and modification age. All specified tests must pass. | [Attributes](https://www.noodlesoft.com/manual/hazel/attributes-actions/attribute-reference/) also include tags, where a download came from, text patterns and custom values. |
 | Age and retention | Checks modification age about once a minute while running. Keep the newest 1–10,000 matching files by modification date. | Can use [date added, created, modified, last opened, last matched and current time](https://www.noodlesoft.com/manual/hazel/attributes-actions/attribute-reference/). Date added is useful for time spent in a particular folder. |
 | Exceptions and priority | Protect stops later rules for that file. Otherwise the first enabled match wins. | [Ignore and Continue matching rules](https://www.noodlesoft.com/manual/hazel/attributes-actions/action-reference/) give separate controls over stopping and continuing. |
@@ -31,6 +31,6 @@ The links in the Hazel column go to Noodlesoft's documentation. The Folder Rules
 
 ## Operating limits
 
-Folder Rules is a personal, ad-hoc signed build. The tests exercise local moves, recovery, the keyboard workflow and a 10,000-entry folder. They do not establish equivalent reliability across OS versions, file providers or removable drives. There is no commercial support agreement. Optional update checks announce new releases on GitHub. [Homebrew installations](DISTRIBUTION.md#update-with-homebrew) support **Update & Restart** in Settings from version 1.3.0 onward.
+Upkima is a personal, ad-hoc signed build. The tests exercise local moves, recovery, the keyboard workflow and a 10,000-entry folder. They do not establish equivalent reliability across OS versions, file providers or removable drives. There is no commercial support agreement. Optional update checks announce new releases on GitHub. [Homebrew installations](DISTRIBUTION.md#update-with-homebrew) support **Update & Restart** in Settings from version 1.3.0 onward.
 
-The [issue tracker](https://github.com/tobiolutimehin/FolderRules/issues) shows remaining work and completed issues. Examples include [nested conditions](https://github.com/tobiolutimehin/FolderRules/issues/12), [date options](https://github.com/tobiolutimehin/FolderRules/issues/15), [ordered actions](https://github.com/tobiolutimehin/FolderRules/issues/27) and [Finder integration](https://github.com/tobiolutimehin/FolderRules/issues/35). Cloud accounts, cross-device sync, arbitrary scripts and an extension marketplace are deliberately outside this project.
+The [issue tracker](https://github.com/tobiolutimehin/Upkima/issues) shows remaining work and completed issues. Examples include [nested conditions](https://github.com/tobiolutimehin/Upkima/issues/12), [date options](https://github.com/tobiolutimehin/Upkima/issues/15), [ordered actions](https://github.com/tobiolutimehin/Upkima/issues/27) and [Finder integration](https://github.com/tobiolutimehin/Upkima/issues/35). Cloud accounts, cross-device sync, arbitrary scripts and an extension marketplace are deliberately outside this project.

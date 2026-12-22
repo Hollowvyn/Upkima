@@ -9,7 +9,7 @@ import Testing
     private final class Fixture {
         let manager = FileManager.default
         let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        let file = "FolderRules-probe-\(UUID()).txt"
+        let file = "Upkima-probe-\(UUID()).txt"
         let bytes = Data("Temporary self-cleaning test".utf8)
         var inbox: URL { root.appending(component: "Inbox") }
         var bin: URL { root.appending(component: "SimulatedTrash") }

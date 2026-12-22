@@ -55,7 +55,7 @@ package struct AppDiscovery: Sendable {
         _ app: AppBundle, duplicate: Bool, links: [CaskLink], releases: [String: CaskRelease]
     ) -> InstalledApp {
         if app.id == "local.FolderRules.app" {
-            return app.row(.selfUpdate, "Use Check for Updates in Folder Rules.")
+            return app.row(.selfUpdate, "Use Check for Updates in Upkima.")
         }
         guard !app.id.isEmpty else { return app.row(.unknown, "The app identifier couldn’t be read.") }
         guard !duplicate else { return app.row(.review, "More than one copy has this app identifier.") }

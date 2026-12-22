@@ -140,7 +140,7 @@ extension Configuration {
                 throw RuleError("Choose a source outside macOS Trash.")
             }
             guard !protected(folder.path) else {
-                throw RuleError("Choose a folder outside the Folder Rules data directory.")
+                throw RuleError("Choose a folder outside the Upkima data directory.")
             }
             for rule in folder.rules where rule.enabled {
                 try Engine.validate(rule)
@@ -150,7 +150,7 @@ extension Configuration {
                     throw RuleError("For macOS Trash, select Move to Trash in the rule editor.")
                 }
                 guard !protected(target) else {
-                    throw RuleError("Choose a destination outside the Folder Rules data directory.")
+                    throw RuleError("Choose a destination outside the Upkima data directory.")
                 }
                 if folders.contains(where: { other in
                     canonical(other.path) == canonical(target) ||

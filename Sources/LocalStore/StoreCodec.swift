@@ -40,7 +40,7 @@ struct StoreCodec {
                               generation: UUID? = nil, ordinal: Int = 0, recordName: String? = nil) throws -> T {
         let plaintext = try unseal(record, kind: kind, generation: generation, ordinal: ordinal, recordName: recordName)
         do { return try JSONDecoder().decode(type, from: plaintext) }
-        catch { throw StorageError("A saved Folder Rules record has an unsupported format.") }
+        catch { throw StorageError("A saved Upkima record has an unsupported format.") }
     }
 
     private func associatedData(_ name: String, _ generation: UUID?, _ ordinal: Int) -> Data {

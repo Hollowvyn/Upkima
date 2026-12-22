@@ -42,7 +42,7 @@ extension AppDelegate {
             try files.createDirectory(at: inbox, withIntermediateDirectories: false)
             let original = inbox.appendingPathComponent("Invoice-042.pdf")
             let output = inbox.appendingPathComponent("Invoices/Filed-Invoice-042.pdf")
-            let bytes = Data("Folder Rules test fixture".utf8)
+            let bytes = Data("Upkima test fixture".utf8)
             try bytes.write(to: original)
             try bytes.write(to: inbox.appendingPathComponent("Unrelated.txt"))
             model.add(inbox)
@@ -147,7 +147,7 @@ extension AppDelegate {
             try await settle()
             guard model.destination == .settings else { throw TestFailure(message: "⌘, failed to open settings") }
             try snapshot("settings")
-            model.updates.status = "Folder Rules 1.3.0 is available."
+            model.updates.status = "Upkima 1.3.0 is available."
             model.updates.offer = .homebrew("1.3.0")
             try await settle()
             try snapshot("update-available")

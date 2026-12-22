@@ -1,11 +1,11 @@
 cask "folder-rules" do
-  version "2.0.0"
-  sha256 "28920bb1a4b41f224db6bdc91b987c22bf29efe1c9d18e173864173b613eafc3"
+  version "2.1.0"
+  sha256 "997c7e5cde0fb30fc34508d682060d6755eca33739ba71545dc34c0ad6384fe8"
 
-  url "file://#{__dir__}/../Releases/FolderRules-#{version}-arm64.dmg"
-  name "Folder Rules"
+  url "file://#{__dir__}/../Releases/Upkima-#{version}-arm64.dmg"
+  name "Upkima"
   desc "Preview, automate and undo local file organization"
-  homepage "https://github.com/tobiolutimehin/FolderRules"
+  homepage "https://github.com/tobiolutimehin/Upkima"
 
   depends_on arch: :arm64
   depends_on macos: :sonoma

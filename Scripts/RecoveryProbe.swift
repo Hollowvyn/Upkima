@@ -197,7 +197,7 @@ private struct RecoveryProbe {
             }
             let root = URL(filePath: args[3], directoryHint: .isDirectory).resolvingSymlinksInPath()
             guard root.lastPathComponent == scenario.rawValue,
-                  root.deletingLastPathComponent().lastPathComponent.hasPrefix("FolderRulesRestart.") else {
+                  root.deletingLastPathComponent().lastPathComponent.hasPrefix("UpkimaRestart.") else {
                 throw ProbeFailure(message: "Use a fresh synthetic fixture from Scripts/test-restart.sh.")
             }
             let fixture = try Fixture(root: root, creating: args[1] == "crash")

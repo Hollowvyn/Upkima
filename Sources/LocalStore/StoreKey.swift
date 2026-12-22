@@ -19,7 +19,7 @@ enum StoreKey {
 
     static func verifyFreshInstallation() throws {
         if try existing() != nil {
-            throw StorageError("The database is missing but its Keychain entry remains. Restore the saved Folder Rules data before continuing.")
+            throw StorageError("The database is missing but its Keychain entry remains. Restore the saved Upkima data before continuing.")
         }
     }
 
@@ -31,7 +31,7 @@ enum StoreKey {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecSuccess {
             guard let data = result as? Data, data.count == 32 else {
-                throw StorageError("Invalid Folder Rules database key. Restore your original Keychain entry.")
+                throw StorageError("Invalid Upkima database key. Restore your original Keychain entry.")
             }
             return SymmetricKey(data: data)
         }
@@ -42,7 +42,7 @@ enum StoreKey {
     static func local(createIfMissing: Bool) throws -> SymmetricKey {
         if let existing = try existing() { return existing }
         guard createIfMissing else {
-            throw StorageError("The database key is missing. Restore the original Folder Rules Keychain entry, then retry.")
+            throw StorageError("The database key is missing. Restore the original Upkima Keychain entry, then retry.")
         }
 
         let key = SymmetricKey(size: .bits256)
@@ -55,6 +55,6 @@ enum StoreKey {
     }
 
     private static func accessError(_ status: OSStatus) -> StorageError {
-        StorageError("Cannot access the Folder Rules database key (\(status)). Unlock your login Keychain and allow access, then retry.")
+        StorageError("Cannot access the Upkima database key (\(status)). Unlock your login Keychain and allow access, then retry.")
     }
 }

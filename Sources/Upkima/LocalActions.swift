@@ -56,7 +56,7 @@ extension AppSession {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
-        alert.informativeText = detail + "\n\nFolder Rules never empties Trash. Undo needs the original item to remain there. macOS or another app may empty it."
+        alert.informativeText = detail + "\n\nUpkima never empties Trash. Undo needs the original item to remain there. macOS or another app may empty it."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: action)
         return alert.runModal() == .alertSecondButtonReturn
@@ -64,12 +64,12 @@ extension AppSession {
 
     func chooseFolder() {
         guard !busy else { return }
-        let message = "Folder Rules needs access to check names and move matches to destinations you choose. Watching starts paused. File contents are never read."
+        let message = "Upkima needs access to check names and move matches to destinations you choose. Watching starts paused. File contents are never read."
         if let url = NSOpenPanel.chooseDirectory(prompt: "Add Folder", message: message) { add(url) }
     }
 
     func requestFileSettings() {
-        guard confirm("Review file access?", "If macOS denied access, allow Folder Rules to list and move files in the selected folder under Privacy & Security → Files & Folders. Then try again. Full Disk Access isn’t required.", "Open System Settings") else { return }
+        guard confirm("Review file access?", "If macOS denied access, allow Upkima to list and move files in the selected folder under Privacy & Security → Files & Folders. Then try again. Full Disk Access isn’t required.", "Open System Settings") else { return }
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"),
               NSWorkspace.shared.open(url) else {
             tell("Open Privacy & Security → Files & Folders in System Settings, then try again.", error: true)
@@ -89,7 +89,7 @@ extension AppSession {
     }
 
     func requestLoginSettings() {
-        if confirm("Allow launch at login?", "Allow Folder Rules under Login Items so it can watch your enabled folders after you sign in.", "Open System Settings") {
+        if confirm("Allow launch at login?", "Allow Upkima under Login Items so it can watch your enabled folders after you sign in.", "Open System Settings") {
             SMAppService.openSystemSettingsLoginItems()
         }
     }
@@ -106,7 +106,7 @@ extension AppSession {
     func export(diagnostics: Bool) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = diagnostics ? "Folder Rules Diagnostics.json" : "Folder Rules Backup.json"
+        panel.nameFieldStringValue = diagnostics ? "Upkima Diagnostics.json" : "Upkima Backup.json"
         panel.message = diagnostics
             ? "Includes versions, counts and service status only. No names, paths, file contents or activity entries."
             : "This plain JSON includes folder paths, rules and preferences. Save it somewhere private outside a watched folder."
@@ -133,7 +133,7 @@ extension AppSession {
         guard folder != nil else { tell("Choose a destination folder first.", error: true); return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        panel.message = "Select a Folder Rules backup. You’ll choose which rules to add to \(folder?.title ?? ""). Imported rules start off."
+        panel.message = "Select a Upkima backup. You’ll choose which rules to add to \(folder?.title ?? ""). Imported rules start off."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw Backup.Invalid.format }

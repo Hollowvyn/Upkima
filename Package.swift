@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "FolderRules",
+    name: "Upkima",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "FolderRules", targets: ["FolderRules"]),
-        .executable(name: "FolderRulesUpdater", targets: ["FolderRulesUpdater"])
+        .executable(name: "Upkima", targets: ["Upkima"]),
+        .executable(name: "UpkimaUpdater", targets: ["UpkimaUpdater"])
     ],
     targets: [
         .target(name: "RuleCore"),
@@ -19,19 +19,19 @@ let package = Package(
         .target(name: "AppUpdates"),
         .target(name: "MacAppUpdates", dependencies: ["AppUpdates", "HomebrewUpdate"]),
         .target(name: "AppUpdatesFeature", dependencies: ["AppUpdates", "SharedUI"]),
-        .executableTarget(name: "FolderRules", dependencies: [
+        .executableTarget(name: "Upkima", dependencies: [
             "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
             "FolderFeatures", "HomebrewUpdate", "AppUpdates", "MacAppUpdates", "AppUpdatesFeature"
         ]),
-        .executableTarget(name: "FolderRulesUpdater", dependencies: ["HomebrewUpdate"]),
+        .executableTarget(name: "UpkimaUpdater", dependencies: ["HomebrewUpdate"]),
         .testTarget(name: "HomebrewUpdateTests", dependencies: ["HomebrewUpdate"]),
         .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore"]),
         .testTarget(name: "MacFileSystemTests", dependencies: ["MacFileSystem", "RuleCore"]),
         .testTarget(name: "RuleApplicationTests", dependencies: ["RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"]),
         .testTarget(name: "AppUpdatesTests", dependencies: ["AppUpdates", "MacAppUpdates", "AppUpdatesFeature"]),
         .testTarget(name: "LocalStoreTests", dependencies: ["LocalStore", "RuleCore", "RuleApplication", "AppUpdates"]),
-        .testTarget(name: "FolderRulesTests", dependencies: [
-            "FolderRules", "RuleCore", "AppUpdatesFeature", "RuleApplication",
+        .testTarget(name: "UpkimaTests", dependencies: [
+            "Upkima", "RuleCore", "AppUpdatesFeature", "RuleApplication",
             "FolderFeatures", "MacFileSystem", "LocalStore"
         ])
     ],

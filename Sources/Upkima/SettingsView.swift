@@ -23,7 +23,7 @@ struct SettingsView: View {
                     UpdateSettings(model: model)
                     Divider()
                     LocalDataSettings(model: model)
-                    Text("Folder Rules \(Updates.version)   ·   GPLv3+")
+                    Text("Upkima \(Updates.version)   ·   GPLv3+")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 6).padding(.bottom, 20)
             }
@@ -64,9 +64,9 @@ private struct UpdateSettings: View {
     var body: some View {
         let updates = model.updates
         VStack(alignment: .leading, spacing: 9) {
-            Text("Folder Rules updates").font(.headline)
+            Text("Upkima updates").font(.headline)
             HStack {
-                Toggle("Check for Folder Rules updates at launch", isOn:
+                Toggle("Check for Upkima updates at launch", isOn:
                         Binding(get: { model.config.checkUpdates }, set: { model.setUpdates($0) }))
                     .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
                 Spacer()
@@ -87,8 +87,8 @@ private struct UpdateSettings: View {
                         Button("Update & Restart", action: model.updateAndRestart).buttonStyle(ActionStyle())
                             .disabled(model.appUpdates.isInstalling)
                         Text(model.appUpdates.isInstalling
-                             ? "Wait for app updates to finish before restarting Folder Rules."
-                             : "Folder Rules will quit while Homebrew installs the update, then reopen.")
+                             ? "Wait for app updates to finish before restarting Upkima."
+                             : "Upkima will quit while Homebrew installs the update, then reopen.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }

@@ -1,5 +1,5 @@
 <svg id="dark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 208" role="img" aria-labelledby="planner-title planner-desc">
-  <title id="planner-title">How Folder Rules plans a move</title>
+  <title id="planner-title">How Upkima plans a move</title>
   <desc id="planner-desc">Preview and Auto-Move both use Engine.scan, then the user confirms selected rows or the watcher verifies file snapshots before Move + log journals each move.</desc>
   <style>
     text { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; text-anchor: middle; fill: #142f2b; }

@@ -3,7 +3,7 @@ import FolderFeatures
 import MacFileSystem
 import RuleCore
 import Testing
-@testable import FolderRules
+@testable import Upkima
 
 @MainActor
 struct CommandsTests {

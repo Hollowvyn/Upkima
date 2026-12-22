@@ -1,63 +1,65 @@
-# Using Folder Rules
+# Using Upkima
 
-[About Folder Rules](README.md) · [Updates](#update-checks) · [Try one PDF](#try-it-with-one-pdf) · [Templates](#make-one-folder-self-cleaning) · [Shortcuts](#keyboard-shortcuts) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
+[About Upkima](README.md) · [Updates](#update-checks) · [Try one PDF](#try-it-with-one-pdf) · [Templates](#make-one-folder-self-cleaning) · [Shortcuts](#keyboard-shortcuts) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
 
 ## Installation
 
 Check **Apple menu → About This Mac**. You’ll need an [Apple chip](https://support.apple.com/en-us/116943) (such as Apple M1) and **macOS 14 or later**. Intel Macs can’t run this download.
 
-We recommend Homebrew for easy updates. If you don’t use Homebrew, [download the app directly](#install-without-homebrew). Both install the same app. Apple hasn’t notarized this version, so [macOS may block it on first launch](#if-your-mac-blocks-folder-rules).
+We recommend Homebrew for easy updates. If you don’t use Homebrew, [download the app directly](#install-without-homebrew). Both install the same app. Apple hasn’t notarized this version, so [macOS may block it on first launch](#if-your-mac-blocks-upkima).
 
 ### Install with Homebrew
 
 If you already installed the app by dragging it into Applications, follow the [switching instructions](DISTRIBUTION.md#switch-to-homebrew) first.
 
-Open **Terminal** and run these two commands. The first adds this project as a source of software for [Homebrew](https://brew.sh/). The second installs Folder Rules.
+Open **Terminal** and run these two commands. The first adds this project as a source of software for [Homebrew](https://brew.sh/). The second installs Upkima.
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/Upkima.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
-When the installation finishes, open **Applications → Folder Rules**. [Try your first rule](#try-it-with-one-pdf) or [learn how to update](DISTRIBUTION.md#update-with-homebrew).
+When the installation finishes, open **Folder Rules.app** in Applications. The window and menu bar call it **Upkima**. [Try your first rule](#try-it-with-one-pdf) or [learn how to update](DISTRIBUTION.md#update-with-homebrew).
 
 ### Install without Homebrew
 
-[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v2.0.0/FolderRules-2.0.0-arm64.dmg)
+[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg)
 
-1. In **Downloads**, double-click `FolderRules-2.0.0-arm64.dmg`.
-2. In the window that opens, drag **Folder Rules** onto **Applications**.
-3. In Finder, open **Applications** and double-click **Folder Rules**.
+1. In **Downloads**, double-click `Upkima-2.1.0-arm64.dmg`.
+2. In the window that opens, drag **Folder Rules.app** onto **Applications**.
+3. In Finder, open **Applications** and double-click **Folder Rules.app** to open Upkima.
 
-### If your Mac blocks Folder Rules
+<a id="if-your-mac-blocks-folder-rules"></a>
 
-If macOS can’t verify Folder Rules, [check what the warning means](https://support.apple.com/en-us/102445). **Don’t open the app** if you’re unsure or if your Mac says it’s damaged or harmful.
+### If your Mac blocks Upkima
 
-If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Folder Rules.
+If macOS can’t verify Upkima, [check what the warning means](https://support.apple.com/en-us/102445). **Don’t open the app** if you’re unsure or if your Mac says it’s damaged or harmful.
+
+If you trust the source and are sure the app hasn’t been altered, go to **System Settings → Privacy & Security** after trying to open it. Look for **Open Anyway** next to Upkima. macOS may show the older name, Folder Rules.
 
 ## Try it with one PDF
 
 Closing the window leaves the app running. To reopen it or quit, click the folder with a gear in the menu bar at the top of your screen.
 
 1. Make a folder called **Practice** on your Desktop. Put a **copy** of any PDF inside. Rename the copy **Invoice**, keeping the `.pdf` extension.
-2. In Folder Rules, click **Choose Folder…**, select **Practice** and click **Add Folder**.
+2. In Upkima, click **Choose Folder…**, select **Practice** and click **Add Folder**.
 3. Click **File invoices**. Leave **After saving** set to **Keep auto-move off** and click **Save Rule**.
 4. Click **Preview Matches**. You’ll see that **Invoice.pdf** will go into a new **Invoices** folder inside **Practice**. Nothing has moved yet.
 5. Click **Move 1 Selected**. **Activity** opens. Click **Undo** beside the file to put it back.
 
 ## Organize your Downloads
 
-Click **+** next to **Folders** and add **Downloads**. If macOS asks for access, Folder Rules needs it to find and move matching files. Choose **File invoices** or try **Archive screenshots** for screenshots over a week old. Click **Save Rule**, then **Preview Matches**.
+Click **+** next to **Folders** and add **Downloads**. If macOS asks for access, Upkima needs it to find and move matching files. Choose **File invoices** or try **Archive screenshots** for screenshots over a week old. Click **Save Rule**, then **Preview Matches**.
 
 Uncheck anything you want to leave in place. Click the green **Move** button to move just the checked files. [See an example preview](README.md#what-moves-and-why)
 
 To sort future downloads automatically, choose **Start Auto-Move → Auto-Move New Files Only**. This leaves existing files alone. You can stop at any time with **Auto · New Files → Pause Automatic Moves**.
 
-Folder Rules works offline without an account. It checks file names, sizes and dates without reading the contents of your documents. [More about privacy and permissions](#permissions-and-local-storage)
+Upkima works offline without an account. It checks file names, sizes and dates without reading the contents of your documents. [More about privacy and permissions](#permissions-and-local-storage)
 
 ## Choose a folder
 
-Click the folder with a gear in the Mac menu bar and choose **Open Folder Rules**. Click **Choose Folder…** or **+** next to **Folders**. Select the folder and click **Add Folder**. Each folder starts paused and has its own rules.
+Click the folder with a gear in the Mac menu bar and choose **Open Upkima**. Click **Choose Folder…** or **+** next to **Folders**. Select the folder and click **Add Folder**. Each folder starts paused and has its own rules.
 
 - **Start with a template.** Click a [template](#make-one-folder-self-cleaning) to see the conditions and destination. Keep **After saving** set to **Keep auto-move off** to review the results first.
 - **Create your own rule.** Click **New Rule**. The first blank rule suggests moving new arrivals automatically. Choose **Keep auto-move off** for a manual preview.
@@ -65,7 +67,7 @@ Click the folder with a gear in the Mac menu bar and choose **Open Folder Rules*
 
 Click **Preview Matches** to review the folder. Uncheck files you want to leave in place for this run. If the preview finds files but none match, click **See Why Files Didn’t Match**.
 
-**Can’t add a folder?** Two watched folders can’t be inside one another. For example, if you already added **Downloads/Practice**, remove it from Folder Rules before adding **Downloads**. Select **Practice**, open the **…** menu and choose **Remove Folder…**. This removes its rules and the ability to undo its moves. Your files stay where they are.
+**Can’t add a folder?** Two watched folders can’t be inside one another. For example, if you already added **Downloads/Practice**, remove it from Upkima before adding **Downloads**. Select **Practice**, open the **…** menu and choose **Remove Folder…**. This removes its rules and the ability to undo its moves. Your files stay where they are.
 
 ## Create a custom rule and try the shortcuts
 
@@ -127,7 +129,7 @@ A rule name is just a label. If a rule is named “File images” but its extens
 
 When you edit a rule, automatic moves for that folder wait at the next file boundary. Other folders keep working. Save checks waiting files against the saved rules. Cancel releases the hold under the previous rules, including any previously approved Trash rules.
 
-**New files only** takes a baseline on first activation or after an intentional pause. Files already present stay in place. A clean quit while watching saves a one-use checkpoint of up to 10,000 file identities per folder. On next launch, new or replaced files can catch up. An in-place edit of a preexisting file does not count as an arrival. After a crash, Folder Rules can resume saved automatic jobs when the original file and folder still match. Use Preview for other files added while closed or after checkpoint overflow. A manual batch stops at the interrupted file. Check Activity and start a new Preview or Undo for the rest. **Existing & new** also evaluates the initial contents. The mode is saved per folder. Upgrading does not enable backlog processing on an existing watch.
+**New files only** takes a baseline on first activation or after an intentional pause. Files already present stay in place. A clean quit while watching saves a one-use checkpoint of up to 10,000 file identities per folder. On next launch, new or replaced files can catch up. An in-place edit of a preexisting file does not count as an arrival. After a crash, Upkima can resume saved automatic jobs when the original file and folder still match. Use Preview for other files added while closed or after checkpoint overflow. A manual batch stops at the interrupted file. Check Activity and start a new Preview or Undo for the rest. **Existing & new** also evaluates the initial contents. The mode is saved per folder. Upgrading does not enable backlog processing on an existing watch.
 
 Only visible regular files directly inside a chosen folder are eligible. Symlinks, subfolders, system files, known placeholders, Finder busy copies and targets with common browser transfer sidecars are skipped. The watcher listens to FSEvents, checks again every minute and waits for stable metadata over at least 1.5 seconds. A stalled writer without a temporary filename or sidecar can appear complete. Manual Preview checks readiness without waiting for this interval. If a folder disappears or is replaced, correct its location or permissions and use **⌘O** to reselect it, review the rules and restart.
 
@@ -137,7 +139,7 @@ The engine verifies file identity, dates and size, pins directory descriptors an
 
 Select the folder where the file started and click **Activity**. Find the file and click **Undo** beside it. To reverse the most recent group of moves, click **Undo Last Batch**. The app restores the original names and locations. Any empty folders it created stay in place.
 
-**Why is Undo unavailable?** Folder Rules won’t replace another item or move a file that has changed, disappeared, been replaced or is busy. It also checks that the original folders are still the same. Resolve any conflict and retry from Activity. Restored files stay out of automatic processing across restarts and rule edits until moved manually or replaced. A manual preview can still refile them.
+**Why is Undo unavailable?** Upkima won’t replace another item or move a file that has changed, disappeared, been replaced or is busy. It also checks that the original folders are still the same. Resolve any conflict and retry from Activity. Restored files stay out of automatic processing across restarts and rule edits until moved manually or replaced. A manual preview can still refile them.
 
 Activity and undo cover the latest **500 attempts across all folders**. Older entries rotate out, including early entries in a larger batch. A batch can succeed partially and only the retained, reversible entries are offered. The button shows how many are available. Check individual errors in Activity. Clearing activity removes undo history. Entries from the first app version, removed folders and moves without verified result metadata cannot be undone. Keep independent backups of important files.
 
@@ -152,7 +154,7 @@ Activity and undo cover the latest **500 attempts across all folders**. Older en
 
 The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules never read file bodies. FSEvents triggers a rescan of immediate entries. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
 
-- **Database** — Back up all of `~/Library/Application Support/Folder Rules/` while the app is closed. Version 2.0 uses `FolderRules.sqlite` as a version marker and keeps the active local SwiftData store under `FolderRules.sqlite.stores/`. The first launch imports the older database, verifies the result, and retains an encrypted safety copy until a later verified launch or Clear Activity. Earlier releases cannot open the converted store. AES-GCM protects settings, pending work, checkpoints, exclusions, app inventory and Activity. Record types, order and sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
+- **Database** — Back up all of `~/Library/Application Support/Folder Rules/` while the app is closed. Version 2.0 and later use `FolderRules.sqlite` as a version marker and keeps the active local SwiftData store under `FolderRules.sqlite.stores/`. The first launch imports the older database, verifies the result, and retains an encrypted safety copy until a later verified launch or Clear Activity. Earlier releases cannot open the converted store. AES-GCM protects settings, pending work, checkpoints, exclusions, app inventory and Activity. Record types, order and sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
 - **Key** — generic password **Folder Rules database key**, service **local.FolderRules.storage**, account **database-key-v1**. The app uses the local login Keychain without enabling synchronization. The key is never written to the repository, configuration exports or diagnostics.
 - **Diagnostics** — **Settings → Export Diagnostics** writes JSON with OS and app versions, counts and service statuses. It excludes paths, names, error text, file contents and secrets. Nothing is sent automatically.
 
@@ -170,30 +172,30 @@ The sidebar count includes updates that need review. **Update Selected** counts 
 
 Click **Update Selected** to install the reviewed versions. If selected apps are open, approve which ones may quit and reopen. You can also skip them and use **Quit & Update** later. If an app stays open or the offered version changes, review its row for the next action.
 
-Checks run daily while Folder Rules is in the menu bar. Change the interval or enable notifications under **Settings → App Updates**. Use **Check Now** from the App Updates screen. After a missed check, Folder Rules catches up when the Mac wakes or the app opens. Failed checks keep the last result visible with a warning.
+Checks run daily while Upkima is in the menu bar. Change the interval or enable notifications under **Settings → App Updates**. Use **Check Now** from the App Updates screen. After a missed check, Upkima catches up when the Mac wakes or the app opens. Failed checks keep the last result visible with a warning.
 
-The check downloads Homebrew's public cask catalog and matches it to local app versions on your Mac. The catalog request includes no app inventory, paths or installed versions. Folder Rules stores the check schedule and results in its encrypted local database.
+The check downloads Homebrew's public cask catalog and matches it to local app versions on your Mac. The catalog request includes no app inventory, paths or installed versions. Upkima stores the check schedule and results in its encrypted local database.
 
 ## Update checks
 
-To update Folder Rules itself, open **Settings** and click **Check Now**. For reminders, turn on **Check for Folder Rules updates at launch**. It’s off by default. Turning it on checks immediately and each time the app opens.
+To update Upkima itself, open **Settings** and click **Check Now**. For reminders, turn on **Check for Upkima updates at launch**. It’s off by default. Turning it on checks immediately and each time the app opens.
 
 [Back up before updating](DISTRIBUTION.md#before-you-update), especially when moving from 1.x to 2.0.0.
 
 **When a new version is available**
 
-- **Homebrew, version 1.3.0 or later** — Click **Update & Restart**. Folder Rules saves your place, quits while Homebrew installs the update and reopens. Automatic moves pause while it’s closed. If you’re on 1.2.1 or earlier, [upgrade once to get the button](DISTRIBUTION.md#upgrading-from-121-or-earlier).
+- **Homebrew, version 1.3.0 or later** — Click **Update & Restart**. Upkima saves your place, quits while Homebrew installs the update and reopens. Automatic moves pause while it’s closed. If you’re on 1.2.1 or earlier, [upgrade once to get the button](DISTRIBUTION.md#upgrading-from-121-or-earlier).
 - **Disk image** — Click **View release**, then [replace the app in Finder](DISTRIBUTION.md#drag-and-drop-dmg).
 
-If you expected a button and see only **View release**, make sure you opened the copy Homebrew installed. [Troubleshoot Homebrew updates](DISTRIBUTION.md#update-with-homebrew). If your Mac blocks the updated app, [review the warning](#if-your-mac-blocks-folder-rules).
+If you expected a button and see only **View release**, make sure you opened the copy Homebrew installed. [Troubleshoot Homebrew updates](DISTRIBUTION.md#update-with-homebrew). If your Mac blocks the updated app, [review the warning](#if-your-mac-blocks-upkima).
 
-Starting with version 1.2.1, the app compares its version to the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest). It sends an HTTPS request to [GitHub’s release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives normal network request metadata. The app sends no credentials or folder data. Release tags use three numeric parts with an optional leading `v`. Source builds use the same channel. Development executables without version metadata show the latest release only.
+Starting with version 1.2.1, the app compares its version to the [latest Upkima release](https://github.com/tobiolutimehin/Upkima/releases/latest). It sends an HTTPS request to [GitHub’s release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives normal network request metadata. The app sends no credentials or folder data. Release tags use three numeric parts with an optional leading `v`. Source builds use the same channel. Development executables without version metadata show the latest release only.
 
 ## Uninstall
 
 If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#remove-the-homebrew-installation) for the app bundle and tap after completing step 1.
 
-1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Folder Rules from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
+1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Upkima from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
 2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
 3. Remove **~/Library/Application Support/Folder Rules/**, including SQLite sidecars. If present, remove **~/Library/Preferences/local.FolderRules.app.plist**, **~/Library/Caches/local.FolderRules.app/** and **~/Library/Saved Application State/local.FolderRules.app.savedState/**.
 4. In Keychain Access, find **Folder Rules database key** in the login keychain. Verify service **local.FolderRules.storage** and account **database-key-v1** before deleting it. Deleting this key makes remaining encrypted backups unreadable without a separately backed-up key.

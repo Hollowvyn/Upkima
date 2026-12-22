@@ -114,7 +114,7 @@ extension AppSession {
                 throw StorageError("This editor is no longer current. Reopen the rule.")
             }
         }, chooseDestination: {
-            let message = "Choose a folder on the same volume. Folder Rules needs access to move matches here and restore them on undo."
+            let message = "Choose a folder on the same volume. Upkima needs access to move matches here and restore them on undo."
             guard let url = NSOpenPanel.chooseDirectory(prompt: "Use Destination", message: message) else { return nil }
             return try Destination.selected(path: url.resolvedDirectoryPath())
         }, sample: { try await DraftPreview.load(folder: $0, rule: $1) })

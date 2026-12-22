@@ -20,11 +20,11 @@ PRODUCTION = {
     "AppUpdates": set(),
     "MacAppUpdates": {"AppUpdates", "HomebrewUpdate"},
     "AppUpdatesFeature": {"AppUpdates", "SharedUI"},
-    "FolderRules": {
+    "Upkima": {
         "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
         "FolderFeatures", "HomebrewUpdate", "AppUpdates", "MacAppUpdates", "AppUpdatesFeature",
     },
-    "FolderRulesUpdater": {"HomebrewUpdate"},
+    "UpkimaUpdater": {"HomebrewUpdate"},
 }
 TESTS = {
     "HomebrewUpdateTests": {"HomebrewUpdate"},
@@ -33,12 +33,12 @@ TESTS = {
     "RuleApplicationTests": {"RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"},
     "AppUpdatesTests": {"AppUpdates", "MacAppUpdates", "AppUpdatesFeature"},
     "LocalStoreTests": {"LocalStore", "RuleCore", "RuleApplication", "AppUpdates"},
-    "FolderRulesTests": {
-        "FolderRules", "RuleCore", "AppUpdatesFeature", "RuleApplication",
+    "UpkimaTests": {
+        "Upkima", "RuleCore", "AppUpdatesFeature", "RuleApplication",
         "FolderFeatures", "MacFileSystem", "LocalStore",
     },
 }
-EXECUTABLES = {"FolderRules", "FolderRulesUpdater"}
+EXECUTABLES = {"Upkima", "UpkimaUpdater"}
 
 # These targets implement policy or present state. Platform I/O lives in adapters or the app shell.
 SDK_IMPORTS = {
@@ -116,7 +116,7 @@ def check_manifest(manifest, errors):
         errors.append("Package.swift: expected the macOS 14 deployment target")
     products = {product["name"]: (product["type"], product["targets"]) for product in manifest["products"]}
     if products != {name: ({"executable": None}, [name]) for name in EXECUTABLES}:
-        errors.append("Package.swift: expected the FolderRules and FolderRulesUpdater executable products")
+        errors.append("Package.swift: expected the Upkima and UpkimaUpdater executable products")
 
 
 def check_sources(source_root, targets, errors):

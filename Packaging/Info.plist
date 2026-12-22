@@ -4,12 +4,12 @@
 <dict>
     <key>CFBundleIdentifier</key><string>local.FolderRules.app</string>
     <key>CFBundleExecutable</key><string>FolderRules</string>
-    <key>CFBundleName</key><string>Folder Rules</string>
-    <key>CFBundleDisplayName</key><string>Folder Rules</string>
-    <key>CFBundleIconFile</key><string>FolderRules.icns</string>
+    <key>CFBundleName</key><string>Upkima</string>
+    <key>CFBundleDisplayName</key><string>Upkima</string>
+    <key>CFBundleIconFile</key><string>Upkima.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>2.0.0</string>
-    <key>CFBundleVersion</key><string>7</string>
+    <key>CFBundleShortVersionString</key><string>2.1.0</string>
+    <key>CFBundleVersion</key><string>8</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

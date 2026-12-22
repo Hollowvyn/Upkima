@@ -3,7 +3,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 cd "$here/.."
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/FolderRulesRestart.XXXXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/UpkimaRestart.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 export CLANG_MODULE_CACHE_PATH="$scratch/module-cache"

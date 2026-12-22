@@ -66,7 +66,7 @@ struct StoreFiles {
         defer { try? handle.close() }
         guard let data = try handle.read(upToCount: 37), data.count == 36,
               let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else {
-            throw StorageError("The Folder Rules migration record is invalid.")
+            throw StorageError("The Upkima migration record is invalid.")
         }
         if id != active {
             let staged = generation(id)
@@ -74,7 +74,7 @@ struct StoreFiles {
             if lstat(staged.path, &info) == 0 {
                 try FileManager.default.removeItem(at: validate(id))
             } else if errno != ENOENT {
-                throw StorageError("Couldn’t access the incomplete Folder Rules migration.")
+                throw StorageError("Couldn’t access the incomplete Upkima migration.")
             }
         }
         try FileManager.default.removeItem(at: migration)
@@ -84,20 +84,20 @@ struct StoreFiles {
         guard try database.scalar("PRAGMA user_version") == Self.markerVersion else { return nil }
         let query = try SQLiteStatement(database.handle, "SELECT generation, phase, migration_session FROM folder_rules_cutover")
         guard try query.step(), let generation = try query.string(), let id = UUID(uuidString: generation) else {
-            throw StorageError("The Folder Rules migration marker is invalid.")
+            throw StorageError("The Upkima migration marker is invalid.")
         }
         let phase = try query.number(column: 1)
         let session = try query.string(column: 2)
-        guard try !query.step() else { throw StorageError("The Folder Rules migration marker is ambiguous.") }
+        guard try !query.step() else { throw StorageError("The Upkima migration marker is ambiguous.") }
         switch phase {
         case 0 where session == nil: return .installing(id)
         case 1:
             let migratedBy = session.flatMap(UUID.init(uuidString:))
             guard session == nil || migratedBy != nil else {
-                throw StorageError("The Folder Rules migration marker is invalid.")
+                throw StorageError("The Upkima migration marker is invalid.")
             }
             return .active(id, migratedBy: migratedBy)
-        default: throw StorageError("The Folder Rules migration marker is invalid.")
+        default: throw StorageError("The Upkima migration marker is invalid.")
         }
     }
 
@@ -106,7 +106,7 @@ struct StoreFiles {
         defer { try? FileManager.default.removeItem(at: temporary) }
         try makeMarker(marker, at: temporary)
         guard rename(temporary.path, legacy.path) == 0 else {
-            throw StorageError("Couldn’t activate the Folder Rules store. Check local storage and retry.")
+            throw StorageError("Couldn’t activate the Upkima store. Check local storage and retry.")
         }
     }
 
@@ -141,7 +141,7 @@ struct StoreFiles {
             }
             return FileIdentity(device: info.st_dev, inode: info.st_ino)
         }
-        guard errno == ENOENT else { throw StorageError("Couldn’t access the Folder Rules store.") }
+        guard errno == ENOENT else { throw StorageError("Couldn’t access the Upkima store.") }
         return nil
     }
 
@@ -164,11 +164,11 @@ final class StoreOwnership {
 
     init(_ url: URL) throws {
         let fd = open(url.path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR | O_NONBLOCK, 0o600)
-        guard fd >= 0 else { throw StorageError("Couldn’t reserve the Folder Rules store.") }
+        guard fd >= 0 else { throw StorageError("Couldn’t reserve the Upkima store.") }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
-            throw StorageError("Folder Rules data is open in another process. Quit the other copy and try again.")
+            throw StorageError("Upkima data is open in another process. Quit the other copy and try again.")
         }
         descriptor = fd
     }

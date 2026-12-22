@@ -47,7 +47,7 @@ package final class Store: RecordStore {
         }
         Self.queue.async(execute: job)
         job.wait()
-        guard let result = opening.result else { throw StorageError("Couldn’t open the Folder Rules store.") }
+        guard let result = opening.result else { throw StorageError("Couldn’t open the Upkima store.") }
         owner = try result.get()
     }
 
@@ -113,7 +113,7 @@ package final class Store: RecordStore {
             }
         }
         guard !FileManager.default.fileExists(atPath: files.generations.path) else {
-            throw StorageError("The Folder Rules migration marker is missing. Restore the saved data before continuing.")
+            throw StorageError("The Upkima migration marker is missing. Restore the saved data before continuing.")
         }
         try verifyFresh()
         let id = UUID()
@@ -130,7 +130,7 @@ package final class Store: RecordStore {
         try initializeIfNeeded(url: databaseURL, codec: codec, id: id, records: StoreRecords())
         let owner = try openActive(id, files: files, ownership: ownership, key: key)
         guard owner.database.records == StoreRecords() else {
-            throw StorageError("The incomplete Folder Rules installation contains unexpected data.")
+            throw StorageError("The incomplete Upkima installation contains unexpected data.")
         }
         try files.write(.active(id))
         return owner
@@ -152,7 +152,7 @@ package final class Store: RecordStore {
         // Resolve SQLite sidecars before replacing the legacy path with a separate SQLite marker.
         try legacy.execute("PRAGMA journal_mode = DELETE")
         for suffix in ["-wal", "-shm", "-journal"] where try StoreFiles.fileExists(URL(fileURLWithPath: files.legacy.path + suffix)) {
-            throw StorageError("Folder Rules could not close the old database. Quit any other copy and retry.")
+            throw StorageError("Upkima could not close the old database. Quit any other copy and retry.")
         }
         try legacy.execute("BEGIN IMMEDIATE")
         defer { try? legacy.execute("ROLLBACK") }
@@ -164,7 +164,7 @@ package final class Store: RecordStore {
         try initializeIfNeeded(url: directory.appendingPathComponent("Records.store"), codec: codec, id: id, records: snapshot)
         let owner = try openActive(id, files: files, ownership: ownership, key: key, migratedBy: session)
         guard owner.database.records == snapshot else {
-            throw StorageError("Couldn’t verify the migrated Folder Rules records. The original database was preserved.")
+            throw StorageError("Couldn’t verify the migrated Upkima records. The original database was preserved.")
         }
         try files.write(.active(id, migratedBy: session))
         complete = true
@@ -182,11 +182,11 @@ package final class Store: RecordStore {
         let directory = try files.validate(id)
         let url = directory.appendingPathComponent("Records.store")
         guard try StoreFiles.fileExists(url) else {
-            throw StorageError("The Folder Rules database is missing. Restore the saved data before continuing.")
+            throw StorageError("The Upkima database is missing. Restore the saved data before continuing.")
         }
         let database = try SwiftDataStore(url: url, generation: id, codec: StoreCodec(key: key))
         guard database.identity == id, let identity = try StoreFiles.fileIdentity(url) else {
-            throw StorageError("The Folder Rules database does not match its migration marker.")
+            throw StorageError("The Upkima database does not match its migration marker.")
         }
         let archive = migratedBy.map { _ in directory.appendingPathComponent("Legacy.sqlite") }
         return Owner(database: database, url: url, identity: identity, archive: archive,
@@ -220,7 +220,7 @@ package final class Store: RecordStore {
 
         func verifyActiveFile() throws {
             guard try StoreFiles.fileIdentity(url) == identity else {
-                throw StorageError("The Folder Rules database was removed or replaced. Restore the saved data before continuing.")
+                throw StorageError("The Upkima database was removed or replaced. Restore the saved data before continuing.")
             }
         }
 
