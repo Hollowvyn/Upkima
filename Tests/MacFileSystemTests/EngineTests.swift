@@ -1,8 +1,12 @@
 import Darwin
 import Foundation
+import MacFileSystem
+import RuleCore
 import Testing
-@testable import RuleCore
-@testable import MacFileSystem
+
+func applyPlan(_ plan: Plan) throws {
+    _ = try Engine.perform(Engine.prepare(plan))
+}
 
 private let invoices = Rule(name: "Invoices", extensions: ["pdf", "JPG"], contains: "invoice",
                             destination: "Accounts", prefix: "Filed - ")
@@ -44,11 +48,11 @@ struct EngineTests {
             #expect(!FileManager.default.fileExists(atPath: inbox.path + "/Accounts"))
             #expect(try Data(contentsOf: original) == contents)
 
-            try Engine.apply(plan)
+            try applyPlan(plan)
             #expect(!FileManager.default.fileExists(atPath: original.path))
             #expect(try Data(contentsOf: plan.destination) == contents)
             #expect(try Engine.preview(folder).map(\.ruleID) == [documents.id])
-            #expect(throws: (any Error).self) { try Engine.apply(plan) }
+            #expect(throws: (any Error).self) { try applyPlan(plan) }
         }
     }
 
@@ -91,10 +95,10 @@ struct EngineTests {
             try manager.createDirectory(at: before.destination.deletingLastPathComponent(),
                                         withIntermediateDirectories: false)
             try Data([2]).write(to: before.destination)
-            #expect(throws: (any Error).self) { try Engine.apply(before) }
+            #expect(throws: (any Error).self) { try applyPlan(before) }
             let blocked = try #require(Engine.preview(folder).first)
             #expect(blocked.blockedReason != nil)
-            #expect(throws: (any Error).self) { try Engine.apply(blocked) }
+            #expect(throws: (any Error).self) { try applyPlan(blocked) }
             #expect(try Data(contentsOf: before.source) == Data([1]))
             #expect(try Data(contentsOf: before.destination) == Data([2]))
         }
@@ -109,7 +113,7 @@ struct EngineTests {
                                         withIntermediateDirectories: false)
             try manager.createSymbolicLink(atPath: plan.destination.path, withDestinationPath: "missing")
             #expect(try Engine.preview(folder).first?.blockedReason != nil)
-            #expect(throws: (any Error).self) { try Engine.apply(plan) }
+            #expect(throws: (any Error).self) { try applyPlan(plan) }
             #expect(try manager.destinationOfSymbolicLink(atPath: plan.destination.path) == "missing")
             #expect(manager.fileExists(atPath: plan.source.path))
         }
@@ -129,7 +133,7 @@ struct EngineTests {
             let accepted = plans.filter { $0.blockedReason == nil }
             #expect(plans.count == 3)
             #expect(accepted.count == 2)
-            try accepted.forEach(Engine.apply)
+            try accepted.forEach(applyPlan)
             #expect(try Engine.preview(folder).first?.blockedReason != nil)
         }
     }
@@ -142,7 +146,7 @@ struct EngineTests {
             let before = try #require(Engine.preview(folder).first)
             try manager.createSymbolicLink(at: inbox.appending(component: invoices.destination),
                                            withDestinationURL: root)
-            #expect(throws: (any Error).self) { try Engine.apply(before) }
+            #expect(throws: (any Error).self) { try applyPlan(before) }
             #expect(try Engine.preview(folder).first?.blockedReason != nil)
             #expect(!manager.fileExists(atPath: root.appending(component: before.destination.lastPathComponent).path))
 
@@ -160,14 +164,14 @@ struct EngineTests {
             try Data([1]).write(to: source)
             let plan = try #require(Engine.preview(folder).first)
             try Data([1]).write(to: source, options: .atomic)
-            #expect(throws: (any Error).self) { try Engine.apply(plan) }
+            #expect(throws: (any Error).self) { try applyPlan(plan) }
 
             let destination = plan.destination.deletingLastPathComponent()
             try manager.createDirectory(at: destination, withIntermediateDirectories: false)
             let second = try #require(Engine.preview(folder).first)
             try manager.moveItem(at: destination, to: inbox.appending(component: "Old"))
             try manager.createDirectory(at: destination, withIntermediateDirectories: false)
-            #expect(throws: (any Error).self) { try Engine.apply(second) }
+            #expect(throws: (any Error).self) { try applyPlan(second) }
             #expect(manager.fileExists(atPath: source.path))
         }
     }
@@ -203,7 +207,7 @@ struct EngineTests {
             try Data().write(to: inbox.appending(component: "Invoice.pdf"))
             let plan = try #require(Engine.preview(folder).first)
             #expect(plan.blockedReason != nil)
-            #expect(throws: (any Error).self) { try Engine.apply(plan) }
+            #expect(throws: (any Error).self) { try applyPlan(plan) }
             #expect(FileManager.default.fileExists(atPath: plan.source.path))
         }
     }

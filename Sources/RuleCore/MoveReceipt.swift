@@ -28,10 +28,6 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
         case rootID, destinationID, rootStamp, destinationStamp, state, retainedCount
     }
 
-    public var destination: String {
-        folder + (folder.hasSuffix("/") ? "" : "/") + target
-    }
-
     public func matches(_ folder: WatchedFolder) -> Bool {
         guard Engine.validDirectoryPath(folder.path),
               URL(filePath: folder.path, directoryHint: .isDirectory).path == rootPath else { return false }
@@ -67,13 +63,5 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
         self.destinationStamp = destinationStamp
         self.retainedCount = retainedCount
         self.retained = retained
-    }
-}
-
-extension Plan {
-    /// A new local subfolder may be created before a full receipt exists.
-    package var stagingSource: Snapshot? {
-        guard blockedReason == nil, destinationFolder == nil, externalDestination == nil else { return nil }
-        return original
     }
 }

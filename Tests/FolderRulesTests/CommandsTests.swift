@@ -1,8 +1,6 @@
-@testable import FolderFeatures
-import MacFileSystem
-import RuleApplication
-import AppUpdatesFeature
 import AppKit
+import FolderFeatures
+import MacFileSystem
 import RuleCore
 import Testing
 @testable import FolderRules

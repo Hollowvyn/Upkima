@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
+import MacFileSystem
+import RuleCore
 import Testing
-@testable import RuleCore
-@testable import MacFileSystem
 
 @Suite @MainActor
 struct LargeFolderTests {
@@ -81,7 +81,7 @@ struct LargeFolderTests {
             try #require(moves.count == 512)
             try #require(moves.allSatisfy { inbox.watcher.isCurrent($0) })
             try await Task.detached {
-                for plan in moves { try Engine.apply(plan) }
+                for plan in moves { try applyPlan(plan) }
                 let remaining = try FileManager.default.contentsOfDirectory(atPath: root.path)
                 #expect(remaining.count == 9_475 + 1 + 12)
                 for name in arrivals {

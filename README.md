@@ -57,9 +57,9 @@ The [automation runtime](Sources/RuleApplication/AutomationRuntime.swift) admits
 
 ### When does one new file require a full scan?
 
-The [FSEvents watcher](Sources/MacFileSystem/FileWatcher.swift) normally checks only changed names. It combines up to 1,024 distinct names per pending request. Overflow, dropped events, renames, hard links, and transfer markers [trigger a full scan](Tests/RuleCoreTests/ScanRequestTests.swift).
+The [FSEvents watcher](Sources/MacFileSystem/FileWatcher.swift) normally checks only changed names. It combines up to 1,024 distinct names per pending request. Overflow, dropped events, renames, hard links, and transfer markers [trigger a full scan](Tests/MacFileSystemTests/ScanRequestTests.swift).
 
-Rules based on age or rank also need a full inventory. Suppose a rule keeps the 20 newest screenshots. When you take a 21st, **the oldest of the original 20** becomes eligible for archiving. The planner [ranks eligible files](Tests/RuleCoreTests/RetentionTests.swift) by modification time, excluding files claimed by earlier rules.
+Rules based on age or rank also need a full inventory. Suppose a rule keeps the 20 newest screenshots. When you take a 21st, **the oldest of the original 20** becomes eligible for archiving. The planner [ranks eligible files](Tests/MacFileSystemTests/RetentionTests.swift) by modification time, excluding files claimed by earlier rules.
 
 One shared timer handles the settling period and checks every minute for missed events and files that [qualify as they age](Sources/RuleCore/TimeEvaluation.swift).
 
@@ -71,7 +71,7 @@ A filesystem rename and a SwiftData save can’t share a transaction. Folder Rul
 2. [`Engine.perform`](Sources/MacFileSystem/UndoSafety.swift) rechecks file and directory identities, then uses `renameatx_np` for an exclusive, same-volume move. It rejects symlinks and never overwrites files.
 3. The store saves the result to Activity and clears the pending move in one transaction.
 
-On relaunch, [recovery](Tests/RuleCoreTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Folder Rules pauses automation for that folder. Automatic work resumes only after identity checks. Unfinished manual batches need a new command.
+On relaunch, [recovery](Tests/RuleApplicationTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Folder Rules pauses automation for that folder. Automatic work resumes only after identity checks. Unfinished manual batches need a new command.
 
 ### Local storage and updates
 
@@ -140,7 +140,7 @@ Scripts/test-restart.sh
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
 
-The default suite exercises real filesystem events, moves, and encrypted SwiftData migration. Run the [10,000-entry test](Tests/RuleCoreTests/LargeFolderTests.swift) on its own to measure timing and peak memory. It verifies 512 moves and 12 blocked conflicts, then removes its temporary files.
+The default suite exercises real filesystem events, moves, and encrypted SwiftData migration. Run the [10,000-entry test](Tests/MacFileSystemTests/LargeFolderTests.swift) on its own to measure timing and peak memory. It verifies 512 moves and 12 blocked conflicts, then removes its temporary files.
 
 ```sh
 swift test --filter LargeFolderTests.tenThousandEntryBurst

@@ -1,9 +1,7 @@
-import RuleApplication
 import Foundation
+import RuleCore
 import Testing
-@testable import RuleCore
 @testable import MacFileSystem
-@testable import LocalStore
 
 private var fm: FileManager { .default }
 
@@ -55,7 +53,8 @@ private func reloaded(_ receipt: MoveReceipt, patch: [String: Any] = [:]) throws
         let pending = try Engine.prepare(preview)
         let intent = try reloaded(pending)
         #expect(try intent.matches(w.select()))
-        #expect(intent.destination == preview.displayDestination)
+        #expect(intent.folder == pending.folder)
+        #expect(intent.target == preview.destination.lastPathComponent)
         #expect(!intent.canUndo)
         #expect(throws: RuleError.self) { try Engine.undo(intent) }
         #expect(try Engine.recover(intent) == nil)
@@ -275,57 +274,5 @@ private func reloaded(_ receipt: MoveReceipt, patch: [String: Any] = [:]) throws
         #expect(throws: RuleError.self) { try Engine.undo(unknown) }
         #expect(throws: RuleError.self) { try Engine.recoveredUndo(unknown) }
         #expect(try w.read(w.output) == w.original)
-    }
-}
-
-@Suite struct StoreSQLiteTests {
-    private func withDatabase(_ test: (StoreDatabase) throws -> Void) throws {
-        let directory = fm.temporaryDirectory.appending(component: UUID().uuidString)
-        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: directory) }
-        let path = try #require(realpath(directory.path, nil))
-        defer { free(path) }
-        let file = URL(filePath: String(cString: path)).appending(component: "scratch.sqlite")
-        try test(StoreDatabase(url: file))
-    }
-
-    @Test func deferredConstraintErrorAtCommitReleasesTheTransaction() throws {
-        try withDatabase { db in
-            try db.execute("PRAGMA foreign_keys = ON")
-            try db.execute("CREATE TABLE owners (id INTEGER PRIMARY KEY)")
-            try db.execute("CREATE TABLE files (owner REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED)")
-            do {
-                try db.transaction {
-                    try db.execute("INSERT INTO files VALUES (9)")
-                    #expect(try db.scalar("SELECT COUNT(*) FROM files") == 1)
-                }
-                Issue.record("The deferred constraint should prevent commit")
-            } catch is StorageError {}
-            #expect(try db.scalar("SELECT COUNT(*) FROM files") == 0)
-            try db.transaction {
-                try db.execute("INSERT INTO owners VALUES (9)")
-                try db.execute("INSERT INTO files VALUES (9)")
-            }
-            #expect(try db.scalar("SELECT owner FROM files") == 9)
-        }
-    }
-
-    @Test func blobBindingsAndFetchedBytesAreIndependentAcrossRows() throws {
-        try withDatabase { db in
-            try db.execute("CREATE TABLE batch (value BLOB NOT NULL UNIQUE)")
-            let write = try SQLiteStatement(db.handle, "INSERT INTO batch VALUES (?)")
-            let bytes = Data([0, 48, 0, 255])
-            try write.run(bytes)
-            #expect(throws: StorageError.self) { try write.run(bytes) }
-            try write.run(Data())
-            let read = try SQLiteStatement(db.handle, "SELECT value, NULL FROM batch ORDER BY rowid")
-            try #require(try read.step())
-            let saved = try read.data()
-            #expect(throws: StorageError.self) { try read.data(column: 1) }
-            try #require(try read.step())
-            #expect(try read.data().isEmpty)
-            #expect(try !read.step())
-            #expect(saved == bytes)
-        }
     }
 }

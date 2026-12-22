@@ -1,7 +1,7 @@
 import Foundation
+import MacFileSystem
+import RuleCore
 import Testing
-@testable import RuleCore
-@testable import MacFileSystem
 
 @Suite @MainActor
 struct WatchTimingTests {
@@ -93,7 +93,6 @@ struct WatchTimingTests {
         // peer is changing, so it must still trigger a settling inspection.
         let edit = ContinuousClock.now
         try inbox.write("baseline.pdf", value: "updated in place")
-        watch.rescan(folderID: folder.id)
         let plan = try #require(try Engine.preview(folder).first)
         #expect(plan.source.lastPathComponent == "arrival.pdf")
         #expect(!watch.isCurrent(plan))

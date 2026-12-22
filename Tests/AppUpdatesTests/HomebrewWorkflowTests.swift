@@ -1,7 +1,7 @@
+import AppUpdates
+import AppUpdatesFeature
 import Foundation
 import Testing
-@testable import AppUpdates
-import AppUpdatesFeature
 @testable import HomebrewUpdate
 @testable import MacAppUpdates
 
@@ -85,16 +85,16 @@ struct HomebrewWorkflowTests {
         ))
         let model = AppUpdatesViewModel(runtime: runtime)
         runtime.start(load: { AppUpdateRecord() }, save: { _ in }, automatic: false)
-        model.checkNow()
+        model.send(.checkNow)
         try await idle(model)
         let review = try #require(model.apps.first)
         #expect(review.url.path == app.path)
         #expect(review.isMajor)
-        #expect(model.selected == [review.id])
+        #expect(model.selectedOffers == [review])
         #expect(model.updateCount == 1)
         #expect(!FileManager.default.fileExists(atPath: brew.appendingPathExtension("upgraded").path))
 
-        model.updateSelected()
+        model.send(.install(model.selectedOffers))
         try await idle(model)
         #expect(model.results[review.id] == .updated)
         #expect(model.updateCount == 0)

@@ -1,6 +1,6 @@
 import Foundation
+import RuleCore
 import Testing
-@testable import RuleCore
 @testable import MacFileSystem
 
 @Suite @MainActor
@@ -33,7 +33,6 @@ struct WatchBaselineTests {
         try await inbox.wait { Set(inbox.deliveries.joined()) == Set(handled) }
         watch.didRestore(folderID: id, names: ["undo.pdf"])
         try inbox.write("unsettled.pdf")
-        watch.rescan(folderID: id)
         try await Task.sleep(for: .milliseconds(300))
         let saved = try #require(watch.checkpoint(folderID: id, excluding: ["queued.pdf"]))
         let bytes = try JSONEncoder().encode(saved)
@@ -104,7 +103,7 @@ struct WatchBaselineTests {
         let root = try WatchRoot(folder: inbox.folder)
         try inbox.write("caf\u{e9}.pdf")
         let file = try #require(try root.current("caf\u{e9}.pdf"))
-        let saved = WatchBaseline(folderID: id, stamp: root.stamp, observed: ["cafe\u{301}.pdf": file])
+        let saved = WatchBaseline(folderID: id, stamp: root.stamp, protected: ["cafe\u{301}.pdf": FileOrigin(file)])
         try inbox.write("caf\u{e9}.pdf", value: "new contents")
         let updated = try #require(try root.current("caf\u{e9}.pdf"))
         #expect(saved.contains("caf\u{e9}.pdf", updated))
@@ -122,12 +121,12 @@ struct WatchBaselineTests {
         let id = inbox.folder.id
         let root = try WatchRoot(folder: inbox.folder)
         let sample = try #require(try root.current("sample.pdf"))
-        var listing = Dictionary(uniqueKeysWithValues: (0..<10_000).map { ("item-\($0)", sample) })
-        let full = WatchBaseline(folderID: id, stamp: root.stamp, observed: listing)
+        var listing = Dictionary(uniqueKeysWithValues: (0..<10_000).map { ("item-\($0)", FileOrigin(sample)) })
+        let full = WatchBaseline(folderID: id, stamp: root.stamp, protected: listing)
         #expect(full.applies(to: id, stamp: root.stamp))
         #expect(full.contains("item-9999", sample))
-        listing["one-more"] = sample
-        let invalid = WatchBaseline(folderID: id, stamp: root.stamp, observed: listing)
+        listing["one-more"] = FileOrigin(sample)
+        let invalid = WatchBaseline(folderID: id, stamp: root.stamp, protected: listing)
         #expect(invalid.overflow)
         #expect(!invalid.contains("item-9999", sample))
         #expect(!invalid.applies(to: id, stamp: root.stamp))

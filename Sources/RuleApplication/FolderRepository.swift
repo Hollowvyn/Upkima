@@ -7,7 +7,6 @@ struct WatchQueue: Codable, Sendable, Equatable {
     struct Candidate: Codable, Sendable, Equatable {
         let id: UUID
         let observation: Snapshot
-        let revision: UInt64
     }
     var generation = UUID()
     var revision: UInt64 = 0
@@ -17,25 +16,14 @@ struct WatchQueue: Codable, Sendable, Equatable {
 package struct WorkLedger: Codable, Sendable, Equatable {
     var queues: [UUID: WatchQueue] = [:]
     var revisions: [UUID: UInt64] = [:]
-    var quarantined: [UUID: Data] = [:]
 }
 
-package struct FolderRepository: RuleRepository, ActivityReading {
+package struct FolderRepository: RuleRepository {
     package let records: any RecordStore
     package init(_ records: any RecordStore) { self.records = records }
 
     package func load() throws -> Configuration { try records.read().configuration }
     package func history() throws -> [Activity] { try records.read().history }
-
-    package func activity(in folder: UUID, before cursor: UUID? = nil, limit: Int = 50) throws -> [Activity] {
-        let rows = try history()
-        var start = 0
-        if let cursor {
-            guard let index = rows.firstIndex(where: { $0.id == cursor }) else { return [] }
-            start = index + 1
-        }
-        return Array(rows[start...].lazy.filter { $0.folderID == folder }.prefix(max(0, limit)))
-    }
 
     package func clearHistory() throws {
         try records.transaction {
@@ -118,7 +106,7 @@ package struct FolderRepository: RuleRepository, ActivityReading {
             for (name, file) in ready {
                 guard !(exclusions[name]?.contains { $0.matches(file) } ?? false) else { continue }
                 if queue.candidates[name]?.observation != file {
-                    queue.candidates[name] = .init(id: UUID(), observation: file, revision: queue.revision)
+                    queue.candidates[name] = .init(id: UUID(), observation: file)
                 }
             }
             guard queue.candidates.count <= 10_000 else {

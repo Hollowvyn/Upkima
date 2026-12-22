@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
+import RuleCore
 import Testing
-@testable import RuleCore
 @testable import MacFileSystem
 
 struct SnapshotTests {

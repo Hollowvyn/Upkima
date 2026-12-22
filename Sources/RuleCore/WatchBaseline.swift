@@ -22,10 +22,6 @@ public struct WatchBaseline: Codable, Sendable, Equatable {
     private let identities: Set<Data>
     private let root: Data
 
-    package init(folderID: UUID, stamp: FolderStamp, observed: [String: Snapshot]) {
-        self.init(folderID: folderID, stamp: stamp, protected: observed.mapValues(FileOrigin.init))
-    }
-
     package init(folderID: UUID, stamp: FolderStamp, protected: [String: FileOrigin]) {
         self.folderID = folderID
         root = Self.digest(stamp)

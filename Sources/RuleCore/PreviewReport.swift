@@ -4,7 +4,6 @@ import Foundation
 public struct PreviewReport: Equatable, Sendable {
     public let plans: [Plan]
     public let unmatched: [UnmatchedFile]
-    public var unmatchedCount: Int { unmatched.count }
 
     package init(plans: [Plan], unmatched: [UnmatchedFile]) {
         self.plans = plans

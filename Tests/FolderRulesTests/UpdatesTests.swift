@@ -1,6 +1,3 @@
-@testable import FolderFeatures
-import MacFileSystem
-import RuleApplication
 import AppUpdatesFeature
 import Foundation
 import Testing
@@ -86,17 +83,17 @@ struct UpdatesTests {
         await model.open()
         let deadline = ContinuousClock.now + .seconds(5)
         while model.appUpdates.isScanning && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(!model.appUpdates.selected.isEmpty)
-        model.appUpdates.updateSelected()
+        try #require(!model.appUpdates.selectedOffers.isEmpty)
+        model.appUpdates.send(.install(model.appUpdates.selectedOffers))
         #expect(!model.canQuit)
         #expect(!model.busy)
         model.updates.offer = .homebrew("1.3.0")
         await model.requestUpdate(prepare: { _ in Issue.record("Unexpected self-update") },
                                   quit: { Issue.record("Quit during an update batch") })
         #expect(model.pendingUpdate == nil)
-        while model.appUpdates.runningPrompt.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(!model.appUpdates.runningPrompt.isEmpty)
-        model.appUpdates.cancelPrompt()
+        while model.appUpdates.quitApproval == nil && ContinuousClock.now < deadline { await Task.yield() }
+        let approval = try #require(model.appUpdates.quitApproval)
+        model.appUpdates.send(.cancelPrompt(approval.id))
         #expect(model.canQuit)
         #expect(model.appUpdates.results.isEmpty)
     }

@@ -1,9 +1,6 @@
-import RuleApplication
 import Foundation
 import Testing
 @testable import RuleCore
-@testable import MacFileSystem
-import LocalStore
 
 @Suite struct RenameTemplateTests {
     private func localDate(month: Int = 2, day: Int = 9) throws -> Date {
@@ -120,48 +117,5 @@ import LocalStore
         var mixed = Rule(name: "Tax", extensions: ["pdf"], destination: "Tax", prefix: "Filed ")
         mixed.renamePattern = "{year} {name}"
         #expect(throws: RuleError.self) { try Engine.validate(mixed) }
-    }
-
-    @Test @MainActor func journalAndUndoFollowTheSamePlanAsTheEditorAndAutomaticRun() async throws {
-        let manager = FileManager.default
-        let root = manager.temporaryDirectory.appending(component: UUID().uuidString)
-        let inbox = root.appending(component: "Inbox")
-        try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: root) }
-        let stamp = try localDate(month: 10)
-        for name in ["A.csv", "B.csv", "C.unknown"] {
-            let source = inbox.appending(component: name)
-            try Data(name.utf8).write(to: source)
-            try manager.setAttributes([.modificationDate: stamp], ofItemAtPath: source.path)
-        }
-        var rule = Rule(name: "Monthly", extensions: ["csv", "unknown"], destination: "Reports")
-        rule.renamePattern = "{month}-{kind}"
-        var folder = try WatchedFolder.selected(path: inbox.path)
-        folder.rules = [rule]
-        var config = Configuration()
-        config.folders = [folder]
-        let store = try Store(directory: root, testing: true)
-        try store.save(config)
-
-        let review = try Engine.preview(folder)
-        #expect(review.filter { $0.blockedReason != nil }.map(\.source.lastPathComponent) == ["B.csv", "C.unknown"])
-        let arrivals = try Engine.preview(folder, only: ["A.csv", "B.csv", "C.unknown"])
-        #expect(arrivals == review)
-        let plan = try #require(arrivals.first)
-        #expect(plan.blockedReason == nil)
-        #expect(plan.displayDestination == "Reports/10-Spreadsheet.csv")
-        #expect(!manager.fileExists(atPath: plan.destination.deletingLastPathComponent().path))
-
-        let entry = try await store.move(plan, in: folder, batchID: UUID(), automatic: true)
-        #expect(entry.error == nil)
-        #expect(entry.destination == plan.displayDestination)
-        #expect(try Data(contentsOf: plan.destination) == Data("A.csv".utf8))
-        #expect(try store.history().first == entry)
-        let restored = try await store.undo(entry.id, in: folder)
-        #expect(restored.undoneAt != nil)
-        #expect(!manager.fileExists(atPath: plan.destination.path))
-        for name in ["A.csv", "B.csv", "C.unknown"] {
-            #expect(try Data(contentsOf: inbox.appending(component: name)) == Data(name.utf8))
-        }
     }
 }

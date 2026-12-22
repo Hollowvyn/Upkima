@@ -1,7 +1,5 @@
-import RuleApplication
 import Foundation
 import RuleCore
-import LocalStore
 import Testing
 
 @Suite struct ActivityFilterTests {
@@ -93,22 +91,5 @@ import Testing
         #expect(results(.yesterday) == [yesterday])
         #expect(results(.week) == [restored, today, yesterday, previous, weekStart])
         #expect(results(.month) == Array(entries[1...7]))
-    }
-
-    @Test func clearingEncryptedHistoryLeavesNoStaleMatches() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try Store(directory: directory, testing: true)
-        let saved = entry("private-receipt.pdf")
-        try store.append([saved])
-        var filter = ActivityFilter()
-        filter.query = "receipt"
-        filter.period = .today
-        filter.outcome = .moved
-        #expect(try filter.results(in: store.history(), now: saved.date) == [saved])
-        try store.clearHistory()
-        #expect(try filter.results(in: store.history()).isEmpty)
-        let reopened = try Store(directory: directory, testing: true)
-        #expect(try reopened.history().isEmpty)
     }
 }

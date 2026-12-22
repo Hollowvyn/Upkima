@@ -114,12 +114,10 @@ private final class Subscription {
         source.signals.send(request)
     }
 
-    func refresh(rules: [Rule]? = nil) {
-        if let rules { evaluation = TimeEvaluation(rules) }
-        if rules != nil || includeExisting {
-            failures.removeAll()
-            replay = true
-        }
+    func updateRules(_ rules: [Rule]) {
+        evaluation = TimeEvaluation(rules)
+        failures.removeAll()
+        replay = true
         requestScan()
     }
 
@@ -316,15 +314,9 @@ public final class ArrivalWatcher {
         self.onIssue = onIssue
     }
 
-    public func start(_ folder: WatchedFolder, includingExisting: Bool = false,
-                      excluding: [WatchExclusion] = [], restoring: WatchBaseline? = nil) async throws {
-        try await start(folder, includingExisting: includingExisting, excluding: excluding,
-                        restoring: restoring, resuming: [:])
-    }
-
     package func start(_ folder: WatchedFolder, includingExisting: Bool = false,
                        excluding: [WatchExclusion] = [], restoring: WatchBaseline? = nil,
-                       resuming: [String: Snapshot]) async throws {
+                       resuming: [String: Snapshot] = [:]) async throws {
         let id = folder.id
         stop(id)
         let token = UUID()
@@ -421,12 +413,8 @@ public final class ArrivalWatcher {
         return watch.checkpoint(omitting: queued)
     }
 
-    public func rescan(folderID: UUID) {
-        active[folderID]?.refresh()
-    }
-
     public func updateRules(_ folder: WatchedFolder) {
-        active[folder.id]?.refresh(rules: folder.rules)
+        active[folder.id]?.updateRules(folder.rules)
     }
 
     public func isCurrent(_ plan: Plan) -> Bool {

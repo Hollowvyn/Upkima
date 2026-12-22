@@ -115,10 +115,6 @@ extension Engine {
         }
         return plans
     }
-
-    public static func apply(_ plan: Plan) throws {
-        _ = try perform(prepare(plan))
-    }
 }
 
 func fileError(_ message: String) -> RuleError {

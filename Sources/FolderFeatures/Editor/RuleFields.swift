@@ -1,5 +1,4 @@
 import SharedUI
-import AppKit
 import RuleCore
 import SwiftUI
 

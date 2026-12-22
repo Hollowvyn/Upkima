@@ -16,12 +16,12 @@ The Swift package has twelve production targets. The table lists every direct pr
 | HomebrewUpdate | Cask verification, commands and app launch lock | None |
 | LocalStore | SwiftData, the legacy SQLite importer, encryption, Keychain and store ownership | RuleApplication, RuleCore, AppUpdates |
 | SharedUI | Reusable visual controls and styles | None |
-| FolderFeatures | Folder screens, editor draft, preview choices, activity filter and import review | SharedUI, RuleApplication, RuleCore |
+| FolderFeatures | Folder screens, editor draft, preview choices, activity filter and import review | SharedUI, RuleCore |
 | AppUpdatesFeature | Updates screen, offer selections, running-app sheet and settings controls | SharedUI, AppUpdates |
 | FolderRules | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All ten libraries |
 | FolderRulesUpdater | Wait for exit, upgrade Folder Rules, verify and reopen | HomebrewUpdate |
 
-The two feature targets cannot call each other. Only the shell constructs live dependencies. The package manifest and `Scripts/check-architecture.py` enforce target edges and check for common shortcuts such as invoking processes directly from a screen.
+The two feature targets cannot call each other. Only the shell constructs live dependencies. The package manifest and `Scripts/check-architecture.py` enforce target dependencies, flag unused dependencies and check for common shortcuts such as invoking processes directly from a screen.
 
 ## Follow a user action
 
@@ -80,6 +80,8 @@ The importer reads schema versions 1 through 3, including the optional App Updat
 **Downgrade warning.** Earlier builds cannot use the new store. Before trying a packaged upgrade, quit and back up the entire support directory and the matching login Keychain together. Test migration on a disposable Mac account. Restoring only the old database can reintroduce outdated watch permissions.
 
 ## How to verify a change
+
+`RuleCoreTests` depends only on the domain. `MacFileSystemTests` exercises the file engine and real watcher events in temporary folders. `RuleApplicationTests` covers moves, Undo and recovery through the coordinator and encrypted test store. `LocalStoreTests` owns storage and legacy migration fixtures.
 
 Run from the checkout on a Mac with the Swift 6 toolchain.
 

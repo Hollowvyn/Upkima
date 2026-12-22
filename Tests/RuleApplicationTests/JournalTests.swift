@@ -1,10 +1,9 @@
-import RuleApplication
-import CryptoKit
 import Foundation
+import LocalStore
+import MacFileSystem
+import RuleCore
 import Testing
-@testable import RuleCore
-@testable import MacFileSystem
-@testable import LocalStore
+@testable import RuleApplication
 
 /// Each test owns a database and a watched folder. Closing the store between
 /// steps simulates quitting after the intent or rename but before completion.
@@ -14,7 +13,6 @@ private final class JournalFixture {
     let plan: Plan
     let bytes = Data("original".utf8)
     let batch = UUID()
-    var database: URL { root.appending(component: "Testing.sqlite") }
 
     init() throws {
         let path = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
@@ -32,39 +30,47 @@ private final class JournalFixture {
         plan = try #require(try Engine.preview(selected).first)
         var settings = Configuration()
         settings.folders = [selected]
-        try reopen().save(settings)
+        try reopen().repository.commit(settings, replacing: Configuration())
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    func reopen() throws -> Store {
-        try Store(directory: root, testing: true)
+    func reopen() throws -> FileCoordinator {
+        let store = try Store(directory: root, testing: true)
+        return FileCoordinator(repository: FolderRepository(store), files: LiveFileOperations())
     }
 
     func interruptMove(afterRename: Bool) throws -> Activity {
-        let store = try reopen()
+        let coordinator = try reopen()
         var entry = Activity(folderID: folder.id, ruleName: plan.ruleName,
                              source: plan.source.lastPathComponent, destination: plan.displayDestination)
         entry.batchID = batch
         entry.automatic = true
         let receipt = try Engine.prepare(plan)
         entry.receipt = receipt
-        try store.begin(entry, reversing: false)
+        try coordinator.stage(entry)
         if afterRename { _ = try Engine.perform(receipt) }
         return entry
     }
 
     func checkEncrypted() throws {
-        let db = try storeBytes(root)
-        for value in [folder.path, plan.source.lastPathComponent, plan.ruleName, batch.uuidString] {
-            #expect(db.range(of: Data(value.utf8)) == nil)
+        let directory = root.appending(component: "Testing.sqlite.stores")
+        let files = try #require(FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]))
+        var checked = false
+        for case let url as URL in files where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+            let bytes = try Data(contentsOf: url)
+            checked = checked || !bytes.isEmpty
+            for value in [folder.path, plan.source.lastPathComponent, plan.ruleName, batch.uuidString] {
+                #expect(bytes.range(of: Data(value.utf8)) == nil)
+            }
         }
+        #expect(checked)
     }
 
     func verifyOnce(_ entry: Activity) throws {
-        let store = try reopen()
-        #expect(try store.reconcile() == nil)
-        #expect(try store.history() == [entry])
+        let coordinator = try reopen()
+        #expect(try coordinator.reconcile() == nil)
+        #expect(try coordinator.repository.history() == [entry])
     }
 }
 
@@ -75,25 +81,45 @@ private final class JournalFixture {
         folder.includeExisting = false
         var config = Configuration()
         config.folders = [folder]
-        let watcher = ArrivalWatcher(onArrival: { _, _ in }, onIssue: { _, message in Issue.record("\(message)") })
-        try await watcher.start(folder)
-        defer { watcher.stop(folder.id) }
-        let checkpoint = try #require(watcher.checkpoint(folderID: folder.id))
-        let store = try f.reopen()
-        try store.save(config)
-        try store.saveCheckpoints([checkpoint])
+        func runtime(_ coordinator: FileCoordinator) -> AutomationRuntime {
+            let watcher = ArrivalWatcher(onArrival: { _, _ in }, onIssue: { _, message in Issue.record("\(message)") })
+            return AutomationRuntime(repository: coordinator.repository, coordinator: coordinator,
+                                     watcher: watcher, report: { _ in })
+        }
+        do {
+            let coordinator = try f.reopen()
+            let repository = coordinator.repository
+            try repository.commit(config, replacing: repository.load())
+            let original = runtime(coordinator)
+            defer { original.shutdown() }
+            try await original.start(folder)
+            try original.checkpoint()
+        }
         try f.checkEncrypted()
-        #expect(try f.reopen().takeCheckpoints() == [checkpoint])
-        #expect(try f.reopen().takeCheckpoints().isEmpty)
-        try store.saveCheckpoints([checkpoint])
-        config.folders[0].watching = false
-        try store.save(config)
-        #expect(try store.takeCheckpoints().isEmpty)
-        config.folders[0].watching = true
-        try store.save(config)
-        try store.saveCheckpoints([checkpoint])
-        try store.save(Configuration())
-        #expect(try store.takeCheckpoints().isEmpty)
+
+        let offline = f.plan.source.deletingLastPathComponent().appending(component: "Offline.pdf")
+        try f.bytes.write(to: offline)
+        let coordinator = try f.reopen()
+        let resumed = coordinator.repository
+        let checkpoint = try #require(try resumed.records.read().checkpoints.first)
+        let restarted = runtime(coordinator)
+        defer { restarted.shutdown() }
+        try await restarted.start(folder, checkpoint: checkpoint)
+        #expect(try resumed.records.read().checkpoints.isEmpty)
+        let pending = try resumed.pending(in: folder.id)
+        #expect(Array(pending.keys) == [offline.lastPathComponent])
+        #expect(throws: StorageError.self) { try resumed.admit(pending, in: folder, consuming: checkpoint) }
+
+        try resumed.saveCheckpoints([checkpoint])
+        var paused = config
+        paused.folders[0].watching = false
+        try resumed.commit(paused, replacing: config)
+        #expect(try resumed.records.read().checkpoints.isEmpty)
+        #expect(try resumed.pending(in: folder.id).isEmpty)
+        try resumed.commit(config, replacing: paused)
+        try resumed.saveCheckpoints([checkpoint])
+        try resumed.commit(Configuration(), replacing: config)
+        #expect(try resumed.records.read().checkpoints.isEmpty)
     }
 
     @Test(arguments: [false, true])
@@ -101,7 +127,7 @@ private final class JournalFixture {
         let f = try JournalFixture()
         let entry = Activity(folderID: f.folder.id, ruleName: f.plan.ruleName,
                              source: f.plan.source.lastPathComponent, destination: f.plan.displayDestination)
-        try f.reopen().stage(entry, source: #require(f.plan.stagingSource))
+        try f.reopen().stage(entry, source: f.plan.original)
         if afterCreation { _ = try Engine.prepare(f.plan) }
         let result = try #require(try f.reopen().reconcile())
         #expect(result.id == entry.id && result.error != nil && !result.canUndo)
@@ -115,10 +141,10 @@ private final class JournalFixture {
         let f = try JournalFixture()
         let pending = try f.interruptMove(afterRename: false)
         try f.checkEncrypted()
-        let store = try f.reopen()
-        #expect(try store.history().isEmpty)
-        #expect(throws: StorageError.self) { try store.begin(pending, reversing: false) }
-        let recovered = try #require(try store.reconcile())
+        let coordinator = try f.reopen()
+        #expect(try coordinator.repository.history().isEmpty)
+        #expect(throws: StorageError.self) { try coordinator.stage(pending) }
+        let recovered = try #require(try coordinator.reconcile())
         #expect(recovered.id == pending.id)
         #expect(recovered.error != nil)
         #expect(!recovered.canUndo)
@@ -147,12 +173,12 @@ private final class JournalFixture {
         #expect(try Data(contentsOf: f.plan.source) == f.bytes)
         #expect(!FileManager.default.fileExists(atPath: f.plan.destination.path))
         try f.verifyOnce(restored)
-        let store = try f.reopen()
+        let coordinator = try f.reopen()
         do {
-            _ = try await store.undo(moved.id, in: f.folder)
+            _ = try await coordinator.undo(moved.id, in: f.folder)
             Issue.record("An already restored entry must not be reusable")
         } catch is StorageError {}
-        try store.clearHistory()
+        try coordinator.repository.clearHistory()
         try f.checkEncrypted()
 
         let exclusion = try #require(try f.reopen().exclusions(for: f.folder).first)
@@ -168,7 +194,7 @@ private final class JournalFixture {
         let f = try JournalFixture()
         let moved = try await f.reopen().move(f.plan, in: f.folder, batchID: f.batch, automatic: false)
         let receipt = try #require(moved.receipt)
-        try f.reopen().begin(moved, reversing: true)
+        try f.reopen().stage(moved, reversing: true)
         if afterRename { try Engine.undo(receipt) }
 
         let recovered = try #require(try f.reopen().reconcile())
@@ -207,52 +233,54 @@ private final class JournalFixture {
         let recovered = try #require(try f.reopen().reconcile())
         #expect(recovered.error != nil)
         #expect(!recovered.canUndo)
-        #expect(try f.reopen().load().folders.first?.watching == false)
+        #expect(try f.reopen().repository.load().folders.first?.watching == false)
         #expect(try Data(contentsOf: f.plan.source) == other)
         #expect(try Data(contentsOf: f.plan.destination) == f.bytes)
         try f.verifyOnce(recovered)
     }
 
-    @Test func legacyDatabasePreservesRulesAndHistoryWithoutGrantingUndo() throws {
-        let f = try JournalFixture()
-        // Build a version 1 database with the original payloads. New optional
-        // properties are intentionally absent, even if their defaults change.
-        let legacy = f.root.appending(component: "Legacy.sqlite")
-        let id = UUID()
-        do {
-            let db = try StoreDatabase(url: legacy)
-            try db.execute("CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), record BLOB NOT NULL)")
-            try db.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
-            try db.execute("PRAGMA user_version = 1")
-            func seal(_ json: [String: Any], kind: String) throws -> Data {
-                let data = try JSONSerialization.data(withJSONObject: json)
-                let box = try AES.GCM.seal(data, using: StoreKey.testKey, authenticating: Data(kind.utf8))
-                return try #require(box.combined)
-            }
-            let rule: [String: Any] = ["id": id.uuidString, "name": "PDFs", "extensions": ["pdf"],
-                                       "contains": "", "destination": "Filed", "prefix": "", "enabled": true]
-            let folder: [String: Any] = ["id": f.folder.id.uuidString, "path": f.folder.path,
-                                         "watching": true, "rules": [rule]]
-            let settings = try seal(["folders": [folder], "checkUpdates": false], kind: "configuration-v1")
-            let history = try seal(["id": id.uuidString, "date": 100, "folderID": f.folder.id.uuidString,
-                                    "ruleName": "PDFs", "source": "a.pdf", "destination": "Filed/a.pdf"],
-                                   kind: "activity-v1")
-            try SQLiteStatement(db.handle, "INSERT INTO settings VALUES(1,?)").run(settings)
-            try SQLiteStatement(db.handle, "INSERT INTO history VALUES(1,?)").run(history)
+    @Test @MainActor func journalAndUndoFollowTheSamePlanAsTheEditorAndAutomaticRun() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appending(component: UUID().uuidString)
+        let inbox = root.appending(component: "Inbox")
+        try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let stamp = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2024, month: 10, day: 9)))
+        for name in ["A.csv", "B.csv", "C.unknown"] {
+            let source = inbox.appending(component: name)
+            try Data(name.utf8).write(to: source)
+            try manager.setAttributes([.modificationDate: stamp], ofItemAtPath: source.path)
         }
-        let store = try Store(directory: f.root, filename: "Legacy.sqlite") { isNew in
-            #expect(!isNew)
-            return StoreKey.testKey
+        var rule = Rule(name: "Monthly", extensions: ["csv", "unknown"], destination: "Reports")
+        rule.renamePattern = "{month}-{kind}"
+        var folder = try WatchedFolder.selected(path: inbox.path)
+        folder.rules = [rule]
+        var config = Configuration()
+        config.folders = [folder]
+        let store = try Store(directory: root, testing: true)
+        let repository = FolderRepository(store)
+        try repository.commit(config, replacing: Configuration())
+        let coordinator = FileCoordinator(repository: repository, files: LiveFileOperations())
+
+        let review = try Engine.preview(folder)
+        #expect(review.filter { $0.blockedReason != nil }.map(\.source.lastPathComponent) == ["B.csv", "C.unknown"])
+        let arrivals = try Engine.preview(folder, only: ["A.csv", "B.csv", "C.unknown"])
+        #expect(arrivals == review)
+        let plan = try #require(arrivals.first)
+        #expect(plan.blockedReason == nil)
+        #expect(plan.displayDestination == "Reports/10-Spreadsheet.csv")
+        #expect(!manager.fileExists(atPath: plan.destination.deletingLastPathComponent().path))
+
+        let entry = try await coordinator.move(plan, in: folder, batchID: UUID(), automatic: true)
+        #expect(entry.error == nil)
+        #expect(entry.destination == plan.displayDestination)
+        #expect(try Data(contentsOf: plan.destination) == Data("A.csv".utf8))
+        #expect(try repository.history().first == entry)
+        let restored = try await coordinator.undo(entry.id, in: folder)
+        #expect(restored.undoneAt != nil)
+        #expect(!manager.fileExists(atPath: plan.destination.path))
+        for name in ["A.csv", "B.csv", "C.unknown"] {
+            #expect(try Data(contentsOf: inbox.appending(component: name)) == Data(name.utf8))
         }
-        #expect(try StoreDatabase(url: legacy).scalar("PRAGMA user_version") == 4)
-        let folder = try #require(try store.load().folders.first)
-        #expect(folder.watching)
-        #expect(folder.includeExisting != true)
-        #expect(folder.rules.first?.extensions == ["pdf"])
-        let entry = try #require(try store.history().first)
-        #expect(entry.id == id)
-        #expect(!entry.canUndo)
-        #expect(try store.reconcile() == nil)
-        #expect(try store.exclusions(for: folder).isEmpty)
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
+import MacFileSystem
 import Testing
 @testable import RuleCore
-@testable import MacFileSystem
 
 @Suite struct ConditionTests {
     @Test func operatorsUseTheSelectedPartOfTheName() throws {

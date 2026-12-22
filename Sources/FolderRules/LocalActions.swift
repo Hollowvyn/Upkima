@@ -1,4 +1,3 @@
-import MacFileSystem
 import RuleApplication
 import AppKit
 import RuleCore

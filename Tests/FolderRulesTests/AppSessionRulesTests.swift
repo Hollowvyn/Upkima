@@ -1,14 +1,11 @@
-@testable import FolderFeatures
-import MacFileSystem
-import RuleApplication
-import AppUpdatesFeature
+import FolderFeatures
 import Foundation
 import RuleCore
 import Testing
 @testable import FolderRules
 
 @MainActor
-struct WorkspaceRulesTests {
+struct AppSessionRulesTests {
     @Test func rowActionsRespectFolderPositionAndDestination() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

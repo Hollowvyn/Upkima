@@ -1,13 +1,12 @@
-import SharedUI
-import MacFileSystem
-import RuleApplication
-import FolderFeatures
-import AppUpdatesFeature
 #if DEBUG
 import AppKit
 import AppUpdates
+import AppUpdatesFeature
+import FolderFeatures
+import MacFileSystem
+import RuleApplication
 import RuleCore
-import LocalStore
+import SharedUI
 
 /// Run in a separate debug process on the macOS WindowServer. Input is delivered
 /// only to this app's own window. No global event tap or Accessibility grant.
@@ -261,7 +260,7 @@ extension AppDelegate {
         try await searchAndRun([("u", 32), ("p", 35), ("d", 2), ("a", 0)])
         try key("\r", 36, .command)
         try await settle()
-        guard model.destination == .appUpdates, updates.updateCount == 5, updates.selected.count == 4,
+        guard model.destination == .appUpdates, updates.updateCount == 5, updates.selectedOffers.count == 4,
               model.history.isEmpty, model.review === preview, preview.selectedCount == 1 else {
             throw TestFailure(message: "App Updates lost the preview, moved a file or miscounted the demo")
         }
@@ -287,26 +286,26 @@ extension AppDelegate {
         try await closeWindow()
         showAppUpdates()
         try await settle()
-        guard !updates.showingAll, updates.selected.count == 4 else {
+        guard !updates.showingAll, updates.selectedOffers.count == 4 else {
             throw TestFailure(message: "Opening the update notification lost the batch")
         }
 
-        updates.updateSelected()
+        updates.send(.install(updates.selectedOffers))
         let firstPrompt = try await quitPrompt(count: 2)
         try snapshot("app-updates-running", target: firstPrompt)
         try key("\u{1b}", 53, target: firstPrompt)
         try await settle()
-        guard !updates.isBusy, updates.results.isEmpty, updates.selected.count == 4 else {
+        guard !updates.isBusy, updates.results.isEmpty, updates.selectedOffers.count == 4 else {
             throw TestFailure(message: "Cancel changed the approved apps")
         }
-        updates.updateSelected()
+        updates.send(.install(updates.selectedOffers))
         _ = try await quitPrompt(count: 2)
-        guard let notion = updates.runningPrompt.first(where: { $0.name == "Notion" }),
-              let discord = updates.runningPrompt.first(where: { $0.name == "Discord" }) else {
+        guard let approval = updates.quitApproval,
+              let notion = approval.apps.first(where: { $0.name == "Notion" }),
+              let discord = approval.apps.first(where: { $0.name == "Discord" }) else {
             throw TestFailure(message: "Expected only the two open demo apps")
         }
-        guard let approval = updates.quitApproval?.id else { throw TestFailure(message: "Missing quit approval") }
-        updates.send(.confirmQuit(approval, [notion.id]))
+        updates.send(.confirmQuit(approval.id, [notion.id]))
         try await settle()
         guard updates.updateCount == 2, updates.results.values.filter({ $0 == .updated }).count == 3,
               case .skipped = updates.results[discord.id], updates.isRunning(discord), updates.isRunning(notion) else {
@@ -334,7 +333,7 @@ extension AppDelegate {
         while window?.attachedSheet?.isKeyWindow != true && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
-        guard let prompt = window?.attachedSheet, model.appUpdates.runningPrompt.count == count, !model.canQuit else {
+        guard let prompt = window?.attachedSheet, model.appUpdates.quitApproval?.apps.count == count, !model.canQuit else {
             throw TestFailure(message: "Expected a quit prompt for \(count) apps and a protected batch")
         }
         try await Task.sleep(for: .milliseconds(300))
@@ -377,7 +376,7 @@ extension AppDelegate {
             try await settle()
         }
         guard model.folder?.rules.count == 2, model.folder?.rules.first?.ignore == true,
-              model.active.isEmpty, model.activity.isEmpty else {
+              model.active.isEmpty, model.activityModel.rows.isEmpty else {
             throw TestFailure(message: "A template started watching before approval or failed to save")
         }
         try snapshot("cleanup-rules")
@@ -394,17 +393,17 @@ extension AppDelegate {
         guard model.folder?.rules.count == 2 else { throw TestFailure(message: "Cancel changed rules") }
         try await searchAndRun([("e", 14), ("x", 7), ("i", 34), ("s", 1), ("t", 17)])
         let deadline = ContinuousClock.now + .seconds(12)
-        while model.activity.isEmpty && ContinuousClock.now < deadline {
+        while model.activityModel.rows.isEmpty && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
         try await settle()
-        guard model.activity.count == 1, model.activity.first?.source == "Draft.txt",
+        guard model.activityModel.rows.count == 1, model.activityModel.rows.first?.source == "Draft.txt",
               manager.fileExists(atPath: scratch.appending(path: "Archive/Draft.txt").path),
               names.dropFirst().allSatisfy({ manager.fileExists(atPath: scratch.appending(component: $0).path) })
         else { throw TestFailure(message: "Self-cleaning didn't respect age and protection") }
         try key("z", 6, .command)
         try await settle()
-        guard model.activity.first?.undoneAt != nil, manager.fileExists(atPath: scratch.appending(component: names[0]).path)
+        guard model.activityModel.rows.first?.undoneAt != nil, manager.fileExists(atPath: scratch.appending(component: names[0]).path)
         else { throw TestFailure(message: "Could not reverse cleanup") }
         model.toggleWatch()
         guard model.changeRules({ $0 = [bin] }) else { throw TestFailure(message: "Could not save a paused Trash rule") }

@@ -152,7 +152,7 @@ extension AppSession {
         case "o": chooseFolder()
         case "n" where destination == .folder: newRule()
         case "r" where destination == .appUpdates:
-            if !appUpdates.isBusy { appUpdates.checkNow() }
+            if !appUpdates.isBusy { appUpdates.send(.checkNow) }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
             guard destination == .folder else { return false }

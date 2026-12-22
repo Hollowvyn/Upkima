@@ -35,7 +35,6 @@ package final class AppUpdatesViewModel {
     }
 
     package var apps: [InstalledApp] { runtime.apps }
-    package var selected: Set<String> { Set(chosen.keys) }
     package var cadence: ScanCadence { runtime.cadence }
     package var lastChecked: Date? { runtime.lastChecked }
     package var isScanning: Bool { runtime.isScanning }
@@ -44,13 +43,12 @@ package final class AppUpdatesViewModel {
     package var message: String? { runtime.message }
     package var warning: String? { runtime.warning }
     package var quitApproval: AppQuitApproval? { runtime.quitApproval }
-    package var runningPrompt: [InstalledApp] { quitApproval?.apps ?? [] }
     package var results: [String: UpdateOutcome] { runtime.results }
     package var canRequestNotifications: Bool { runtime.canRequestNotifications }
     package var isBusy: Bool { runtime.isBusy }
     package var updateCount: Int { runtime.updateCount }
 
-    var selectedOffers: [InstalledApp] {
+    package var selectedOffers: [InstalledApp] {
         apps.filter { chosen[$0.id] == $0 && canUpdate($0) }
     }
 
@@ -70,13 +68,6 @@ package final class AppUpdatesViewModel {
         case .open(let app): runtime.send(.open(app))
         case .enableNotifications: runtime.send(.enableNotifications)
         }
-    }
-
-    package func checkNow() { send(.checkNow) }
-    package func updateSelected() { send(.install(selectedOffers)) }
-
-    package func cancelPrompt() {
-        if let quitApproval { send(.cancelPrompt(quitApproval.id)) }
     }
 
     func canUpdate(_ app: InstalledApp) -> Bool { runtime.canUpdate(app) }

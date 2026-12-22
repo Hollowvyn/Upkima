@@ -63,7 +63,6 @@ final class AppSession {
         get { activityModel.history }
         set { activityModel.refresh(newValue) }
     }
-    var activity: [Activity] { activityModel.rows }
     var latestBatchID: UUID? { activityModel.latestBatchID }
     var latestBatch: [Activity] { activityModel.latestBatch }
 

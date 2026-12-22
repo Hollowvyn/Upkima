@@ -1,10 +1,6 @@
-@testable import FolderFeatures
-import MacFileSystem
-import RuleApplication
-import AppUpdatesFeature
 import RuleCore
 import Testing
-@testable import FolderRules
+@testable import FolderFeatures
 
 struct RuleDraftTests {
     @Test func normalizesEditsWithoutChangingTheDraftOrRuleID() throws {

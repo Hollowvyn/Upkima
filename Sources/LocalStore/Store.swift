@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import RuleApplication
-import RuleCore
 
 /// The private queue owns the SwiftData contexts and the weak owner registry. Only snapshots cross it.
 package final class Store: RecordStore {

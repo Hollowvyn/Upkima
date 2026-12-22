@@ -1,11 +1,9 @@
-@testable import FolderFeatures
-@testable import MacFileSystem
-import RuleApplication
-import AppUpdatesFeature
+import FolderFeatures
 import Foundation
+import RuleCore
 import Testing
 @testable import FolderRules
-@testable import RuleCore
+@testable import MacFileSystem
 
 @MainActor
 struct PreviewSelectionTests {
@@ -88,20 +86,22 @@ struct PreviewSelectionTests {
         model.review = review
         review.toggleAll()
         model.select(folder.id, page: .activity)
-        model.activityFilter.query = "invoice"
+        var filter = ActivityFilter()
+        filter.query = "invoice"
+        model.activityModel.setFilter(filter)
         model.select(folder.id, page: .activity)
-        #expect(model.activityFilter.query == "invoice")
+        #expect(model.activityModel.filter.query == "invoice")
         model.select(folder.id, page: .preview)
         #expect(model.review === review)
         #expect(model.review?.selectedCount == 0)
-        #expect(model.activityFilter == ActivityFilter())
+        #expect(model.activityModel.filter == ActivityFilter())
         try #require(model.changeRules { $0[0].destination = "Archive" })
         #expect(model.review == nil)
         model.review = review
         model.select(folder.id, page: .activity)
-        model.activityFilter.query = "invoice"
+        model.activityModel.setFilter(filter)
         model.select(nil)
         #expect(model.review == nil)
-        #expect(model.activityFilter == ActivityFilter())
+        #expect(model.activityModel.filter == ActivityFilter())
     }
 }

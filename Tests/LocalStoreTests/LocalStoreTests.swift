@@ -8,6 +8,144 @@ import Testing
 @testable import LocalStore
 
 @Suite struct LocalStoreTests {
+    @Test func freshStoreKeepsFolderAndUpdateDataSeparateAndEncrypted() throws {
+        let fixture = try Fixture()
+        let folder = WatchedFolder(path: "/PrivateInbox", rules: [
+            Rule(name: "PrivateInvoice", extensions: ["pdf"], destination: "Tax")
+        ])
+        var config = Configuration()
+        config.folders = [folder]
+        config.checkUpdates = true
+        let entry = Activity(folderID: folder.id, ruleName: "PrivateInvoice", source: "PrivateDocument", destination: "Tax")
+        let updates = Data("PrivateApp".utf8)
+        do {
+            let store = try fixture.open()
+            #expect(try store.read() == StoreRecords())
+            try store.transaction {
+                $0.configuration = config
+                $0.history = [entry]
+            }
+            try store.saveAppUpdates(updates)
+        }
+        try fixture.checkNoPlaintext()
+        let reopened = try fixture.open()
+        #expect(try reopened.read() == StoreRecords(configuration: config, history: [entry], appUpdates: updates))
+        try FolderRepository(reopened).clearHistory()
+        #expect(try reopened.read() == StoreRecords(configuration: config, appUpdates: updates))
+    }
+
+    @Test func missingOrWrongKeyDoesNotReplaceInstalledRecords() throws {
+        let fixture = try Fixture()
+        let saved = Data("PrivateApp".utf8)
+        try fixture.open().saveAppUpdates(saved)
+        #expect(throws: StorageError.self) {
+            try Store(directory: fixture.directory, filename: fixture.filename) { allowCreation in
+                #expect(!allowCreation)
+                throw StorageError("Simulated missing key")
+            }
+        }
+        #expect(throws: StorageError.self) {
+            try Store(directory: fixture.directory, filename: fixture.filename) { _ in SymmetricKey(size: .bits256) }
+        }
+        #expect(try fixture.open().loadAppUpdates() == saved)
+    }
+
+    @Test func refusesLinkToAnotherDatabase() throws {
+        let fixture = try Fixture()
+        let other = try Fixture()
+        let saved = Data("PrivateApp".utf8)
+        try other.open().saveAppUpdates(saved)
+        try FileManager.default.createSymbolicLink(at: fixture.files.legacy, withDestinationURL: other.files.legacy)
+        #expect(throws: StorageError.self) {
+            try Store(directory: fixture.directory, filename: fixture.filename) { _ in
+                Issue.record("A linked database must be rejected before requesting a key")
+                return SymmetricKey(size: .bits256)
+            }
+        }
+        #expect(try other.open().loadAppUpdates() == saved)
+    }
+
+    @Test func preservesUnrecognizedDatabase() throws {
+        let fixture = try Fixture()
+        let initial = Data("A different file".utf8)
+        try initial.write(to: fixture.files.legacy)
+        #expect(throws: StorageError.self) { try fixture.open() }
+        #expect(try Data(contentsOf: fixture.files.legacy) == initial)
+    }
+
+    @Test func failedEncodingRollsBackAndAllowsRetry() throws {
+        let fixture = try Fixture()
+        let store = try fixture.open()
+        let entry = Activity(folderID: UUID(), ruleName: "Invoices", source: "invoice.pdf", destination: "Tax")
+        let invalid = Activity(date: Date(timeIntervalSinceReferenceDate: .infinity), folderID: entry.folderID,
+                               ruleName: "Invalid", source: "a", destination: "b")
+        #expect(throws: (any Error).self) { try store.transaction { $0.history = [entry, invalid] } }
+        #expect(try store.read().history.isEmpty)
+        try store.transaction { $0.history = [entry] }
+        #expect(try store.read().history == [entry])
+    }
+
+    @Test func deferredConstraintErrorAtCommitReleasesTheTransaction() throws {
+        let fixture = try Fixture()
+        let db = try StoreDatabase(url: fixture.files.legacy)
+        try db.execute("PRAGMA foreign_keys = ON")
+        try db.execute("CREATE TABLE owners (id INTEGER PRIMARY KEY)")
+        try db.execute("CREATE TABLE files (owner REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED)")
+        do {
+            try db.transaction {
+                try db.execute("INSERT INTO files VALUES (9)")
+                #expect(try db.scalar("SELECT COUNT(*) FROM files") == 1)
+            }
+            Issue.record("The deferred constraint should prevent commit")
+        } catch is StorageError {}
+        #expect(try db.scalar("SELECT COUNT(*) FROM files") == 0)
+        try db.transaction {
+            try db.execute("INSERT INTO owners VALUES (9)")
+            try db.execute("INSERT INTO files VALUES (9)")
+        }
+        #expect(try db.scalar("SELECT owner FROM files") == 9)
+    }
+
+    @Test func legacyDatabasePreservesRulesAndHistoryWithoutGrantingUndo() throws {
+        let fixture = try Fixture()
+        let folderID = UUID()
+        // Build a version 1 database with the original payloads. New optional
+        // properties are intentionally absent, even if their defaults change.
+        let id = UUID()
+        do {
+            let db = try StoreDatabase(url: fixture.files.legacy)
+            try db.execute("CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), record BLOB NOT NULL)")
+            try db.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
+            try db.execute("PRAGMA user_version = 1")
+            func seal(_ json: [String: Any], kind: String) throws -> Data {
+                let data = try JSONSerialization.data(withJSONObject: json)
+                let box = try AES.GCM.seal(data, using: fixture.codec.key, authenticating: Data(kind.utf8))
+                return try #require(box.combined)
+            }
+            let rule: [String: Any] = ["id": id.uuidString, "name": "PDFs", "extensions": ["pdf"],
+                                       "contains": "", "destination": "Filed", "prefix": "", "enabled": true]
+            let folder: [String: Any] = ["id": folderID.uuidString, "path": "/Inbox",
+                                         "watching": true, "rules": [rule]]
+            let settings = try seal(["folders": [folder], "checkUpdates": false], kind: "configuration-v1")
+            let history = try seal(["id": id.uuidString, "date": 100, "folderID": folderID.uuidString,
+                                    "ruleName": "PDFs", "source": "a.pdf", "destination": "Filed/a.pdf"],
+                                   kind: "activity-v1")
+            try db.insertLegacy(settings, into: "settings")
+            try db.insertLegacy(history, into: "history")
+        }
+        let records = try fixture.open().read()
+        #expect(try fixture.markerVersion() == StoreFiles.markerVersion)
+        let folder = try #require(records.configuration.folders.first)
+        #expect(folder.watching)
+        #expect(folder.includeExisting != true)
+        #expect(folder.rules.first?.extensions == ["pdf"])
+        let entry = try #require(records.history.first)
+        #expect(entry.id == id)
+        #expect(!entry.canUndo)
+        #expect(records.intent == nil)
+        #expect(records.exclusions.isEmpty)
+    }
+
     @Test(arguments: [1, 2, 3])
     func migratesLegacyRecordsAndReopens(version: Int) throws {
         let fixture = try Fixture()
@@ -260,7 +398,7 @@ private final class Fixture {
             }
             if version == 3 {
                 try database.execute("CREATE TABLE checkpoints(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
-                expected.checkpoints = [WatchBaseline(folderID: folder.id, stamp: stamp, observed: [first.source: fingerprint])]
+                expected.checkpoints = [WatchBaseline(folderID: folder.id, stamp: stamp, protected: [first.source: FileOrigin(fingerprint)])]
                 try put(expected.checkpoints, kind: .checkpoints, in: "checkpoints", database: database)
                 try database.execute("CREATE TABLE app_updates(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
                 var updateRecord = AppUpdateRecord()
@@ -283,17 +421,25 @@ private final class Fixture {
     }
 
     private func put(_ payload: some Encodable, kind: RecordKind, in table: String, database: StoreDatabase) throws {
-        try SQLiteStatement(database.handle, "INSERT INTO \(table)(record) VALUES (?)").run(codec.seal(payload, kind: kind))
+        try database.insertLegacy(codec.seal(payload, kind: kind), into: table)
     }
 
     func checkNoPlaintext() throws {
         let files = try #require(FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]))
         for case let url as URL in files where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
             let bytes = try Data(contentsOf: url)
+            #expect(bytes.range(of: Data("PrivateApp".utf8).base64EncodedData()) == nil)
             for marker in ["PrivateInbox", "PrivateInvoice", "PrivateDocument", "PrivateApp"] {
                 #expect(bytes.range(of: Data(marker.utf8)) == nil)
             }
         }
+    }
+}
+
+private extension StoreDatabase {
+    func insertLegacy(_ record: Data, into table: String) throws {
+        let hex = record.map { String(format: "%02x", $0) }.joined()
+        try execute("INSERT INTO \(table)(record) VALUES (X'\(hex)')")
     }
 }
 

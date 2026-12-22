@@ -15,7 +15,7 @@ PRODUCTION = {
     "MacFileSystem": {"RuleCore", "RuleApplication"},
     "LocalStore": {"RuleCore", "RuleApplication", "AppUpdates"},
     "SharedUI": set(),
-    "FolderFeatures": {"SharedUI", "RuleApplication", "RuleCore"},
+    "FolderFeatures": {"SharedUI", "RuleCore"},
     "HomebrewUpdate": set(),
     "AppUpdates": set(),
     "MacAppUpdates": {"AppUpdates", "HomebrewUpdate"},
@@ -28,12 +28,14 @@ PRODUCTION = {
 }
 TESTS = {
     "HomebrewUpdateTests": {"HomebrewUpdate"},
-    "RuleCoreTests": {"RuleCore", "LocalStore", "RuleApplication", "MacFileSystem"},
+    "RuleCoreTests": {"RuleCore"},
+    "MacFileSystemTests": {"MacFileSystem", "RuleCore"},
+    "RuleApplicationTests": {"RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"},
     "AppUpdatesTests": {"AppUpdates", "HomebrewUpdate", "MacAppUpdates", "AppUpdatesFeature"},
     "LocalStoreTests": {"LocalStore", "RuleCore", "RuleApplication", "AppUpdates"},
     "FolderRulesTests": {
-        "FolderRules", "RuleCore", "AppUpdates", "AppUpdatesFeature", "RuleApplication",
-        "FolderFeatures", "SharedUI", "MacFileSystem", "LocalStore",
+        "FolderRules", "RuleCore", "AppUpdatesFeature", "RuleApplication",
+        "FolderFeatures", "MacFileSystem", "LocalStore",
     },
 }
 EXECUTABLES = {"FolderRules", "FolderRulesUpdater"}
@@ -126,6 +128,7 @@ def check_sources(source_root, targets, errors):
         sources = sorted(directory.rglob("*.swift"))
         if not sources:
             errors.append(f"{directory.relative_to(ROOT)}: no Swift sources found")
+        imported = set()
         for path in sources:
             code = NON_CODE.sub(
                 lambda match: re.sub(r"[^\n]", " ", match.group()),
@@ -134,6 +137,7 @@ def check_sources(source_root, targets, errors):
             path_label = path.relative_to(ROOT)
             for match in IMPORT.finditer(code):
                 module = match.group(1)
+                imported.add(module)
                 line = code.count("\n", 0, match.start(1)) + 1
                 if module in PRODUCTION or module in TESTS:
                     if module not in dependencies:
@@ -146,6 +150,8 @@ def check_sources(source_root, targets, errors):
                     errors.append(
                         f"{path_label}:{line}: move the {match.group().strip()} call into a platform adapter"
                     )
+        for unused in sorted(dependencies - imported):
+            errors.append(f"Package.swift: {name} declares {unused} but never imports it")
 
 
 def main():

@@ -18,10 +18,6 @@ extension AppSession {
         get { router.palette }
         set { router.palette = newValue && !hasPresentation }
     }
-    var activityFilter: ActivityFilter {
-        get { activityModel.filter }
-        set { activityModel.setFilter(newValue) }
-    }
     var sheet: Sheet? {
         get { presentedSheet?.value }
         set {
@@ -72,7 +68,7 @@ extension AppSession {
         guard !busy, !hasPresentation else { return }
         if let id, !config.folders.contains(where: { $0.id == id }) { return }
         if selection != id { review = nil }
-        if page == .activity && next != .activity { activityFilter = ActivityFilter() }
+        if page == .activity && next != .activity { activityModel.setFilter(ActivityFilter()) }
         router.select(id, page: next)
         activityModel.show(folder)
         notice = nil
@@ -82,7 +78,7 @@ extension AppSession {
     func showSettings() {
         guard !busy, !hasPresentation else { return }
         login = testing ? .notRegistered : SMAppService.mainApp.status
-        activityFilter = ActivityFilter()
+        activityModel.setFilter(ActivityFilter())
         router.settings()
         notice = nil
     }

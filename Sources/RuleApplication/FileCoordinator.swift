@@ -87,7 +87,6 @@ package struct FileCoordinator: Sendable {
                     throw StorageError("Restore the original folder settings before continuing.")
                 }
                 state.configuration.folders[index].watching = false
-                work.quarantined[id] = state.intent
                 work.queues[id] = nil
                 state.checkpoints.removeAll { $0.folderID == id }
             } else if !reversing || entry.undoneAt != nil {

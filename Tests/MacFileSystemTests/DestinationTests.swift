@@ -1,6 +1,6 @@
 import Foundation
+import RuleCore
 import Testing
-@testable import RuleCore
 @testable import MacFileSystem
 
 @Suite struct DestinationTests {

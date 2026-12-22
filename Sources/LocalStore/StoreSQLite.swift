@@ -46,10 +46,10 @@ final class StoreDatabase {
 
     func scalar(_ sql: String) throws -> Int {
         let query = try SQLiteStatement(handle, sql)
-        guard try query.step(), sqlite3_column_type(query.statement, 0) == SQLITE_INTEGER else {
+        guard try query.step() else {
             throw StorageError("Expected an integer from the local database.")
         }
-        return query.integer()
+        return try query.number(column: 0)
     }
 
     func backup(to destination: StoreDatabase) throws {
@@ -80,7 +80,7 @@ final class StoreDatabase {
 }
 
 final class SQLiteStatement {
-    fileprivate let statement: OpaquePointer
+    private let statement: OpaquePointer
 
     init(_ handle: OpaquePointer, _ sql: String) throws {
         var prepared: OpaquePointer?
@@ -101,40 +101,9 @@ final class SQLiteStatement {
         }
     }
 
-    func run(_ record: Data? = nil) throws {
-        guard sqlite3_bind_parameter_count(statement) == (record == nil ? 0 : 1) else {
-            throw StorageError("The database statement expects different parameters.")
-        }
-        guard let record else {
-            defer { sqlite3_reset(statement) }
-            _ = try step()
-            return
-        }
-
-        // Borrow the buffer only until step returns. Clear even on a failed
-        // insert so the next batch row cannot reuse a pointer to stale data.
-        try record.withUnsafeBytes { bytes in
-            defer {
-                sqlite3_reset(statement)
-                sqlite3_clear_bindings(statement)
-            }
-            let bound = bytes.isEmpty
-                ? sqlite3_bind_zeroblob(statement, 1, 0)
-                : sqlite3_bind_blob64(statement, 1, bytes.baseAddress, UInt64(bytes.count), nil)
-            guard bound == SQLITE_OK else {
-                throw StorageError(database: sqlite3_db_handle(statement))
-            }
-            _ = try step()
-        }
-    }
-
-    func integer() -> Int {
-        Int(sqlite3_column_int64(statement, 0))
-    }
-
     func number(column: Int32) throws -> Int {
         guard sqlite3_column_type(statement, column) == SQLITE_INTEGER else {
-            throw StorageError("The migration marker is incomplete.")
+            throw StorageError("Expected an integer from the local database.")
         }
         return Int(sqlite3_column_int64(statement, column))
     }
@@ -147,14 +116,13 @@ final class SQLiteStatement {
         return String(cString: value)
     }
 
-    func data(column: Int32 = 0) throws -> Data {
-        guard column >= 0, column < sqlite3_data_count(statement),
-              sqlite3_column_type(statement, column) == SQLITE_BLOB else {
+    func data() throws -> Data {
+        guard sqlite3_data_count(statement) > 0, sqlite3_column_type(statement, 0) == SQLITE_BLOB else {
             throw StorageError("The saved record is missing or has the wrong format.")
         }
-        let count = Int(sqlite3_column_bytes(statement, column))
+        let count = Int(sqlite3_column_bytes(statement, 0))
         if count == 0 { return Data() }
-        guard let base = sqlite3_column_blob(statement, column) else {
+        guard let base = sqlite3_column_blob(statement, 0) else {
             throw StorageError(database: sqlite3_db_handle(statement))
         }
         // SQLite invalidates this address when the cursor advances.

@@ -1,7 +1,7 @@
-@testable import AppUpdates
-@testable import MacAppUpdates
+import AppUpdates
 import Foundation
 import Testing
+@testable import MacAppUpdates
 
 struct DiscoveryTests {
     @Test func matchesTheRealCopyAndPreservesItsCustomFolder() async throws {

@@ -42,7 +42,7 @@ private struct UpdateHeader: View {
             }
             Spacer()
             if model.isScanning { ProgressView().controlSize(.small) }
-            Button(model.isScanning ? "Checking…" : "Check Now", action: model.checkNow)
+            Button(model.isScanning ? "Checking…" : "Check Now") { model.send(.checkNow) }
                 .disabled(model.isBusy).help("Check for app updates (⌘R)")
         }.padding(.bottom, 12)
     }
@@ -157,7 +157,7 @@ private struct UpdateFooter: View {
                     .font(.callout).foregroundStyle(.secondary).lineLimit(3)
                 Spacer()
                 Button("Stop After Current") { model.send(.stopAfterCurrent) }
-                    .disabled(!model.runningPrompt.isEmpty)
+                    .disabled(model.quitApproval != nil)
             } else {
                 VStack(alignment: .leading, spacing: 3) {
                     if let message = model.message {

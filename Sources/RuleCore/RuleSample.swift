@@ -1,5 +1,3 @@
-import Foundation
-
 extension Rule {
     /// The editor and the preview must agree on which rules get first refusal.
     public func place(in rules: inout [Rule]) {

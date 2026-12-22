@@ -1,9 +1,9 @@
-import RuleApplication
 import Foundation
-import Testing
-@testable import RuleCore
-@testable import MacFileSystem
 import LocalStore
+import RuleCore
+import Testing
+@testable import MacFileSystem
+@testable import RuleApplication
 
 @Suite struct CleanupSafetyTests {
     private final class Fixture {
@@ -33,12 +33,13 @@ import LocalStore
             return try #require(Engine.scan(folder, resolveTrash: { _ in target }).first)
         }
 
-        func store() throws -> Store {
+        func coordinator() throws -> FileCoordinator {
             let store = try Store(directory: root.appending(component: "Data"), testing: true)
             var config = Configuration()
             config.folders = [folder]
-            try store.save(config)
-            return store
+            let repository = FolderRepository(store)
+            try repository.commit(config, replacing: repository.load())
+            return FileCoordinator(repository: repository, files: LiveFileOperations())
         }
     }
 
@@ -47,20 +48,20 @@ import LocalStore
         let plan = try f.plan()
         #expect(plan.trash && plan.blockedReason == nil)
         #expect(plan.displayDestination == "Trash/" + f.file)
-        let result = try await f.store().move(plan, in: f.folder, batchID: UUID(), automatic: true)
+        let result = try await f.coordinator().move(plan, in: f.folder, batchID: UUID(), automatic: true)
         #expect(result.trashed == true && result.canUndo)
         #expect(try Data(contentsOf: plan.destination) == f.bytes)
         try Data("other".utf8).write(to: f.source)
-        let db = try f.store()
-        let blocked = try await db.undo(result.id, in: f.folder)
+        let coordinator = try f.coordinator()
+        let blocked = try await coordinator.undo(result.id, in: f.folder)
         #expect(blocked.undoError != nil)
         #expect(try Data(contentsOf: f.source) == Data("other".utf8))
         try f.manager.removeItem(at: f.source)
-        let reverted = try await db.undo(result.id, in: f.folder)
+        let reverted = try await coordinator.undo(result.id, in: f.folder)
         #expect(reverted.undoneAt != nil)
         #expect(try Data(contentsOf: f.source) == f.bytes)
-        #expect(try db.exclusions(for: f.folder).first?.restored == true)
-        #expect(try db.history().count == 1)
+        #expect(try coordinator.exclusions(for: f.folder).first?.restored == true)
+        #expect(try coordinator.repository.history().count == 1)
     }
 
     @Test func trashCollisionAndChangedSourceNeverFallBackToDeletion() throws {
@@ -69,12 +70,12 @@ import LocalStore
         let other = Data("other".utf8)
         try other.write(to: plan.destination)
         #expect(try f.plan().blockedReason != nil)
-        #expect(throws: RuleError.self) { try Engine.apply(plan) }
+        #expect(throws: RuleError.self) { try Engine.perform(Engine.prepare(plan)) }
         #expect(try Data(contentsOf: plan.destination) == other)
         #expect(try Data(contentsOf: f.source) == f.bytes)
         try f.manager.removeItem(at: plan.destination)
         try other.write(to: f.source, options: .atomic)
-        #expect(throws: RuleError.self) { try Engine.apply(plan) }
+        #expect(throws: RuleError.self) { try Engine.perform(Engine.prepare(plan)) }
         #expect(try Data(contentsOf: f.source) == other)
         #expect(!f.manager.fileExists(atPath: plan.destination.path))
     }
@@ -105,7 +106,7 @@ import LocalStore
         f.folder.rules = [RuleTemplate.cleanup.draft(existing: [])]
         let future = Date(timeIntervalSinceNow: 45 * 86400)
         let plan = try #require(Engine.preview(f.folder, now: future).first)
-        let result = try await f.store().move(plan, in: f.folder, batchID: UUID(), automatic: true)
+        let result = try await f.coordinator().move(plan, in: f.folder, batchID: UUID(), automatic: true)
         #expect(result.error != nil && !result.canUndo)
         #expect(try Data(contentsOf: f.source) == f.bytes)
     }
@@ -117,10 +118,10 @@ import LocalStore
         let f = try Fixture()
         let plan = try #require(Engine.preview(f.folder).first)
         try #require(plan.trash && plan.blockedReason == nil)
-        let local = try f.store()
-        let moved = try await local.move(plan, in: f.folder, batchID: UUID(), automatic: false)
+        let coordinator = try f.coordinator()
+        let moved = try await coordinator.move(plan, in: f.folder, batchID: UUID(), automatic: false)
         try #require(moved.canUndo)
-        let restored = try await local.undo(moved.id, in: f.folder)
+        let restored = try await coordinator.undo(moved.id, in: f.folder)
         #expect(restored.undoneAt != nil)
         #expect(try Data(contentsOf: f.source) == f.bytes)
         #expect(!f.manager.fileExists(atPath: plan.destination.path))

@@ -19,13 +19,12 @@ package struct StoreRecords: Sendable, Equatable {
 
     package init(configuration: Configuration = Configuration(), history: [Activity] = [],
                  intent: Data? = nil, exclusions: [WatchExclusion] = [],
-                 checkpoints: [WatchBaseline] = [], work: WorkLedger? = nil, appUpdates: Data? = nil) {
+                 checkpoints: [WatchBaseline] = [], appUpdates: Data? = nil) {
         self.configuration = configuration
         self.history = history
         self.intent = intent
         self.exclusions = exclusions
         self.checkpoints = checkpoints
-        self.work = work
         self.appUpdates = appUpdates
     }
 }
@@ -36,13 +35,8 @@ package protocol RecordStore: Sendable {
 }
 
 package protocol RuleRepository: Sendable {
-    func load() throws -> Configuration
     func revision(_ id: UUID) throws -> UInt64
     func commit(_ next: Configuration, replacing previous: Configuration) throws
-}
-
-package protocol ActivityReading: Sendable {
-    func history() throws -> [Activity]
 }
 
 package protocol FileEffects: Sendable {

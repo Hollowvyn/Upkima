@@ -1,8 +1,6 @@
-import RuleApplication
 import Foundation
-@testable import RuleCore
-@testable import MacFileSystem
-import LocalStore
+import MacFileSystem
+import RuleCore
 import Testing
 
 @MainActor
@@ -53,19 +51,16 @@ final class WatchFixture {
 @Test @MainActor func watchPreviewAndApplyOnlyNewFiles() async throws {
     let fixture = try WatchFixture()
     defer { try? fixture.cleanup() }
-    let storage = fixture.directory.appending(component: "AppData", directoryHint: .isDirectory)
-    let store = try Store(directory: storage, testing: true)
-    var config = Configuration()
-    config.folders = [fixture.folder]
-    try store.save(config)
-    let folder = try #require(try store.load().folders.first)
+    let folder = fixture.folder
+    let nested = fixture.directory.appending(component: "Nested", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
     try fixture.write("old.pdf")
     try await fixture.watcher.start(folder)
     try fixture.write("old.pdf", value: "edit to existing file")
     try fixture.write(".hidden.pdf")
     try fixture.write("unfinished.pdf.part")
     try fixture.write("unfinished.pdf", value: "")
-    try Data("nested".utf8).write(to: storage.appending(component: "ignored.pdf"))
+    try Data("nested".utf8).write(to: nested.appending(component: "ignored.pdf"))
     try FileManager.default.createSymbolicLink(
         at: fixture.directory.appending(component: "alias.pdf"),
         withDestinationURL: fixture.directory.appending(component: "old.pdf")
@@ -82,17 +77,8 @@ final class WatchFixture {
     let plans = try Engine.preview(folder, only: names)
     let plan = try #require(plans.first)
     #expect(!FileManager.default.fileExists(atPath: plan.destination.path))
-    #expect(try store.history().isEmpty)
     try #require(fixture.watcher.isCurrent(folderID: folder.id, filename: plan.source.lastPathComponent))
-    try Engine.apply(plan)
-    try store.append([Activity(folderID: folder.id, ruleName: plan.ruleName,
-                               source: plan.source.lastPathComponent,
-                               destination: plan.destination.lastPathComponent)])
-    let log = try Store(directory: storage, testing: true).history()
-    #expect(log.count == 1)
-    #expect(log.first?.source == "invoice.PDF")
-    #expect(log.first?.destination == "paid-invoice.PDF")
-    #expect(log.first?.ruleName == "File receipts")
+    try applyPlan(plan)
     #expect(!FileManager.default.fileExists(atPath: plan.source.path))
     #expect(try String(contentsOf: plan.destination, encoding: .utf8) == "second write")
     #expect(plan.destination.lastPathComponent == "paid-invoice.PDF")
@@ -178,7 +164,7 @@ final class WatchFixture {
     try fixture.write(name)
     try await fixture.wait { fixture.deliveries.count == 1 }
     let first = try #require(try Engine.preview(fixture.folder).first)
-    try Engine.apply(first)
+    try applyPlan(first)
     try fixture.write(name, value: "second")
     fixture.watcher.didMove(folderID: fixture.folder.id, names: [name])
     try await fixture.wait { fixture.deliveries.count == 2 }
@@ -194,7 +180,6 @@ final class WatchFixture {
     let old = "old.pdf"
     try fixture.write(old)
     try await fixture.watcher.start(folder)
-    fixture.watcher.rescan(folderID: folder.id)
     try fixture.write("fresh.pdf")
     try await fixture.wait { !fixture.deliveries.isEmpty }
     #expect(fixture.deliveries == [["fresh.pdf"]])
@@ -210,7 +195,7 @@ final class WatchFixture {
     #expect(plans.count == 3)
     for plan in plans {
         try #require(fixture.watcher.isCurrent(folderID: folder.id, filename: plan.source.lastPathComponent))
-        try Engine.apply(plan)
+        try applyPlan(plan)
         #expect(FileManager.default.fileExists(atPath: plan.destination.path))
     }
 }
@@ -236,7 +221,9 @@ final class WatchFixture {
     fixture.deliveries.removeAll()
     try fixture.write(restored, value: "edited after undo")
     try fixture.write("second.pdf")
-    fixture.watcher.rescan(folderID: folder.id)
+    var edited = folder
+    edited.rules[0].destination = "Archive"
+    fixture.watcher.updateRules(edited)
     try await fixture.wait { !fixture.deliveries.isEmpty }
     #expect(fixture.deliveries == [["second.pdf"]])
     #expect(try decoded.isCurrent(in: folder))
@@ -274,7 +261,9 @@ final class WatchFixture {
     try fixture.write("another.pdf")
     try await fixture.wait { fixture.deliveries.count == 3 }
     #expect(fixture.deliveries.last == ["another.pdf"])
-    fixture.watcher.rescan(folderID: folder.id)
+    var edited = folder
+    edited.rules[0].destination = "Archive"
+    fixture.watcher.updateRules(edited)
     try await fixture.wait { fixture.deliveries.count == 4 }
     #expect(fixture.deliveries.last == ["new.pdf", "another.pdf", failed])
 }

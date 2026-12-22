@@ -1,4 +1,3 @@
-import Foundation
 import RuleApplication
 import RuleCore
 

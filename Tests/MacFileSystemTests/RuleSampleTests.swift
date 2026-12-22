@@ -1,6 +1,6 @@
 import Foundation
+import RuleCore
 import Testing
-@testable import RuleCore
 @testable import MacFileSystem
 
 /// Every sample uses a fresh, selected folder and the same entry points as

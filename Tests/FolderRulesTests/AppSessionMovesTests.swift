@@ -1,7 +1,4 @@
-@testable import FolderFeatures
-import MacFileSystem
-import RuleApplication
-import AppUpdatesFeature
+import FolderFeatures
 import Foundation
 import RuleCore
 import Testing
@@ -57,7 +54,7 @@ import Testing
     try await waitForWork(historyCount: 4)
     try #require(prior.selectedCount == 2)
     try #require(prior.selectedPlans.map(\.source.lastPathComponent) == ["invoice.pdf", "standby.pdf"])
-    try #require(model.latestBatch.count == 2 && model.activity.count == 4)
+    try #require(model.latestBatch.count == 2 && model.activityModel.rows.count == 4)
 
     model.undoLast()
     try await waitForWork(historyCount: 4)

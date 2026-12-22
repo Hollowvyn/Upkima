@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
+import MacFileSystem
 import RuleCore
-@testable import MacFileSystem
 import Testing
 
 @Suite struct PreviewReportTests {
@@ -30,7 +30,6 @@ import Testing
             #expect(review.plans.map(\.source.lastPathComponent) == ["move.pdf", "taken.pdf"])
             #expect(review.plans.first?.blockedReason == nil)
             #expect(review.plans.last?.blockedReason != nil)
-            #expect(review.unmatchedCount == 3)
             #expect(review.unmatched.map(\.name) == ["README", "busy.pdf", "drawing.PNG"])
             let reasons = Dictionary(uniqueKeysWithValues: review.unmatched.map { ($0.name, $0.reason) })
             #expect(reasons["busy.pdf"]?.contains("busy") == true)
@@ -40,7 +39,7 @@ import Testing
             #expect(try Engine.preview(folder) == pending)
             #expect(try manager.contentsOfDirectory(atPath: filed.path) == ["taken.pdf"])
             #expect(try Data(contentsOf: filed.appending(component: "taken.pdf")) == Data([99]))
-            try Engine.apply(#require(pending.first))
+            try applyPlan(#require(pending.first))
             #expect(try Data(contentsOf: filed.appending(component: "move.pdf")) == Data([42]))
         }
     }

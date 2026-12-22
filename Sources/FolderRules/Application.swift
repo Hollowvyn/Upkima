@@ -7,6 +7,14 @@ import ServiceManagement
 @main
 enum FolderRules {
     @MainActor static func main() {
+        #if DEBUG
+        if CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--ui-test-updates") {
+            let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
+            run(.shared, model: AppSession(directory: directory, testing: true))
+            return
+        }
+        #endif
+
         guard let lock = UpdateLock() else { return }
         defer { lock.unlock() }
         let app = NSApplication.shared
@@ -19,20 +27,15 @@ enum FolderRules {
             alert.runModal()
             return
         }
-        app.setActivationPolicy(.accessory)
-        let delegate = AppDelegate(model: makeWorkspace())
-        app.delegate = delegate
-        withExtendedLifetime(delegate) { app.run() }
+        let directory = URL.applicationSupportDirectory.appending(component: "Folder Rules")
+        run(app, model: AppSession(directory: directory, testing: false))
     }
 
-    @MainActor private static func makeWorkspace() -> AppSession {
-        #if DEBUG
-        if CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--ui-test-updates") {
-            let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
-            return AppSession(directory: directory, testing: true)
-        }
-        #endif
-        return AppSession(directory: URL.applicationSupportDirectory.appending(component: "Folder Rules"), testing: false)
+    @MainActor private static func run(_ app: NSApplication, model: AppSession) {
+        app.setActivationPolicy(.accessory)
+        let delegate = AppDelegate(model: model)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
