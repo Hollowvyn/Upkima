@@ -18,7 +18,9 @@ Run the relevant check from the repository root on macOS.
 | Long idle | `.agents/skills/folder-rules-performance/scripts/measure.sh --idle` | Process CPU and accepted follow-up inspections over 130 seconds. Attach Instruments to the printed PID for wakeups and event sources. |
 | UI stalls during real work | `TEST_LARGE_FOLDER=1 ./test-ui.sh` on an unlocked Mac, then Swift Tasks and Main Thread in Instruments as needed | Main-actor work, task count and the interaction that stalled. The harness focuses a real window. |
 
-The [probe](scripts/Measure.swift) compiles optimized RuleCore and runs in a temporary directory. It warms the inventory of 9,999 text files and one PDF before starting a new-files-only watch. Compare the first three seconds after activation separately from the longer idle run. The injected clock counts completed, accepted inventories from any trigger. A scan still in flight at the cutoff can go uncounted. Use a trace to attribute events or count OS wakeups. The editor sample ranks the PDF and the age test reuses an in-memory inventory ten times. Compilation and file creation are excluded. Never extrapolate these numbers to battery life or all folders.
+The [probe](scripts/Measure.swift) compiles optimized RuleCore and runs in a temporary directory. It warms the inventory of 9,999 text files and one PDF before starting a new-files-only watch. The editor sample ranks the PDF and the age test reuses an in-memory inventory ten times. Compilation and fixture creation are excluded.
+
+Compare the first three seconds after activation separately from sustained idle. The probe counts completed, accepted inventories from any trigger and prints the first eight offsets from watch start. Look for early scans and later checks around 60 and 120 seconds. A scan in flight at the cutoff can go uncounted. Timing alone cannot distinguish FSEvents from alarms. Use a trace to attribute events or count OS wakeups. Never extrapolate these numbers to battery life or all folders.
 
 For UI tests use the debug harness. The release app ignores `--ui-test` and can open the real store and resume live watchers.
 

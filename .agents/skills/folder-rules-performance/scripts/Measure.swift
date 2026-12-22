@@ -29,6 +29,7 @@ struct Measure {
         print("10,000 files | process CPU in milliseconds | warm inventory | new files only")
         if CommandLine.arguments.dropFirst().first == "--idle" {
             print("Observe the isolated watcher for 130 seconds. PID \(getpid())")
+            fflush(nil)
             try await measureWatch(folder, seconds: 130)
             return
         }
@@ -67,8 +68,14 @@ struct Measure {
         var inspections = 0
         var delivered = 0
         var issue: String?
+        let started = ContinuousClock.now
+        var offsets: [Duration] = []
         let watcher = ArrivalWatcher(
-            now: { inspections += 1; return Date() },
+            now: {
+                inspections += 1
+                if offsets.count < 8 { offsets.append(started.duration(to: .now)) }
+                return Date()
+            },
             onArrival: { _, names in delivered += names.count },
             onIssue: { _, message in issue = message }
         )
@@ -82,5 +89,6 @@ struct Measure {
         guard delivered == 0 else { throw RuleError("Delivered a protected file") }
         print(String(format: "activation %.2f ms | next %d s %.2f ms | follow-up inspections %d",
                      activated - start, seconds, end - activated, inspections))
+        if !offsets.isEmpty { print("First inspections since start: \(offsets)") }
     }
 }
