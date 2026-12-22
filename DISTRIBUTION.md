@@ -9,7 +9,7 @@ Use [Homebrew](#homebrew) for installation and updates, or [install with Finder]
 Upkima has its own [Homebrew tap](https://docs.brew.sh/Taps) in this public repository. You don’t need a GitHub account. If you already have a copy in Applications, [check how to switch](#switch-to-homebrew) first.
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/Upkima.git
+brew tap tobiolutimehin/folderrules https://github.com/Hollowvyn/Upkima.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
@@ -33,7 +33,7 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 
 Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or the same `brew upgrade` command below. Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
 
-For an existing Homebrew installation, `brew update` follows the GitHub redirect and keeps the tap and cask names. Some Homebrew versions require you to trust the cask again after its repository URL changes. If **Update & Restart** reports that Homebrew could not refresh, run these commands. Confirm the redirect is to `tobiolutimehin/Upkima` before trusting the cask.
+For an existing Homebrew installation, `brew update` follows the GitHub redirect and keeps the tap and cask names. Some Homebrew versions require you to trust the cask again after its repository URL changes. If **Update & Restart** reports that Homebrew could not refresh, run these commands. Confirm the redirect is to `Hollowvyn/Upkima` before trusting the cask.
 
 ```sh
 brew update
@@ -82,7 +82,7 @@ brew untap tobiolutimehin/folderrules
 
 ## Drag-and-drop DMG
 
-On the [latest release page](https://github.com/tobiolutimehin/Upkima/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules.app** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
+On the [latest release page](https://github.com/Hollowvyn/Upkima/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules.app** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
 
 ### Verify the download
 
@@ -139,6 +139,6 @@ gh release create "v$version" --verify-tag --title "Upkima $version" --generate-
 
 After publishing, download the public DMG and verify it against the staged copy. Update the direct download links, release details and signing guidance in the [README](README.md#installation), [user guide](GUIDE.md#installation) and [download page](docs/index.html). Update the checksum example here. The links target a specific release because the asset name includes the version.
 
-GitHub Pages serves [the download page](https://tobiolutimehin.github.io/Upkima/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the two commands above.
+GitHub Pages serves [the download page](https://hollowvyn.github.io/Upkima/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the two commands above.
 
 For an identified-developer release, arrange a Developer ID Application certificate and Apple notarization credentials. Follow Apple's [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) workflows. Sign the hardened app and disk image, notarize and staple the final image, and then generate checksums and the cask from those final bytes. The current scripts produce personal ad-hoc builds only.

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://tobiolutimehin.github.io/Upkima/">Download</a> &nbsp;·&nbsp;
+  <a href="https://hollowvyn.github.io/Upkima/">Download</a> &nbsp;·&nbsp;
   <a href="GUIDE.md">Guide</a> &nbsp;·&nbsp;
   <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#build-and-test">Build</a>
@@ -22,7 +22,7 @@ Install with [Homebrew](https://brew.sh/) on **Apple silicon** running **macOS 1
 **Upgrading from 1.x?** Back up your configuration and local data before first launching Upkima. First launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade backup. [Back up and update](DISTRIBUTION.md#before-you-update)
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/Upkima.git
+brew tap tobiolutimehin/folderrules https://github.com/Hollowvyn/Upkima.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 open "/Applications/Folder Rules.app"
 ```
@@ -35,7 +35,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
-[Download the 2.1.0 DMG](https://github.com/tobiolutimehin/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
+[Download the 2.1.0 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
 
 ## Architecture
 
@@ -88,7 +88,7 @@ Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdat
 <details>
 <summary>Where to start in the source</summary>
 
-The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.1.0 release source](https://github.com/tobiolutimehin/Upkima/tree/v2.1.0).
+The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.1.0 release source](https://github.com/Hollowvyn/Upkima/tree/v2.1.0).
 
 - **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/Upkima/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
 - **Watching** · [File identity](Sources/MacFileSystem/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).
@@ -127,7 +127,7 @@ Use Xcode 16 or later. Open `Upkima.xcodeproj`, select **UpkimaDebug → My Mac*
 You can also build and run Debug from Terminal.
 
 ```sh
-git clone https://github.com/tobiolutimehin/Upkima.git
+git clone https://github.com/Hollowvyn/Upkima.git
 cd Upkima
 ./run.sh
 ```
@@ -142,7 +142,7 @@ swift test
 Scripts/test-restart.sh
 ```
 
-The [Validate macOS workflow](https://github.com/tobiolutimehin/Upkima/actions/workflows/validate.yml) runs the keyboard UI suite on a GitHub-hosted Mac for pull requests and pushes to `main`. To run it for another pushed branch, select that branch in **Run workflow**. For an intentional local run, `./test-ui.sh` needs an unlocked desktop and takes keyboard focus.
+The [Validate macOS workflow](https://github.com/Hollowvyn/Upkima/actions/workflows/validate.yml) runs the keyboard UI suite on a GitHub-hosted Mac for pull requests and pushes to `main`. To run it for another pushed branch, select that branch in **Run workflow**. For an intentional local run, `./test-ui.sh` needs an unlocked desktop and takes keyboard focus.
 
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
@@ -165,8 +165,8 @@ The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) b
 
 </details>
 
-[Releases](https://github.com/tobiolutimehin/Upkima/releases) · [Packaging and distribution](DISTRIBUTION.md#build-and-publish) · [Report an issue](https://github.com/tobiolutimehin/Upkima/issues)
+[Releases](https://github.com/Hollowvyn/Upkima/releases) · [Packaging and distribution](DISTRIBUTION.md#build-and-publish) · [Report an issue](https://github.com/Hollowvyn/Upkima/issues)
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/Upkima/tags).
+[GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/Hollowvyn/Upkima/tags).

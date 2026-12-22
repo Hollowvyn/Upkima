@@ -15,7 +15,7 @@ If you already installed the app by dragging it into Applications, follow the [s
 Open **Terminal** and run these two commands. The first adds this project as a source of software for [Homebrew](https://brew.sh/). The second installs Upkima.
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/Upkima.git
+brew tap tobiolutimehin/folderrules https://github.com/Hollowvyn/Upkima.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
@@ -23,7 +23,7 @@ When the installation finishes, open **Folder Rules.app** in Applications. The w
 
 ### Install without Homebrew
 
-[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg)
+[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg)
 
 1. In **Downloads**, double-click `Upkima-2.1.0-arm64.dmg`.
 2. In the window that opens, drag **Folder Rules.app** onto **Applications**.
@@ -189,7 +189,7 @@ To update Upkima itself, open **Settings** and click **Check Now**. For reminder
 
 If you expected a button and see only **View release**, make sure you opened the copy Homebrew installed. [Troubleshoot Homebrew updates](DISTRIBUTION.md#update-with-homebrew). If your Mac blocks the updated app, [review the warning](#if-your-mac-blocks-upkima).
 
-Starting with version 1.2.1, the app compares its version to the [latest Upkima release](https://github.com/tobiolutimehin/Upkima/releases/latest). It sends an HTTPS request to [GitHub’s release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives normal network request metadata. The app sends no credentials or folder data. Release tags use three numeric parts with an optional leading `v`. Source builds use the same channel. Development executables without version metadata show the latest release only.
+Starting with version 1.2.1, the app compares its version to the [latest Upkima release](https://github.com/Hollowvyn/Upkima/releases/latest). It sends an HTTPS request to [GitHub’s release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives normal network request metadata. The app sends no credentials or folder data. Release tags use three numeric parts with an optional leading `v`. Source builds use the same channel. Development executables without version metadata show the latest release only.
 
 ## Uninstall
 

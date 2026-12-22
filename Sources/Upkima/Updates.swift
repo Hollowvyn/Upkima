@@ -5,7 +5,7 @@ import RuleApplication
 
 @Observable @MainActor
 final class Updates {
-    private static let repository = "tobiolutimehin/Upkima"
+    private static let repository = "Hollowvyn/Upkima"
     static let endpoint = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let releasePage = URL(string: "https://github.com/\(repository)/releases/latest")!
     private static let installedVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String

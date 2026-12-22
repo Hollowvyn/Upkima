@@ -92,7 +92,7 @@ cask "folder-rules" do
   url "file://#{__dir__}/../Releases/Upkima-#{version}-arm64.dmg"
   name "Upkima"
   desc "Preview, automate and undo local file organization"
-  homepage "https://github.com/tobiolutimehin/Upkima"
+  homepage "https://github.com/Hollowvyn/Upkima"
 
   depends_on arch: :arm64
   depends_on macos: :sonoma
