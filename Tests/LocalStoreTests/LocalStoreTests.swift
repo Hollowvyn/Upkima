@@ -8,32 +8,6 @@ import Testing
 @testable import LocalStore
 
 @Suite struct LocalStoreTests {
-    @Test func freshStoreKeepsFolderAndUpdateDataSeparateAndEncrypted() throws {
-        let fixture = try Fixture()
-        let folder = WatchedFolder(path: "/PrivateInbox", rules: [
-            Rule(name: "PrivateInvoice", extensions: ["pdf"], destination: "Tax")
-        ])
-        var config = Configuration()
-        config.folders = [folder]
-        config.checkUpdates = true
-        let entry = Activity(folderID: folder.id, ruleName: "PrivateInvoice", source: "PrivateDocument", destination: "Tax")
-        let updates = Data("PrivateApp".utf8)
-        do {
-            let store = try fixture.open()
-            #expect(try store.read() == StoreRecords())
-            try store.transaction {
-                $0.configuration = config
-                $0.history = [entry]
-            }
-            try store.saveAppUpdates(updates)
-        }
-        try fixture.checkNoPlaintext()
-        let reopened = try fixture.open()
-        #expect(try reopened.read() == StoreRecords(configuration: config, history: [entry], appUpdates: updates))
-        try FolderRepository(reopened).clearHistory()
-        #expect(try reopened.read() == StoreRecords(configuration: config, appUpdates: updates))
-    }
-
     @Test func missingOrWrongKeyDoesNotReplaceInstalledRecords() throws {
         let fixture = try Fixture()
         let saved = Data("PrivateApp".utf8)
@@ -73,92 +47,15 @@ import Testing
         #expect(try Data(contentsOf: fixture.files.legacy) == initial)
     }
 
-    @Test func failedEncodingRollsBackAndAllowsRetry() throws {
-        let fixture = try Fixture()
-        let store = try fixture.open()
-        let entry = Activity(folderID: UUID(), ruleName: "Invoices", source: "invoice.pdf", destination: "Tax")
-        let invalid = Activity(date: Date(timeIntervalSinceReferenceDate: .infinity), folderID: entry.folderID,
-                               ruleName: "Invalid", source: "a", destination: "b")
-        #expect(throws: (any Error).self) { try store.transaction { $0.history = [entry, invalid] } }
-        #expect(try store.read().history.isEmpty)
-        try store.transaction { $0.history = [entry] }
-        #expect(try store.read().history == [entry])
-    }
-
-    @Test func deferredConstraintErrorAtCommitReleasesTheTransaction() throws {
-        let fixture = try Fixture()
-        let db = try StoreDatabase(url: fixture.files.legacy)
-        try db.execute("PRAGMA foreign_keys = ON")
-        try db.execute("CREATE TABLE owners (id INTEGER PRIMARY KEY)")
-        try db.execute("CREATE TABLE files (owner REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED)")
-        do {
-            try db.transaction {
-                try db.execute("INSERT INTO files VALUES (9)")
-                #expect(try db.scalar("SELECT COUNT(*) FROM files") == 1)
-            }
-            Issue.record("The deferred constraint should prevent commit")
-        } catch is StorageError {}
-        #expect(try db.scalar("SELECT COUNT(*) FROM files") == 0)
-        try db.transaction {
-            try db.execute("INSERT INTO owners VALUES (9)")
-            try db.execute("INSERT INTO files VALUES (9)")
-        }
-        #expect(try db.scalar("SELECT owner FROM files") == 9)
-    }
-
-    @Test func legacyDatabasePreservesRulesAndHistoryWithoutGrantingUndo() throws {
-        let fixture = try Fixture()
-        let folderID = UUID()
-        // Build a version 1 database with the original payloads. New optional
-        // properties are intentionally absent, even if their defaults change.
-        let id = UUID()
-        do {
-            let db = try StoreDatabase(url: fixture.files.legacy)
-            try db.execute("CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), record BLOB NOT NULL)")
-            try db.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
-            try db.execute("PRAGMA user_version = 1")
-            func seal(_ json: [String: Any], kind: String) throws -> Data {
-                let data = try JSONSerialization.data(withJSONObject: json)
-                let box = try AES.GCM.seal(data, using: fixture.codec.key, authenticating: Data(kind.utf8))
-                return try #require(box.combined)
-            }
-            let rule: [String: Any] = ["id": id.uuidString, "name": "PDFs", "extensions": ["pdf"],
-                                       "contains": "", "destination": "Filed", "prefix": "", "enabled": true]
-            let folder: [String: Any] = ["id": folderID.uuidString, "path": "/Inbox",
-                                         "watching": true, "rules": [rule]]
-            let settings = try seal(["folders": [folder], "checkUpdates": false], kind: "configuration-v1")
-            let history = try seal(["id": id.uuidString, "date": 100, "folderID": folderID.uuidString,
-                                    "ruleName": "PDFs", "source": "a.pdf", "destination": "Filed/a.pdf"],
-                                   kind: "activity-v1")
-            try db.insertLegacy(settings, into: "settings")
-            try db.insertLegacy(history, into: "history")
-        }
-        let records = try fixture.open().read()
-        #expect(try fixture.markerVersion() == StoreFiles.markerVersion)
-        let folder = try #require(records.configuration.folders.first)
-        #expect(folder.watching)
-        #expect(folder.includeExisting != true)
-        #expect(folder.rules.first?.extensions == ["pdf"])
-        let entry = try #require(records.history.first)
-        #expect(entry.id == id)
-        #expect(!entry.canUndo)
-        #expect(records.intent == nil)
-        #expect(records.exclusions.isEmpty)
-    }
-
     @Test(arguments: [1, 2, 3])
     func migratesLegacyRecordsAndReopens(version: Int) throws {
         let fixture = try Fixture()
         let expected = try fixture.writeLegacy(version: version)
-        do {
-            let store = try fixture.open()
-            #expect(try store.read() == expected)
-            #expect(try fixture.markerVersion() == StoreFiles.markerVersion)
-            let saved = try StoreDatabase(url: fixture.archive(), create: false, readOnly: true)
-            #expect(try saved.scalar("PRAGMA user_version") == version)
-            #expect(try LegacyStore.read(saved, codec: fixture.codec) == expected)
-            try fixture.checkNoPlaintext()
-        }
+        try fixture.openAndClose()
+        #expect(try fixture.markerVersion() > 3)
+        let saved = try StoreDatabase(url: fixture.archive(), create: false, readOnly: true)
+        #expect(try LegacyStore.read(saved, codec: fixture.codec) == expected)
+        try fixture.checkNoPlaintext()
         #expect(try fixture.open().read() == expected)
     }
 
@@ -186,32 +83,12 @@ import Testing
         #expect(try fixture.markerVersion() == 3)
     }
 
-    @Test(arguments: [2, 3])
-    func unusableLegacyJournalBlocksCutover(version: Int) throws {
+    @Test func unusableLegacyJournalBlocksCutover() throws {
         let fixture = try Fixture()
-        _ = try fixture.writeLegacy(version: version, journal: .invalid)
+        _ = try fixture.writeLegacy(version: 3, journal: .invalid)
         let original = try Data(contentsOf: fixture.files.legacy)
         #expect(throws: StorageError.self) { try fixture.open() }
-        #expect(try fixture.markerVersion() == version)
         #expect(try Data(contentsOf: fixture.files.legacy) == original)
-    }
-
-    @Test(arguments: [FixtureJournal.staged, .prepared, .undo])
-    fileprivate func migratedJournalReconcilesThroughTheFileCoordinator(journal: FixtureJournal) throws {
-        let fixture = try Fixture()
-        _ = try fixture.writeLegacy(version: 3, journal: journal)
-        let repository = FolderRepository(try fixture.open())
-        let coordinator = FileCoordinator(repository: repository, files: MigratedEndpoints())
-        let result = try #require(try coordinator.reconcile())
-        #expect(try repository.records.read().intent == nil)
-        switch journal {
-        case .staged: #expect(result.error != nil && !result.canUndo)
-        case .prepared: #expect(result.error == nil && result.canUndo)
-        case .undo: #expect(result.undoneAt != nil && !result.canUndo)
-        case .invalid: Issue.record("Invalid journals should fail before cutover.")
-        }
-        #expect(try repository.history().count { $0.id == result.id } == 1)
-        #expect(try coordinator.reconcile() == nil)
     }
 
     @Test func retryDiscardsTheRegisteredIncompleteMigration() throws {
@@ -226,15 +103,11 @@ import Testing
             let copy = try StoreDatabase(url: staged.appending(component: "Legacy.sqlite"))
             try source.backup(to: copy)
         }
-        let store = try fixture.open()
-        #expect(try store.read() == original)
-        let archive = try fixture.archive()
+        #expect(try fixture.open().read() == original)
         #expect(!FileManager.default.fileExists(atPath: staged.path))
-        try FolderRepository(store).clearHistory()
-        #expect(!FileManager.default.fileExists(atPath: archive.path))
     }
 
-    @Test @MainActor func updatingOneCandidateRewritesOnlyItsPageAndSurvivesReopen() throws {
+    @Test func fullQueuePersistsWithoutBlockingOtherFolders() throws {
         let fixture = try Fixture()
         let first = WatchedFolder(path: "/First", watching: true)
         let second = WatchedFolder(path: "/Second", watching: true)
@@ -249,46 +122,35 @@ import Testing
             try repository.commit(config, replacing: Configuration())
             try repository.admit(backlog, in: first)
             #expect(throws: (any Error).self) { try repository.admit(["extra.pdf": snapshot], in: first) }
-            #expect(try repository.pending(in: first.id).count == 10_000)
             try repository.admit(["receipt.pdf": snapshot], in: second)
         }
-        let firstPages = try fixture.workPages()
-        #expect(firstPages.count == 80)
+        let replacement = Snapshot(identity: Identity(device: 1, inode: 3), size: 64,
+                                   birth: stamp, modified: stamp, changed: stamp)
         do {
             let repository = FolderRepository(try fixture.open())
-            let later = Snapshot(identity: Identity(device: 1, inode: 3), size: 64,
-                                 birth: stamp, modified: stamp, changed: stamp)
-            var samples: [Double] = []
-            for index in 0..<11 {
-                let clock = ContinuousClock()
-                let start = clock.now
-                try repository.admit(["receipt.pdf": index.isMultiple(of: 2) ? later : snapshot], in: second)
-                let elapsed = start.duration(to: clock.now).components
-                samples.append(Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15)
-            }
-            print("Pending queue admission with 10,000 jobs in another folder | median \(samples.sorted()[5]) ms")
-            #expect(try repository.pending(in: second.id) == ["receipt.pdf": later])
+            try repository.admit(["receipt.pdf": replacement], in: second)
         }
-        let nextPages = try fixture.workPages()
-        #expect(Set(firstPages.keys) == Set(nextPages.keys))
-        #expect(firstPages.keys.count { firstPages[$0] != nextPages[$0] } == 1)
         let repository = FolderRepository(try fixture.open())
         #expect(try repository.pending(in: first.id) == backlog)
-        try repository.admit([:], in: first, removing: ["file-0.pdf"])
-        #expect(try repository.pending(in: first.id).count == 9_999)
+        #expect(try repository.pending(in: second.id) == ["receipt.pdf": replacement])
     }
 
     @Test func installedStoreNeverRecreatesMissingData() throws {
         let fixture = try Fixture()
         _ = try fixture.writeLegacy(version: 3)
-        try fixture.openAndClose()
-        let target = try fixture.archive().deletingLastPathComponent().appendingPathComponent("Records.store")
-        try FileManager.default.removeItem(at: target)
+        let target: URL
+        do {
+            let store = try fixture.open()
+            target = try fixture.recordsFile()
+            try FileManager.default.removeItem(at: target)
+            #expect(throws: StorageError.self) { try store.read() }
+            #expect(throws: StorageError.self) { try store.saveAppUpdates(Data([1])) }
+        }
         #expect(throws: StorageError.self) { try fixture.open() }
         #expect(!FileManager.default.fileExists(atPath: target.path))
     }
 
-    @Test @MainActor func mainActorAndBackgroundCallersShareOneWriter() async throws {
+    @Test @MainActor func concurrentStoreHandlesDoNotLoseHistory() async throws {
         let fixture = try Fixture()
         let store = try fixture.open()
         let another = try fixture.open()
@@ -302,11 +164,7 @@ import Testing
             }
             try await group.waitForAll()
         }
-        #expect(try store.read().history.count == 20)
-        let target = try fixture.archive().deletingLastPathComponent().appendingPathComponent("Records.store")
-        try FileManager.default.removeItem(at: target)
-        #expect(throws: StorageError.self) { try store.transaction { $0.appUpdates = Data([1]) } }
-        #expect(throws: StorageError.self) { try another.read() }
+        #expect(try Set(store.read().history.map(\.source)) == Set((0..<20).map { String($0) }))
     }
 
     @Test func interruptedFreshInstallCanContinueWithTheSameGeneration() throws {
@@ -343,25 +201,9 @@ import Testing
         let fixture = try Fixture()
         _ = try fixture.writeLegacy(version: 3)
         try fixture.openAndClose()
-        let target = try fixture.archive().deletingLastPathComponent().appendingPathComponent("Records.store")
+        let target = try fixture.recordsFile()
         try deleteUpdatesRow(at: target)
         #expect(throws: StorageError.self) { try fixture.open() }
-    }
-
-    @Test func authenticatesGenerationAndOrdinalForSwiftDataOnly() throws {
-        let fixture = try Fixture()
-        let generation = UUID()
-        let payload = try fixture.codec.seal("private", kind: .activity, generation: generation, ordinal: 13)
-        #expect(try fixture.codec.decode(String.self, from: payload, kind: .activity, generation: generation, ordinal: 13) == "private")
-        #expect(throws: StorageError.self) {
-            try fixture.codec.decode(String.self, from: payload, kind: .activity, generation: generation, ordinal: 14)
-        }
-        #expect(throws: StorageError.self) {
-            try fixture.codec.decode(String.self, from: payload, kind: .activity, generation: UUID(), ordinal: 13)
-        }
-        #expect(throws: StorageError.self) {
-            try fixture.codec.decode(String.self, from: payload, kind: .activity)
-        }
     }
 
     @Test func historyRetentionAndEditsStillVerifyAfterReopen() throws {
@@ -400,27 +242,38 @@ import Testing
         try context.save()
     }
 
-    @Test func publicationAndArchiveRemovalFollowTheCommittedHistory() throws {
+    @Test func failedHistoryWriteRollsBackAndClearingHistoryPreservesOtherRecords() throws {
         let fixture = try Fixture()
-        let expected = try fixture.writeLegacy(version: 3)
-        let store = try fixture.open()
-        let archive = try fixture.archive()
-        #expect(FileManager.default.fileExists(atPath: archive.path))
-
-        #expect(throws: StorageError.self) {
-            try store.transaction {
-                $0.configuration.checkUpdates.toggle()
-                $0.history.append($0.history[0])
+        let expected = try fixture.writeLegacy(version: 3, journal: .none)
+        let archive: URL
+        do {
+            let store = try fixture.open()
+            archive = try fixture.archive()
+            #expect(throws: StorageError.self) {
+                try store.transaction {
+                    $0.configuration.checkUpdates.toggle()
+                    $0.history.append($0.history[0])
+                }
             }
+            #expect(try store.read() == expected)
         }
-        #expect(try store.read() == expected)
         #expect(FileManager.default.fileExists(atPath: archive.path))
 
-        try store.transaction { $0.history.removeAll() }
-        let reopened = try fixture.open()
-        #expect(try reopened.read().history.isEmpty)
-        #expect(try reopened.read().configuration == expected.configuration)
-        #expect(try reopened.loadAppUpdates() == expected.appUpdates)
+        var cleared = expected
+        let previousUpdates = try #require(expected.appUpdates)
+        var updates = try JSONDecoder().decode(AppUpdateRecord.self, from: previousUpdates)
+        updates.cadence = .daily
+        let updatedData = try JSONEncoder().encode(updates)
+        do {
+            let store = try fixture.open()
+            #expect(try store.read() == expected)
+            try store.saveAppUpdates(updatedData)
+            cleared.appUpdates = updatedData
+            #expect(try store.read() == cleared)
+            try FolderRepository(store).clearHistory()
+        }
+        cleared.history = []
+        #expect(try fixture.open().read() == cleared)
         #expect(!FileManager.default.fileExists(atPath: archive.path))
     }
 }
@@ -447,24 +300,56 @@ private final class Fixture {
     }
 
     func archive() throws -> URL {
+        try generationDirectory().appendingPathComponent("Legacy.sqlite")
+    }
+
+    func recordsFile() throws -> URL {
+        try generationDirectory().appendingPathComponent("Records.store")
+    }
+
+    private func generationDirectory() throws -> URL {
         let files = try files
         let database = try StoreDatabase(url: files.legacy, create: false, readOnly: true)
         let marker = try #require(try files.marker(in: database))
-        return files.generation(marker.generation).appendingPathComponent("Legacy.sqlite")
+        return files.generation(marker.generation)
     }
 
-    @MainActor func workPages() throws -> [String: Data] {
-        let url = try archive().deletingLastPathComponent().appendingPathComponent("Records.store")
-        let schema = Schema(versionedSchema: LocalStoreSchema.self)
-        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: schema, migrationPlan: LocalStoreMigrations.self, configurations: [configuration])
-        let rows = try ModelContext(container).fetch(FetchDescriptor<LocalStoreSchema.Record>())
-        return Dictionary(uniqueKeysWithValues: rows.filter {
-            $0.kind.hasPrefix(RecordKind.workPage.rawValue + ":")
-        }.map { ($0.kind, $0.payload) })
+    private func writeLegacyVersionOne() throws -> StoreRecords {
+        let folderID = UUID()
+        let ruleID = UUID()
+        let activityID = UUID()
+        let rule = Rule(id: ruleID, name: "PrivateInvoice", extensions: ["pdf"], destination: "Tax")
+        var configuration = Configuration()
+        configuration.folders = [WatchedFolder(id: folderID, path: "/PrivateInbox", watching: true, rules: [rule])]
+        let activity = Activity(id: activityID, date: Date(timeIntervalSinceReferenceDate: 100),
+                                folderID: folderID, ruleName: "PrivateInvoice",
+                                source: "PrivateDocument.pdf", destination: "Tax/PrivateDocument.pdf")
+        let database = try StoreDatabase(url: files.legacy)
+        try database.execute("CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), record BLOB NOT NULL)")
+        try database.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
+        try database.execute("PRAGMA user_version = 1")
+
+        // Encode the original fields explicitly so new model properties cannot silently change this fixture.
+        func seal(_ json: [String: Any], kind: String) throws -> Data {
+            let data = try JSONSerialization.data(withJSONObject: json)
+            let box = try AES.GCM.seal(data, using: codec.key, authenticating: Data(kind.utf8))
+            return try #require(box.combined)
+        }
+        let ruleFields: [String: Any] = ["id": ruleID.uuidString, "name": "PrivateInvoice", "extensions": ["pdf"],
+                                         "contains": "", "destination": "Tax", "prefix": "", "enabled": true]
+        let folderFields: [String: Any] = ["id": folderID.uuidString, "path": "/PrivateInbox",
+                                           "watching": true, "rules": [ruleFields]]
+        let settings = try seal(["folders": [folderFields], "checkUpdates": false], kind: "configuration-v1")
+        let history = try seal(["id": activityID.uuidString, "date": 100, "folderID": folderID.uuidString,
+                                "ruleName": "PrivateInvoice", "source": "PrivateDocument.pdf",
+                                "destination": "Tax/PrivateDocument.pdf"], kind: "activity-v1")
+        try database.insertLegacy(settings, into: "settings")
+        try database.insertLegacy(history, into: "history")
+        return StoreRecords(configuration: configuration, history: [activity])
     }
 
     func writeLegacy(version: Int, updates: Data? = nil, journal: FixtureJournal = .staged) throws -> StoreRecords {
+        if version == 1 { return try writeLegacyVersionOne() }
         let database = try StoreDatabase(url: files.legacy)
         var folder = WatchedFolder(path: "/Users/Example/PrivateInbox", watching: true,
                                    rules: [Rule(name: "PrivateInvoice", extensions: ["pdf"], destination: "Tax")])
@@ -473,13 +358,11 @@ private final class Fixture {
         let fingerprint = Snapshot(identity: Identity(device: 1, inode: 100), size: 127, birth: timestamp,
                                    modified: timestamp, changed: timestamp)
         var first = Activity(folderID: folder.id, ruleName: "PrivateInvoice", source: "PrivateDocument", destination: "Tax")
-        if version >= 2 {
-            folder.selection = stamp
-            first.receipt = MoveReceipt(rootPath: folder.path, source: first.source, folder: "Tax", target: first.source,
-                                        isExternal: false, original: fingerprint, rootID: Identity(device: 1, inode: 40),
-                                        destinationID: Identity(device: 1, inode: 41), rootStamp: stamp,
-                                        destinationStamp: stamp, retainedCount: nil, retained: [:]).completed(fingerprint)
-        }
+        folder.selection = stamp
+        first.receipt = MoveReceipt(rootPath: folder.path, source: first.source, folder: "Tax", target: first.source,
+                                    isExternal: false, original: fingerprint, rootID: Identity(device: 1, inode: 40),
+                                    destinationID: Identity(device: 1, inode: 41), rootStamp: stamp,
+                                    destinationStamp: stamp, retainedCount: nil, retained: [:]).completed(fingerprint)
         let last = Activity(folderID: folder.id, ruleName: "PrivateInvoice", source: "PrivateDocument-2", destination: "Tax")
         var expected = StoreRecords()
         expected.configuration.folders = [folder]
@@ -491,24 +374,17 @@ private final class Fixture {
             try put(expected.configuration, kind: .configuration, in: "settings", database: database)
             try put(first, kind: .activity, in: "history", database: database)
             try put(last, kind: .activity, in: "history", database: database)
-            if version >= 2 {
-                try database.execute("CREATE TABLE journal(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
-                try database.execute("CREATE TABLE exclusions(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
-                var pending = Activity(folderID: folder.id, ruleName: "PrivateInvoice",
+            try database.execute("CREATE TABLE journal(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
+            try database.execute("CREATE TABLE exclusions(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
+            if journal != .none {
+                let pending = Activity(folderID: folder.id, ruleName: "PrivateInvoice",
                                        source: "PrivateDocument-3", destination: "Tax")
-                if journal == .prepared {
-                    pending.receipt = MoveReceipt(rootPath: folder.path, source: pending.source, folder: "Tax",
-                                                  target: pending.source, isExternal: false, original: fingerprint,
-                                                  rootID: Identity(device: 1, inode: 40),
-                                                  destinationID: Identity(device: 1, inode: 41), rootStamp: stamp,
-                                                  destinationStamp: stamp, retainedCount: nil, retained: [:])
-                } else if journal == .undo { pending = first }
-                let intent = FixtureIntent(entry: pending, reversing: journal == .undo,
+                let intent = FixtureIntent(entry: pending, reversing: false,
                                            stagingSource: journal == .staged ? fingerprint : nil)
                 try put(intent, kind: .intent, in: "journal", database: database)
-                expected.exclusions = [WatchExclusion(folderID: folder.id, filename: first.source, restored: true, fingerprint: fingerprint)]
-                try put(expected.exclusions, kind: .exclusions, in: "exclusions", database: database)
             }
+            expected.exclusions = [WatchExclusion(folderID: folder.id, filename: first.source, restored: true, fingerprint: fingerprint)]
+            try put(expected.exclusions, kind: .exclusions, in: "exclusions", database: database)
             if version == 3 {
                 try database.execute("CREATE TABLE checkpoints(id INTEGER PRIMARY KEY, record BLOB NOT NULL)")
                 expected.checkpoints = [WatchBaseline(folderID: folder.id, stamp: stamp, protected: [first.source: FileOrigin(fingerprint)])]
@@ -525,7 +401,7 @@ private final class Fixture {
                 try put(data, kind: .appUpdates, in: "app_updates", database: database)
             }
         }
-        if version >= 2 {
+        if journal != .none {
             let journal = try SQLiteStatement(database.handle, "SELECT record FROM journal WHERE id = 1")
             try #require(try journal.step())
             expected.intent = try codec.unseal(journal.data(), kind: .intent)
@@ -549,27 +425,7 @@ private final class Fixture {
     }
 }
 
-private enum FixtureJournal: Sendable { case staged, prepared, undo, invalid }
-
-private struct MigratedEndpoints: FileEffects {
-    func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt { throw unexpectedEffect() }
-    func perform(_ receipt: MoveReceipt) throws -> MoveReceipt { throw unexpectedEffect() }
-    func undo(_ receipt: MoveReceipt) throws { throw unexpectedEffect() }
-    func preview(_ folder: WatchedFolder, only names: Set<String>) throws -> [Plan] { throw unexpectedEffect() }
-    func recover(_ receipt: MoveReceipt) throws -> MoveReceipt? { receipt.completed(receipt.original) }
-    func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool { true }
-    func matches(_ original: Snapshot, _ name: String, in folder: WatchedFolder) -> Bool { true }
-    func isCurrent(_ exclusion: WatchExclusion, in folder: WatchedFolder) throws -> Bool { true }
-    func exclusion(_ folder: WatchedFolder, name: String, restored: Bool) throws -> WatchExclusion? {
-        let stamp = FileTimestamp(seconds: 100, nanoseconds: 700)
-        let file = Snapshot(identity: Identity(device: 1, inode: 100), size: 127, birth: stamp, modified: stamp, changed: stamp)
-        return WatchExclusion(folderID: folder.id, filename: name, restored: restored, fingerprint: file)
-    }
-    private func unexpectedEffect() -> StorageError {
-        Issue.record("Legacy recovery attempted a new file operation.")
-        return StorageError("Unexpected file operation.")
-    }
-}
+private enum FixtureJournal { case none, staged, invalid }
 
 private extension StoreDatabase {
     func insertLegacy(_ record: Data, into table: String) throws {

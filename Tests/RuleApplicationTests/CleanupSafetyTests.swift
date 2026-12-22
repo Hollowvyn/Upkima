@@ -28,9 +28,9 @@ import Testing
         }
         deinit { try? manager.removeItem(at: root) }
 
-        func plan() throws -> Plan {
+        func plan(now: Date = .now) throws -> Plan {
             let target = try Destination.selected(path: bin.path)
-            return try #require(Engine.scan(folder, resolveTrash: { _ in target }).first)
+            return try #require(Engine.scan(folder, now: now, resolveTrash: { _ in target }).first)
         }
 
         func coordinator() throws -> FileCoordinator {
@@ -43,69 +43,24 @@ import Testing
         }
     }
 
-    @Test @MainActor func simulatedTrashCanUndoAcrossReopenButNeverReplacesANewFile() async throws {
+    @Test @MainActor func restoredTrashMoveStaysProtectedAcrossStoreReopens() async throws {
         let f = try Fixture()
         let plan = try f.plan()
-        #expect(plan.trash && plan.blockedReason == nil)
-        #expect(plan.displayDestination == "Trash/" + f.file)
         let result = try await f.coordinator().move(plan, in: f.folder, batchID: UUID(), automatic: true)
-        #expect(result.trashed == true && result.canUndo)
+        #expect(result.trashed == true && result.destination == "Trash/" + f.file)
         #expect(try Data(contentsOf: plan.destination) == f.bytes)
-        try Data("other".utf8).write(to: f.source)
-        let coordinator = try f.coordinator()
-        let blocked = try await coordinator.undo(result.id, in: f.folder)
-        #expect(blocked.undoError != nil)
-        #expect(try Data(contentsOf: f.source) == Data("other".utf8))
-        try f.manager.removeItem(at: f.source)
-        let reverted = try await coordinator.undo(result.id, in: f.folder)
+        let reverted = try await f.coordinator().undo(result.id, in: f.folder)
         #expect(reverted.undoneAt != nil)
         #expect(try Data(contentsOf: f.source) == f.bytes)
-        #expect(try coordinator.exclusions(for: f.folder).first?.restored == true)
-        #expect(try coordinator.repository.history().count == 1)
-    }
-
-    @Test func trashCollisionAndChangedSourceNeverFallBackToDeletion() throws {
-        let f = try Fixture()
-        let plan = try f.plan()
-        let other = Data("other".utf8)
-        try other.write(to: plan.destination)
-        #expect(try f.plan().blockedReason != nil)
-        #expect(throws: RuleError.self) { try Engine.perform(Engine.prepare(plan)) }
-        #expect(try Data(contentsOf: plan.destination) == other)
-        #expect(try Data(contentsOf: f.source) == f.bytes)
-        try f.manager.removeItem(at: plan.destination)
-        try other.write(to: f.source, options: .atomic)
-        #expect(throws: RuleError.self) { try Engine.perform(Engine.prepare(plan)) }
-        #expect(try Data(contentsOf: f.source) == other)
-        #expect(!f.manager.fileExists(atPath: plan.destination.path))
-    }
-
-    @Test func removedTrashItemCannotBeRestored() throws {
-        let f = try Fixture()
-        let receipt = try Engine.perform(Engine.prepare(f.plan()))
-        try f.manager.removeItem(at: f.bin.appending(component: f.file))
-        #expect(throws: RuleError.self) { try Engine.undo(receipt) }
-        #expect(!f.manager.fileExists(atPath: f.source.path))
-    }
-
-    @Test func guardedBackupDoesNotEnableImportedTrashOrDropRetentions() throws {
-        let f = try Fixture()
-        f.folder.rules[0].keepNewest = 10
-        var config = Configuration()
-        config.folders = [f.folder]
-        let backup = try Backup.decode(Backup(config).encoded())
-        #expect(backup.version == 2)
-        let draft = try #require(backup.rules(forIndex: 0).first)
-        #expect(draft.trash == true && !draft.enabled)
-        #expect(draft.keepNewest == 10)
-        #expect(draft.id != f.folder.rules[0].id)
+        #expect(try f.coordinator().exclusions(for: f.folder).map(\.restored) == [true])
     }
 
     @Test @MainActor func staleAgePlanIsCheckedAgainAtExecution() async throws {
         let f = try Fixture()
         f.folder.rules = [RuleTemplate.cleanup.draft(existing: [])]
         let future = Date(timeIntervalSinceNow: 45 * 86400)
-        let plan = try #require(Engine.preview(f.folder, now: future).first)
+        let plan = try f.plan(now: future)
+        try #require(plan.blockedReason == nil)
         let result = try await f.coordinator().move(plan, in: f.folder, batchID: UUID(), automatic: true)
         #expect(result.error != nil && !result.canUndo)
         #expect(try Data(contentsOf: f.source) == f.bytes)

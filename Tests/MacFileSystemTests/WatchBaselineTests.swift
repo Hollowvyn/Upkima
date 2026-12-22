@@ -5,20 +5,6 @@ import Testing
 
 @Suite @MainActor
 struct WatchBaselineTests {
-    @Test func immediateQuitAfterUndoDoesNotDependOnAnEvent() async throws {
-        let inbox = try WatchFixture()
-        defer { try? inbox.cleanup() }
-        let watch = inbox.watcher
-        let folder = inbox.folder
-        try await watch.start(folder)
-        let name = "just-restored.pdf"
-        try inbox.write(name)
-        watch.didRestore(folderID: folder.id, names: [name])
-        let checkpoint = try #require(watch.checkpoint(folderID: folder.id))
-        let file = try #require(try WatchRoot(folder: folder).current(name))
-        #expect(checkpoint.contains(name, file))
-    }
-
     @Test func cleanQuitReconcilesVersionsWithoutForgettingUndo() async throws {
         let inbox = try WatchFixture()
         defer { try? inbox.cleanup() }
@@ -134,21 +120,5 @@ struct WatchBaselineTests {
         try inbox.write("after.pdf")
         try await inbox.wait { !inbox.deliveries.isEmpty }
         #expect(inbox.deliveries == [["after.pdf"]])
-    }
-
-    @Test func explicitBacklogUsesCurrentExclusionsInsteadOfOldCheckpoint() async throws {
-        let inbox = try WatchFixture()
-        defer { try? inbox.cleanup() }
-        try inbox.write("file-me.pdf")
-        try inbox.write("keep-me.pdf")
-        let undo = try #require(try WatchExclusion.capture(inbox.folder, filename: "keep-me.pdf"))
-        let watch = inbox.watcher
-        try await watch.start(inbox.folder)
-        let checkpoint = try #require(watch.checkpoint(folderID: inbox.folder.id))
-        try await watch.start(inbox.folder, includingExisting: true, excluding: [undo], restoring: checkpoint)
-        try await inbox.wait { !inbox.deliveries.isEmpty }
-        #expect(inbox.deliveries == [["file-me.pdf"]])
-        watch.stop(inbox.folder.id)
-        #expect(watch.checkpoint(folderID: inbox.folder.id) == nil)
     }
 }

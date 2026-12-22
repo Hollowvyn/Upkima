@@ -214,17 +214,15 @@ struct DiscoveryTests {
     }
 }
 
-final class DiscoveryFixture {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-    let prefix: URL
-    var apps: URL { root.appendingPathComponent("Applications") }
-    let cache = URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 0)
+private final class DiscoveryFixture {
+    let prefix = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    var apps: URL { prefix.appendingPathComponent("Applications") }
+    private let cache = URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 0)
 
-    init(nestedPrefix: Bool = false) throws {
-        prefix = nestedPrefix ? root.appendingPathComponent("opt/homebrew") : root
+    init() throws {
         try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
     }
-    deinit { try? FileManager.default.removeItem(at: root) }
+    deinit { try? FileManager.default.removeItem(at: prefix) }
 
     @discardableResult
     func install(_ name: String, id: String = "test.app", version: String = "1.0", build: String = "10",

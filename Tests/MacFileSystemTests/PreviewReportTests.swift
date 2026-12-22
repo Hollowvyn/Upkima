@@ -47,14 +47,14 @@ import Testing
     @Test func ignoresHiddenFilesLinksLocksAndNestedFilesWithoutOpeningFileBodies() throws {
         try withInbox { root, folder in
             let manager = FileManager.default
-            for name in [".private.pdf", "hidden.txt", "~$lock.txt", "Thumbs.db", "temp.download", "public.txt"] {
+            for name in [".private.pdf", "hidden.pdf", "~$lock.pdf", "Thumbs.db", "temp.download", "public.txt"] {
                 try Data("body".utf8).write(to: root.appending(component: name))
             }
-            try #require(chflags(root.appending(component: "hidden.txt").path, UInt32(UF_HIDDEN)) == 0)
+            try #require(chflags(root.appending(component: "hidden.pdf").path, UInt32(UF_HIDDEN)) == 0)
             let visible = root.appending(component: "public.txt")
             try #require(chmod(visible.path, 0) == 0)
-            try manager.createSymbolicLink(at: root.appending(component: "link.txt"), withDestinationURL: visible)
-            let nested = root.appending(component: "Nested")
+            try manager.createSymbolicLink(at: root.appending(component: "link.pdf"), withDestinationURL: visible)
+            let nested = root.appending(component: "Nested.pdf")
             try manager.createDirectory(at: nested, withIntermediateDirectories: false)
             try Data().write(to: nested.appending(component: "other.pdf"))
             let review = try Engine.review(folder)

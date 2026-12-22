@@ -140,10 +140,9 @@ Scripts/test-restart.sh
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
 
-The default suite exercises real filesystem events, moves, and encrypted SwiftData migration. Run the [10,000-entry test](Tests/MacFileSystemTests/LargeFolderTests.swift) on its own to measure timing and peak memory. It verifies 512 moves and 12 blocked conflicts, then removes its temporary files.
+The default suite exercises real filesystem events, moves, and encrypted SwiftData migration. The opt-in journaled burst measures timing and peak memory with 10,000 files. It verifies 512 moves and 12 blocked conflicts through the real automation runtime and store.
 
 ```sh
-swift test --filter LargeFolderTests.tenThousandEntryBurst
 TEST_JOURNALED_BURST=1 swift test -c release --filter AutomationIntegrationTests.journaledBurst
 ```
 

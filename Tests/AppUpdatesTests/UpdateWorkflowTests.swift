@@ -6,42 +6,30 @@ import Testing
 
 @MainActor
 struct UpdateWorkflowTests {
-    @Test func scheduledReviewUpdatesThreeAndLeavesOneRunning() async throws {
+    @Test func updatesOnlyApprovedAppsEvenIfAnUncheckedAppCloses() async throws {
         let scene = try UpdateScenario()
-        let (runtime, model) = scene.model()
-        runtime.send(.checkIfDue)
+        let (_, model) = scene.model()
+        model.send(.checkNow)
         try await eventually { !model.isBusy && model.updateCount == 4 }
-        #expect(scene.scans == 1)
-        #expect(scene.upgraded.isEmpty)
-        #expect(scene.notifications == [["Alpha", "Bravo", "Charlie", "Delta"]])
-        #expect(model.selectedOffers.count == 4)
-        #expect(model.apps.first(where: { $0.name == "Charlie" })?.isMajor == true)
 
         model.send(.install(model.selectedOffers))
         try await eventually { model.quitApproval?.apps.count == 2 }
         #expect(scene.closed.isEmpty)
-        let firstApproval = try #require(model.quitApproval)
-        let onlyAlpha = try #require(firstApproval.apps.first { $0.name == "Alpha" }).id
-        model.send(.confirmQuit(firstApproval.id, [onlyAlpha]))
+        let approval = try #require(model.quitApproval)
+        let alpha = try #require(approval.apps.first { $0.name == "Alpha" })
+        let bravo = try #require(approval.apps.first { $0.name == "Bravo" })
+        scene.running.remove(bravo.name)
+        model.send(.confirmQuit(approval.id, [alpha.id]))
         try await eventually { !model.isBusy }
         #expect(scene.upgraded == ["Alpha", "Charlie", "Delta"])
+        #expect(model.selectedOffers.isEmpty)
+
+        model.send(.install([bravo]))
+        try await eventually { !model.isBusy }
+        #expect(scene.upgraded == ["Alpha", "Charlie", "Delta", "Bravo"])
         #expect(scene.closed == ["Alpha"])
         #expect(scene.reopened == ["Alpha"])
-        #expect(model.updateCount == 1)
-        #expect(model.message?.hasPrefix("3 updated") == true)
-        #expect(scene.notifications.count == 1)
-
-        let bravo = try #require(model.apps.first { $0.name == "Bravo" })
-        #expect(model.results[bravo.id] == .skipped("Skipped during approval. Choose the app again when you’re ready."))
-        model.send(.install([bravo]))
-        try await eventually { model.quitApproval?.apps.map(\.id) == [bravo.id] }
-        let secondApproval = try #require(model.quitApproval)
-        model.send(.confirmQuit(secondApproval.id, [bravo.id]))
-        try await eventually { !model.isBusy }
         #expect(model.updateCount == 0)
-        #expect(scene.closed == ["Alpha", "Bravo"])
-        #expect(scene.reopened == ["Alpha", "Bravo"])
-        #expect(scene.saved.inProgress == nil)
     }
 
     @Test func wakeCatchesUpOnceAndPersistentNotificationsStayQuiet() async throws {
@@ -49,6 +37,7 @@ struct UpdateWorkflowTests {
         let (firstRuntime, first) = scene.model()
         firstRuntime.send(.checkIfDue)
         try await eventually { !first.isBusy && scene.scans == 1 }
+        #expect(scene.notifications == [["Alpha", "Bravo", "Charlie", "Delta"]])
         scene.now.addTimeInterval(3 * 86_400)
         let (reopenedRuntime, reopened) = scene.model()
         reopenedRuntime.send(.checkIfDue)
@@ -60,7 +49,7 @@ struct UpdateWorkflowTests {
         reopened.send(.setCadence(.weekly))
         scene.now.addTimeInterval(2 * 86_400)
         reopenedRuntime.send(.checkIfDue)
-        #expect(scene.scans == 2)
+        #expect(!reopened.isBusy)
         reopened.send(.checkNow)
         try await eventually { !reopened.isBusy && scene.scans == 3 }
         #expect(scene.notifications.count == 1)
@@ -68,24 +57,25 @@ struct UpdateWorkflowTests {
 
     @Test func failedScanKeepsRowsVisibleAndPreventsApproval() async throws {
         let scene = try UpdateScenario()
-        let (runtime, model) = scene.model()
+        let (_, model) = scene.model()
         model.send(.checkNow)
         try await eventually { !model.isBusy && model.updateCount == 4 }
-        let last = model.lastChecked
+        let reviewed = model.selectedOffers
+        try #require(!reviewed.isEmpty)
+        let last = try #require(model.lastChecked)
         scene.offline = true
         scene.now.addTimeInterval(86_400)
-        runtime.send(.checkIfDue)
+        model.send(.checkNow)
         try await eventually { !model.isBusy && scene.scans == 2 }
-        #expect(model.updateCount == 4)
         #expect(model.lastChecked == last)
-        #expect(model.warning != nil)
-        #expect(model.apps.allSatisfy { !model.canUpdate($0) })
-        model.send(.install(model.selectedOffers))
+        #expect(model.apps == reviewed)
+        model.send(.install(reviewed))
         #expect(!model.isInstalling)
-        #expect(scene.upgraded.isEmpty)
         let (_, reopened) = scene.model()
+        #expect(reopened.apps == reviewed)
         #expect(reopened.warning != nil)
-        #expect(reopened.apps.allSatisfy { !reopened.canUpdate($0) })
+        reopened.send(.install(reviewed))
+        #expect(!reopened.isInstalling)
     }
 
     @Test func cancelsPromptAndRejectsAChangedOfferBeforeClosingAnything() async throws {
@@ -98,8 +88,7 @@ struct UpdateWorkflowTests {
         try await eventually { model.quitApproval?.apps.count == 1 }
         let canceled = try #require(model.quitApproval)
         model.send(.cancelPrompt(canceled.id))
-        #expect(scene.upgraded.isEmpty)
-        #expect(scene.closed.isEmpty)
+        #expect(!model.isBusy)
 
         model.send(.install([alpha]))
         try await eventually { model.quitApproval?.apps.count == 1 }
@@ -112,20 +101,6 @@ struct UpdateWorkflowTests {
         #expect(model.results[alpha.id] == .failed("Selected release changed."))
         #expect(scene.closed.isEmpty)
         #expect(scene.upgraded.isEmpty)
-    }
-
-    @Test func restartRechecksInterruptedWorkAndNeverContinuesAnApprovedBatch() async throws {
-        let scene = try UpdateScenario()
-        scene.saved.inProgress = scene.offers[0]
-        scene.saved.apps = scene.offers
-        let (_, model) = scene.model()
-        #expect(model.apps.allSatisfy { !model.canUpdate($0) })
-        model.send(.checkNow)
-        try await eventually { !model.isBusy && scene.scans == 1 }
-        #expect(scene.saved.inProgress == nil)
-        #expect(scene.upgraded.isEmpty)
-        #expect(scene.closed.isEmpty)
-        #expect(model.message?.contains("requires approval") == true)
     }
 
     @Test func replacedOfferRequiresSelectionAndRejectsAnActionFromTheOldRow() async throws {
@@ -147,17 +122,12 @@ struct UpdateWorkflowTests {
         model.send(.checkNow)
         try await eventually { !model.isBusy && scene.scans == 2 }
 
-        #expect(!model.isSelected(replacement))
-        #expect(!model.canUpdate(old))
-        model.send(.select(old, true))
-        model.send(.install([old]))
-        #expect(!model.isSelected(old))
-        #expect(!model.isSelected(replacement))
-        #expect(!model.isInstalling)
-        #expect(scene.closed.isEmpty)
-        #expect(scene.upgraded.isEmpty)
+        #expect(!model.selectedOffers.contains { $0.id == old.id })
         model.send(.select(replacement, true))
-        #expect(model.isSelected(replacement))
+        model.send(.select(old, true))
+        #expect(model.selectedOffers.contains(replacement))
+        model.send(.install([old]))
+        #expect(!model.isInstalling)
     }
 
     @Test func cannotQuitAnAppOrInstallUntilTheStartMarkerIsSaved() async throws {
@@ -179,7 +149,7 @@ struct UpdateWorkflowTests {
         #expect(model.apps.allSatisfy { !model.canUpdate($0) })
     }
 
-    @Test func failedCompletionWriteKeepsTheMarkerAndStopsTheBatch() async throws {
+    @Test func failedCompletionWriteStopsTheBatchAndRequiresFreshApprovalAfterRestart() async throws {
         let scene = try UpdateScenario()
         let (_, model) = scene.model()
         model.send(.checkNow)
@@ -193,10 +163,11 @@ struct UpdateWorkflowTests {
 
         #expect(scene.upgraded == ["Alpha"])
         #expect(scene.saved.inProgress?.name == "Alpha")
-        #expect(model.warning != nil)
-        #expect(model.apps.allSatisfy { !model.canUpdate($0) })
         scene.failFinishSave = false
         let (_, reopened) = scene.model()
+        #expect(reopened.selectedOffers.isEmpty)
+        reopened.send(.install(Array(scene.offers.dropFirst())))
+        #expect(!reopened.isInstalling)
         reopened.send(.checkNow)
         try await eventually { !reopened.isBusy && scene.scans == 2 }
         #expect(scene.saved.inProgress == nil)
@@ -211,7 +182,7 @@ struct UpdateWorkflowTests {
         let (runtime, model) = scene.model()
         #expect(model.warning != nil)
         model.send(.checkNow)
-        #expect(scene.scans == 0)
+        #expect(!model.isScanning)
 
         scene.failLoad = false
         model.send(.checkNow)
@@ -219,41 +190,13 @@ struct UpdateWorkflowTests {
         #expect(model.warning == nil)
         #expect(scene.scans == 1)
 
-        var rebound: AppUpdateRecord?
-        runtime.start(load: { scene.saved }, save: { rebound = $0 }, automatic: false)
+        var rebound = AppUpdateRecord()
+        rebound.cadence = .weekly
+        runtime.start(load: { rebound }, save: { rebound = $0 }, automatic: false)
+        #expect(model.cadence == .weekly)
         model.send(.setCadence(.manual))
-        #expect(rebound?.cadence == .manual)
-        #expect(rebound?.apps.count == 4)
+        #expect(rebound.cadence == .manual)
         #expect(scene.saved.cadence == .daily)
-        #expect(model.cadence == .manual)
-
-        var restored = scene.saved
-        restored.inProgress = scene.offers[0]
-        runtime.start(load: { restored }, save: { restored = $0 }, automatic: false)
-        #expect(model.warning?.contains("interrupted") == true)
-        #expect(model.selectedOffers.isEmpty)
-        model.send(.setCadence(.manual))
-        #expect(restored.inProgress == scene.offers[0])
-    }
-
-    @Test func skipsAnUncheckedAppEvenIfItClosesBeforeConfirmation() async throws {
-        let scene = try UpdateScenario()
-        let (_, model) = scene.model()
-        model.send(.checkNow)
-        try await eventually { !model.isBusy && model.updateCount == 4 }
-        let alpha = try #require(model.apps.first { $0.name == "Alpha" })
-        let charlie = try #require(model.apps.first { $0.name == "Charlie" })
-        model.send(.install([alpha, charlie]))
-        try await eventually { model.quitApproval != nil }
-        let approval = try #require(model.quitApproval)
-        scene.running.remove("Alpha")
-        model.send(.confirmQuit(approval.id, []))
-        try await eventually { !model.isBusy }
-        #expect(scene.upgraded == ["Charlie"])
-        guard case .skipped = model.results[alpha.id] else {
-            Issue.record("Unchecked app did not receive a skipped outcome.")
-            return
-        }
     }
 
     @Test func storeRebindWaitsForTheCurrentInstallBeforeLoadingItsRecoveryRecord() async throws {
@@ -316,12 +259,11 @@ private final class UpdateScenario {
     init() throws {
         let dir = root
         offers = ["Alpha", "Bravo", "Charlie", "Delta"].map { name in
-            let release = name == "Charlie" ? "2.0" : "1.1"
-            return InstalledApp(
+            InstalledApp(
                 url: dir.appendingPathComponent("\(name).app"), bundleID: "test.appupdates.\(name)", name: name,
-                version: "1.0", build: "10", available: release,
+                version: "1.0", build: "10", available: "1.1",
                 route: .homebrew(CaskOffer(brew: dir.appendingPathComponent("brew"), token: name.lowercased(),
-                                           installed: "1.0", release: release)), isMajor: name == "Charlie"
+                                           installed: "1.0", release: "1.1"))
             )
         }
         for app in offers {

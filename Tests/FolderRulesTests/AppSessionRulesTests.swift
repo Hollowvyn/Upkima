@@ -1,7 +1,8 @@
-import FolderFeatures
 import Foundation
+import RuleApplication
 import RuleCore
 import Testing
+@testable import FolderFeatures
 @testable import FolderRules
 
 @MainActor
@@ -82,6 +83,8 @@ struct AppSessionRulesTests {
         model.editRule(original, in: UUID())
         #expect(model.sheet == nil)
         model.editRule(original, in: folder.id)
+        let stale = model.screen(for: folder)
+        let presentation = try #require(model.presentedSheet?.id)
         model.startTemplate(.cleanup)
         #expect(try !model.saveRule(RuleTemplate.cleanup.draft(existing: [])))
         #expect(model.folder?.rules == [original])
@@ -89,6 +92,12 @@ struct AppSessionRulesTests {
         var changed = original
         changed.name = "Receipts"
         #expect(try model.saveRule(changed))
+        model.dismissSheet(presentation)
+        model.editRule(changed, in: folder.id)
+        model.dismissSheet(presentation)
+        #expect(model.sheet != nil)
+        #expect(throws: StorageError.self) { try stale.save(original, nil) }
         #expect(model.folder?.rules == [changed])
+        model.sheet = nil
     }
 }

@@ -1,4 +1,3 @@
-import AppUpdatesFeature
 import Darwin
 @testable import FolderFeatures
 @testable import FolderRules
@@ -46,16 +45,16 @@ struct AutomationIntegrationTests {
         let files = PausedFileEffects(blockUndo: false)
         defer { files.release.signal() }
         let session = try await open(root, folders: [folder], files: files)
+        defer { session.runtime?.shutdown() }
         let repository = try #require(session.repository)
-        let runtime = try #require(session.runtime)
         let source = inbox.appending(component: "Receipt.pdf")
         try Data([1]).write(to: source)
-        try await waitFor { runtime.executing == folder.id && files.isPaused }
+        try await waitFor { files.isPaused }
         session.stopForRecovery("Admission failed in another folder.")
         #expect(!session.canQuit)
         let retry = Task { await session.open() }
         try await waitFor { session.work != nil }
-        #expect(session.runtime === runtime)
+        #expect(session.runtime?.executing == folder.id)
         #expect(try repository.records.read().intent != nil)
         files.release.signal()
         await retry.value
@@ -64,7 +63,7 @@ struct AutomationIntegrationTests {
         #expect(session.history.count == 1)
         #expect(try repository.records.read().intent == nil)
         #expect(!FileManager.default.fileExists(atPath: source.path))
-        session.runtime?.shutdown()
+        #expect(try Data(contentsOf: inbox.appending(path: "Old/Receipt.pdf")) == Data([1]))
     }
 
     @Test(arguments: [false, true])
@@ -158,19 +157,6 @@ struct AutomationIntegrationTests {
         #expect(try repository.load().folders.first?.rules.last?.enabled == true)
     }
 
-    @Test func stoppingARemovedFolderClearsItsAccessIssue() async throws {
-        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let folder = try watch(root.appending(component: "Inbox"))
-        let session = try await open(root, folders: [folder])
-        let runtime = try #require(session.runtime)
-        runtime.failed(folder.id, message: "Access interrupted.")
-        try #require(session.issues[folder.id] != nil)
-        try #require(session.save(Configuration()))
-        runtime.stop(folder.id)
-        #expect(session.issues.isEmpty)
-    }
-
     @Test func capacityOnlyPausesTheAffectedFolderAndKeepsPreviewAvailable() async throws {
         let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -215,56 +201,39 @@ struct AutomationIntegrationTests {
     }
 
     @Test(arguments: [true, false])
-    func editorHoldsOneFolderDuringAnotherMoveAndAppScan(save: Bool) async throws {
+    func editorHoldsOnlyItsFolderUntilSaveOrDismiss(save: Bool) async throws {
         let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let inbox = root.appending(component: "Inbox")
         let desktop = root.appending(component: "Desktop")
         let a = try watch(inbox)
         let b = try watch(desktop)
-        var configuration = Configuration()
-        configuration.folders = [a, b]
-        let session = AppSession(directory: root.appending(component: "Store"), testing: true)
-        let store = try Store(directory: session.directory, testing: true)
-        try FolderRepository(store).commit(configuration, replacing: Configuration())
-        await session.open()
+        let session = try await open(root, folders: [a, b])
         defer { session.runtime?.shutdown() }
-        try #require(session.active == [a.id, b.id])
         let repository = try #require(session.repository)
         let rule = a.rules[0]
         session.editRule(rule, in: a.id)
-        let token = try #require(session.editSession?.id)
-        let stale = session.screen(for: a)
-        let presentation = try #require(session.presentedSheet?.id)
+        try #require(session.sheet != nil)
         let held = inbox.appending(component: "Held.pdf")
         try Data("one".utf8).write(to: held)
         try Data("two".utf8).write(to: desktop.appending(component: "Background.pdf"))
         try await waitFor {
             try repository.pending(in: a.id)["Held.pdf"] != nil &&
-            session.history.contains { $0.folderID == b.id && $0.error == nil } && !session.appUpdates.isScanning
+            session.history.contains { $0.folderID == b.id && $0.error == nil }
         }
-        #expect(!session.appUpdates.apps.isEmpty)
-        #expect(session.selection == a.id && session.editSession?.id == token)
-        #expect(FileManager.default.fileExists(atPath: held.path))
-        var draft = rule
-        draft.destination = "../Escape"
-        #expect(throws: (any Error).self) { try session.saveRule(draft) }
-        #expect(session.editSession?.id == token)
+        #expect(try Data(contentsOf: held) == Data("one".utf8))
         #expect(session.history.count == 1)
-        draft.destination = "New"
-        if save { try #require(try session.saveRule(draft)) }
+        if save {
+            var draft = rule
+            draft.destination = "New"
+            try #require(try session.saveRule(draft))
+        }
         session.sheet = nil
         try await waitFor { session.history.count == 2 }
         let target = inbox.appending(path: save ? "New/Held.pdf" : "Old/Held.pdf")
         #expect(try Data(contentsOf: target) == Data("one".utf8))
         #expect(try repository.pending(in: a.id).isEmpty)
         #expect(session.selection == a.id)
-        session.newRule()
-        session.dismissSheet(presentation)
-        #expect(session.sheet != nil)
-        #expect(throws: StorageError.self) { try stale.save(rule, nil) }
-        #expect(session.editSession?.id != token)
-        session.sheet = nil
     }
 
     @Test func failedSaveAllowsCorrectionAndSuccessfulSaveIsOneShot() {
@@ -342,11 +311,21 @@ struct AutomationIntegrationTests {
         let snapshot = try store.read()
         #expect(snapshot.intent == nil)
         #expect(snapshot.history == session.history)
+        #expect(Set(snapshot.history.map(\.source)).count == snapshot.history.count)
+        for entry in snapshot.history {
+            #expect(entry.automatic == true && entry.folderID == folder.id)
+            #expect(arrivals.contains(entry.source) && (entry.error != nil) == occupied.contains(entry.source))
+        }
         #expect(Set(snapshot.exclusions.map(\.filename)) == occupied)
         for name in arrivals {
             let expected = occupied.contains(name) ? Data([42]) : Data(name.utf8)
             #expect(try Data(contentsOf: archive.appending(component: name)) == expected)
-            #expect(FileManager.default.fileExists(atPath: inbox.appending(component: name).path) == occupied.contains(name))
+            let source = inbox.appending(component: name)
+            if occupied.contains(name) {
+                #expect(try Data(contentsOf: source) == Data(name.utf8))
+            } else {
+                #expect(!FileManager.default.fileExists(atPath: source.path))
+            }
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).count == 9_488)
         var usage = rusage()

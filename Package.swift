@@ -28,7 +28,7 @@ let package = Package(
         .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore"]),
         .testTarget(name: "MacFileSystemTests", dependencies: ["MacFileSystem", "RuleCore"]),
         .testTarget(name: "RuleApplicationTests", dependencies: ["RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"]),
-        .testTarget(name: "AppUpdatesTests", dependencies: ["AppUpdates", "HomebrewUpdate", "MacAppUpdates", "AppUpdatesFeature"]),
+        .testTarget(name: "AppUpdatesTests", dependencies: ["AppUpdates", "MacAppUpdates", "AppUpdatesFeature"]),
         .testTarget(name: "LocalStoreTests", dependencies: ["LocalStore", "RuleCore", "RuleApplication", "AppUpdates"]),
         .testTarget(name: "FolderRulesTests", dependencies: [
             "FolderRules", "RuleCore", "AppUpdatesFeature", "RuleApplication",

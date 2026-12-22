@@ -56,7 +56,7 @@ struct CommandsTests {
         #expect(rule?.id == rules[0].id)
     }
 
-    @Test func appUpdatesPreservesFolderPreviewAndIsolatesActions() async throws {
+    @Test func appUpdatesDisablesFolderActionsAndSettingsReturnsToUpdates() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let model = AppSession(directory: directory.appending(component: "Store"), testing: true)
@@ -75,13 +75,9 @@ struct CommandsTests {
         model.review = review
         model.select(folder.id, page: .preview)
         try #require(review.selectedCount == 1)
-        model.palette()
-        model.search = "app updates"
-        model.runCommand()
-        #expect(model.destination == .appUpdates)
-        #expect(!model.showCommands)
+        model.showAppUpdates()
         #expect(!model.commandChoices.contains { $0.title.contains("Move ") || $0.title == "Preview matches" })
-        for key in ["\r", "z", "n"] {
+        for key in ["\r", "n"] {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                 timestamp: 0, windowNumber: 0, context: nil, characters: key,
                 charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0))
@@ -91,11 +87,9 @@ struct CommandsTests {
         #expect(!model.busy && model.sheet == nil && model.history.isEmpty)
         #expect(FileManager.default.fileExists(atPath: receipt.path))
         model.showSettings()
+        try #require(model.destination == .settings)
         model.closeSettings()
         #expect(model.destination == .appUpdates)
-        model.openFolder(folder.id)
-        #expect(model.destination == .folder && model.page == .preview)
-        #expect(model.review === review && model.review?.selectedCount == 1)
     }
 
     @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() async throws {

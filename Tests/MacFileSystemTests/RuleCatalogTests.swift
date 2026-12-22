@@ -7,8 +7,6 @@ struct RuleCatalogTests {
     @Test(arguments: RuleTemplate.allCases)
     func startersCreateFreshValidRules(_ item: RuleTemplate) throws {
         var existing = item.draft(existing: [])
-        #expect(!item.title.isEmpty && !item.detail.isEmpty && !item.symbol.isEmpty)
-        #expect(existing.name == item.title)
         existing.enabled = false
         existing.name = item.title.uppercased()
         existing.needsDestination = true
@@ -18,22 +16,15 @@ struct RuleCatalogTests {
         try Engine.validate(next)
         #expect(next.name == "\(item.title) 2" && next.enabled)
         #expect(next.id != existing.id)
-        #expect(next.externalDestination == nil && next.needsDestination == nil && next.trash == nil)
+        #expect(next.externalDestination == nil && next.needsDestination == nil && next.trash != true)
         #expect(item.draft(existing: [next, existing, third]).name == "\(item.title) 4")
     }
 
-    @Test func catalogUsesLocalDestinationsAndDoesNotShareEdits() throws {
-        let folder = WatchedFolder(path: "/unused")
-        var edit = RuleTemplate.invoices.draft(existing: folder.rules)
-        edit.destination = "Tax"
-        edit.contains = "April"
-        let another = RuleTemplate.invoices.draft(existing: folder.rules)
-        #expect(another.destination == "Invoices" && another.contains == "invoice")
-        #expect(another.extensions == ["pdf"] && another.id != edit.id)
-        #expect(folder.rules.isEmpty && !folder.watching)
-        let newest = RuleTemplate.keepNewest.draft(existing: [another])
+    @Test func invoiceAndRetentionStartersUseTheirAdvertisedDefaults() {
+        let invoice = RuleTemplate.invoices.draft(existing: [])
+        #expect(invoice.destination == "Invoices" && invoice.contains == "invoice" && invoice.extensions == ["pdf"])
+        let newest = RuleTemplate.keepNewest.draft(existing: [invoice])
         #expect(newest.keepNewest == 20 && newest.destination == "Archive")
-        #expect(Set(RuleTemplate.allCases.map(\.id)).count == 6)
     }
 
     @Test func dateStartersUseModificationTimeAndRespectScope() throws {

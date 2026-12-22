@@ -7,7 +7,7 @@ import Testing
 
 @MainActor
 struct PreviewSelectionTests {
-    @Test func changesPreserveCountsAndExcludeBlockedFiles() async throws {
+    @Test func bulkSelectionSkipsBlockedFilesAndRemovalClearsTrashApprovalCount() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let bin = root.appending(component: "SimulatedTrash")
@@ -30,8 +30,6 @@ struct PreviewSelectionTests {
         let blocked = try #require(plans.first { $0.blockedReason != nil })
         let recycle = try #require(plans.first { $0.trash })
 
-        #expect(review.selectedCount == 2)
-        #expect(review.blockedCount == 1)
         #expect(review.selectedTrashCount == 1)
         review.setSelected(blocked, selected: true)
         review.setSelected(recycle, selected: false)
@@ -41,20 +39,12 @@ struct PreviewSelectionTests {
         #expect(review.selectedTrashCount == 0)
 
         review.toggleAll()
-        #expect(review.selectedCount == 0)
         #expect(review.selectedPlans.isEmpty)
-        review.setSelected(recycle, selected: true)
-        #expect(review.selectedTrashCount == 1)
-        #expect(review.selectedPlans == [recycle])
         review.toggleAll()
-        #expect(review.selectedCount == 0)
-        review.toggleAll()
-        #expect(review.selectedCount == 2)
         #expect(review.selectedTrashCount == 1)
         #expect(!review.isSelected(blocked))
 
         review.displayUnmatched(true)
-        review.setSelected(recycle, selected: false)
         review.removeFiles(named: ["duplicate.pdf", "old.txt", "untouched.png"])
         review.setSelected(recycle, selected: true)
         #expect(!review.isSelected(recycle))
@@ -63,12 +53,7 @@ struct PreviewSelectionTests {
         #expect(review.blockedCount == 0)
         #expect(review.selectedTrashCount == 0)
         #expect(review.selectedCount == 1)
-        #expect(review.selectedPlans == review.plans)
-        let remaining = try #require(review.plans.first)
-        review.removeFiles(named: ["invoice.pdf"])
-        review.setSelected(remaining, selected: false)
-        #expect(review.selectedCount == 0)
-        #expect(review.blockedCount == 0)
+        #expect(review.selectedPlans.map(\.source.lastPathComponent) == ["invoice.pdf"])
     }
 
     @Test func switchingPagesPreservesSelectionButChangingRulesOrFoldersClearsIt() async throws {

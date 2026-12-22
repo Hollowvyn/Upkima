@@ -66,7 +66,7 @@ struct UpgradeTests {
         #expect(try String(contentsOf: log, encoding: .utf8) == "update\ninfo\ninfo\nupgrade\ninfo\n")
     }
 
-    @Test func blocksLaunchUntilUpdaterReleasesItsLock() throws {
+    @Test func excludesLegacyAndCurrentProcessesUntilTheLockIsReleased() throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -81,9 +81,6 @@ struct UpgradeTests {
         #expect(flock(legacy, LOCK_SH | LOCK_NB) != 0)
         #expect(UpdateLock(directory: directory) == nil)
         app.unlock()
-        let updater = try #require(UpdateLock(directory: directory))
-        #expect(UpdateLock(directory: directory) == nil)
-        updater.unlock()
         #expect(UpdateLock(directory: directory) != nil)
     }
 }

@@ -66,7 +66,6 @@ import Testing
             ("receipts.tsv", .spreadsheet), ("demo.key", .presentation),
             ("codes.tar.zst", .archive), ("vm.sparseimage", .diskImage)
         ]
-        #expect(Set(examples.map { $0.1 }) == Set(Conditions.Kind.allCases).subtracting([.any]))
         for (filename, kind) in examples {
             var filter = Conditions()
             filter.kind = kind

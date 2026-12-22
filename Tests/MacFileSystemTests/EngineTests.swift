@@ -72,21 +72,6 @@ struct EngineTests {
         }
     }
 
-    @Test func hiddenLinksDirectoriesAndBusyDownloadsAreSkipped() throws {
-        try withInbox { inbox, folder in
-            let manager = FileManager.default
-            for name in [".Invoice.jpg", "~$Invoice.jpg", "Invoice.jpg", "Invoice.jpg.part", "Invoice2.pdf"] {
-                try Data().write(to: inbox.appending(component: name))
-            }
-            let hidden = inbox.appending(component: "Invoice2.pdf")
-            try #require(chflags(hidden.path, UInt32(UF_HIDDEN)) == 0)
-            try manager.createDirectory(at: inbox.appending(component: "Invoice3.pdf"),
-                                        withIntermediateDirectories: false)
-            try manager.createSymbolicLink(at: inbox.appending(component: "Invoice4.jpg"), withDestinationURL: hidden)
-            #expect(try Engine.preview(folder).isEmpty)
-        }
-    }
-
     @Test func rechecksCollisionsBeforeMovingAndReportsBlockedPlans() throws {
         try withInbox { inbox, folder in
             let manager = FileManager.default

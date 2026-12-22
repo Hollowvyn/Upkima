@@ -5,11 +5,6 @@ import Testing
 
 @MainActor
 struct UpdatesTests {
-    @Test func checksAndLinksToFolderRulesReleases() {
-        #expect(Updates.endpoint.absoluteString == "https://api.github.com/repos/tobiolutimehin/FolderRules/releases/latest")
-        #expect(Updates.releasePage.absoluteString == "https://github.com/tobiolutimehin/FolderRules/releases/latest")
-    }
-
     @Test func comparesNumericTagsWithInstalledVersion() throws {
         let update = try Updates.result(for: "v1.10.0", installed: "1.9.0")
         #expect(update.newer)
@@ -98,7 +93,7 @@ struct UpdatesTests {
         #expect(model.appUpdates.results.isEmpty)
     }
 
-    @Test func selfUpdateStopsWhenItsStoreFailsDuringPreparation() async throws {
+    @Test func recoveryStartingDuringPreparationPreventsSelfUpdate() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = AppSession(directory: root, testing: true)

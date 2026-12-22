@@ -15,7 +15,7 @@ Run the relevant check from the repository root on macOS.
 | --- | --- | --- |
 | Quiet startup, sparse ranked editor sample, repeated age checks | `.agents/skills/folder-rules-performance/scripts/measure.sh` | Median of three trials for each phase, in process CPU milliseconds. Check follow-up inspections separately. |
 | One arrival at a time | `.agents/skills/folder-rules-performance/scripts/measure.sh --arrival` | Median CPU and elapsed time for three individual writes after startup. Each must settle and still be current. This measures notification through delivery, excluding database and move costs. |
-| Burst of arrivals | `swift test -c release --filter LargeFolderTests.tenThousandEntryBurst` | Activation and delivery latency, peak RSS, exactly 512 moves and 12 blocked conflicts. |
+| Burst of arrivals | `TEST_JOURNALED_BURST=1 swift test -c release --filter AutomationIntegrationTests.journaledBurst` | Activation and end-to-end filing latency, peak RSS, exactly 512 moves and 12 blocked conflicts. |
 | Long idle | `.agents/skills/folder-rules-performance/scripts/measure.sh --idle` | Process CPU and accepted follow-up inspections over 130 seconds. Attach Instruments to the printed PID for wakeups and event sources. |
 | UI stalls during real work | `TEST_LARGE_FOLDER=1 ./test-ui.sh` on an unlocked Mac, then Swift Tasks and Main Thread in Instruments as needed | Main-actor work, task count and the interaction that stalled. The harness focuses a real window. |
 

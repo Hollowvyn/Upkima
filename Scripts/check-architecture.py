@@ -31,7 +31,7 @@ TESTS = {
     "RuleCoreTests": {"RuleCore"},
     "MacFileSystemTests": {"MacFileSystem", "RuleCore"},
     "RuleApplicationTests": {"RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"},
-    "AppUpdatesTests": {"AppUpdates", "HomebrewUpdate", "MacAppUpdates", "AppUpdatesFeature"},
+    "AppUpdatesTests": {"AppUpdates", "MacAppUpdates", "AppUpdatesFeature"},
     "LocalStoreTests": {"LocalStore", "RuleCore", "RuleApplication", "AppUpdates"},
     "FolderRulesTests": {
         "FolderRules", "RuleCore", "AppUpdatesFeature", "RuleApplication",
