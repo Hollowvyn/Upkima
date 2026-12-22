@@ -152,12 +152,21 @@ public struct Conditions: Codable, Equatable, Sendable {
     }
 
     public func matchesFile(name: String, size: Int64, modified: Date, now: Date = Date()) -> Bool {
+        matchesFile(name: name, size: size, modified: modified, now: now, boundary: ageBoundary(at: now))
+    }
+
+    // Share a cutoff across files in one pass. Recompute it on each scan
+    // because a calendar day can be shorter or longer than 24 hours.
+    func ageBoundary(at now: Date) -> Date? {
+        guard age != .any, let count = dayCount else { return nil }
+        return Calendar.current.date(byAdding: .day, value: -count, to: now)
+    }
+
+    func matchesFile(name: String, size: Int64, modified: Date, now: Date, boundary: Date?) -> Bool {
         if kind != .any && Kind.detect(name) != kind { return false }
         guard acceptsSize(size) else { return false }
         if age == .any { return true }
-        // A calendar day can be shorter or longer than 24 hours.
-        guard let count = dayCount,
-              let boundary = Calendar.current.date(byAdding: .day, value: -count, to: now) else { return false }
+        guard let boundary else { return false }
         return age == .older ? modified < boundary : modified >= boundary && modified <= now
     }
 

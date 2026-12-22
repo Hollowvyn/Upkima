@@ -113,6 +113,27 @@ struct RuleSampleTests {
         }
     }
 
+    @Test func rankedSampleCountsOnlyItsOwnProtectedFilesAndKeepsReviewReasons() throws {
+        let names = ["private.pdf", "a.pdf", "b.pdf", "notes.txt", "busy.pdf", "busy.pdf.part"]
+        try withInbox(names) { inbox in
+            var shield = Rule(name: "Private", extensions: ["pdf"], contains: "private", destination: "")
+            shield.ignore = true
+            var ranked = pdf
+            ranked.keepNewest = 1
+            var folder = inbox
+            folder.rules = [shield, ranked]
+            let sample = try DraftPreview.scan(folder: folder, rule: ranked, limit: 1)
+            let review = try Engine.review(folder)
+            #expect(sample.checked == names.count && sample.isComplete)
+            #expect(sample.protectedCount == 1 && sample.total == 1)
+            #expect(sample.matches.map(\.name) == review.plans.map(\.source.lastPathComponent))
+            #expect(review.unmatched.contains { $0.protectedBy == shield.id })
+            #expect(review.unmatched.contains { $0.protectedBy == ranked.id })
+            #expect(review.unmatched.contains { $0.name == "notes.txt" && !$0.reason.isEmpty })
+            #expect(review.unmatched.contains { $0.name == "busy.pdf" && !$0.reason.isEmpty })
+        }
+    }
+
     @Test func cancelledEditsDoNotReturnAStaleSample() async throws {
         let path = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)

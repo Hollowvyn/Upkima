@@ -172,6 +172,7 @@ public enum Engine {
     static func scan(_ folder: WatchedFolder, only names: Set<String>? = nil, now: Date = Date(),
                      resolveTrash: (URL) throws -> Destination = TrashLocation.resolve(for:),
                      list: (Directory, Bool) throws -> [String] = { directory, _ in try directory.list() },
+                     onProtected: ((String, UUID) -> Void)? = nil,
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
@@ -179,6 +180,7 @@ public enum Engine {
         let root = URL(filePath: folder.path, directoryHint: .isDirectory)
         let ranked = rules.contains { $0.keepNewest != nil }
         let firstTimed = rules.firstIndex { ($0.conditions?.age ?? .any) != .any }
+        let boundaries = firstTimed == nil ? nil : rules.map { $0.conditions?.ageBoundary(at: now) }
         // A watcher event or editor sample cannot change the size of a
         // retention pool. Rank against the folder, then narrow the output.
         let candidates: [String]
@@ -231,17 +233,19 @@ public enum Engine {
                         continue
                     }
                     retained[index, default: [:]][name] = file.original
-                    if requested {
+                    if requested { onProtected?(name, rule.id) }
+                    if requested, let report {
                         let group = keep == 1 ? "the newest matching file" : "the newest \(keep) matching files"
-                        report?(UnmatchedFile(name: name, reason: "“\(rule.name)” keeps \(group) in place.",
-                                              protectedBy: rule.id))
+                        report(UnmatchedFile(name: name, reason: "“\(rule.name)” keeps \(group) in place.",
+                                             protectedBy: rule.id))
                     }
                     continue nextFile
                 }
-                guard rule.conditions?.matchesFile(name: name, size: file.original.size,
-                                                  modified: file.modified, now: now) ?? true else { continue }
+                guard rule.conditions?.matchesFile(name: name, size: file.original.size, modified: file.modified,
+                                                   now: now, boundary: boundaries?[index]) ?? true else { continue }
                 if requested {
                     if rule.ignore == true {
+                        onProtected?(name, rule.id)
                         report?(UnmatchedFile(name: name, reason: "Ignored by “\(rule.name)”. No later rules run.",
                                               protectedBy: rule.id))
                     } else {

@@ -144,7 +144,11 @@ private final class Subscription {
             }
             if let deadline = observations[name]?.deadline {
                 if deadline > tick {
-                    next = min(next ?? deadline, deadline)
+                    // Keep the deadline in case the rules change. Protected
+                    // files only need a wakeup if they can displace a peer.
+                    if !protected || evaluation.canRank(name) {
+                        next = min(next ?? deadline, deadline)
+                    }
                     continue
                 }
                 observations[name]?.deadline = nil
@@ -153,7 +157,7 @@ private final class Subscription {
             if protected {
                 if arrived && evaluation.canRank(name) { peerSettled = true }
             } else {
-                stable[name] = file
+                if evaluation.needsStableFiles { stable[name] = file }
                 if arrived || replay { fresh.insert(name) }
             }
         }

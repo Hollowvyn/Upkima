@@ -13,6 +13,7 @@ struct TimeEvaluation: Sendable {
     private let ranked: [Rule]
     private var previous: [String: Set<UUID>] = [:]
     var ranking: Bool { !ranked.isEmpty }
+    var needsStableFiles: Bool { ranking || !timed.isEmpty }
 
     init(_ rules: [Rule]) {
         timed = rules.filter { $0.enabled && ($0.conditions?.age ?? .any) != .any }
@@ -35,12 +36,14 @@ struct TimeEvaluation: Sendable {
     mutating func ready(_ newlySettled: Set<String>, among delivered: [String: Snapshot], now: Date) -> Set<String> {
         var due = newlySettled
         if !timed.isEmpty {
+            let checks = timed.map { ($0, $0.conditions?.ageBoundary(at: now)) }
             var next: [String: Set<UUID>] = [:]
+            next.reserveCapacity(delivered.count)
             for (name, file) in delivered {
                 var passes = Set<UUID>()
-                for rule in timed where accepts(rule, name) {
+                for (rule, boundary) in checks where accepts(rule, name) {
                     if rule.conditions?.matchesFile(name: name, size: file.size,
-                                                    modified: file.modificationDate, now: now) == true {
+                                                    modified: file.modificationDate, now: now, boundary: boundary) == true {
                         passes.insert(rule.id)
                     }
                 }

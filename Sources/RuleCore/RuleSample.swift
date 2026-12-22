@@ -63,8 +63,9 @@ public struct DraftPreview: Equatable, Sendable {
             }
             checked = entries.count
             return entries
-        }, report: { skipped in
-            if skipped.protectedBy == candidate.id { protectedNames.append(skipped.name) }
+        }, onProtected: { name, id in
+            // Asking for full skip reasons also inspects every unrelated file.
+            if id == candidate.id { protectedNames.append(name) }
         })
 
         let visible = max(0, keep)

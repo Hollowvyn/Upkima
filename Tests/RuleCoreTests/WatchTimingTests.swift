@@ -76,6 +76,47 @@ struct WatchTimingTests {
         #expect(watch.isCurrent(plan))
     }
 
+    @Test func protectedPeerCanDisplaceAnArrivalOnlyAfterSettling() async throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        var folder = inbox.folder
+        folder.rules[0].keepNewest = 1
+        try inbox.write("baseline.pdf")
+        let watch = inbox.watcher
+        try await watch.start(folder)
+        try inbox.write("arrival.pdf")
+        try await inbox.wait { !inbox.deliveries.isEmpty }
+        #expect(inbox.deliveries == [["arrival.pdf"]])
+
+        // An in-place edit keeps the baseline identity protected. Only that
+        // peer is changing, so it must still trigger a settling inspection.
+        let edit = ContinuousClock.now
+        try inbox.write("baseline.pdf", value: "updated in place")
+        watch.rescan(folderID: folder.id)
+        let plan = try #require(try Engine.preview(folder).first)
+        #expect(plan.source.lastPathComponent == "arrival.pdf")
+        #expect(!watch.isCurrent(plan))
+        try await inbox.wait { inbox.deliveries.count >= 2 }
+        #expect(edit.duration(to: .now) >= .milliseconds(1500))
+        #expect(inbox.deliveries == [["arrival.pdf"], ["arrival.pdf"]])
+        #expect(watch.isCurrent(plan))
+    }
+
+    @Test func differentAgeCutoffsAreRecomputedForEachPass() throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        try inbox.write("invoice.pdf")
+        let files = try WatchRoot(folder: inbox.folder).snapshot()
+        let modified = try #require(files["invoice.pdf"]?.modificationDate)
+        let rules = [ageRule(.within, days: 2), ageRule(.older, days: 7)]
+        var evaluation = TimeEvaluation(rules)
+        for (days, changed) in [(0, false), (3, true), (4, false), (8, true), (9, false)] {
+            let now = try #require(Calendar.current.date(byAdding: .day, value: days, to: modified))
+            let due = evaluation.ready([], among: files, now: now)
+            #expect(due == (changed ? ["invoice.pdf"] : []))
+        }
+    }
+
     @Test func aNewerPeerMustSettleBeforeDisplacingAnArrival() async throws {
         let inbox = try WatchFixture()
         defer { try? inbox.cleanup() }
