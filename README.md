@@ -134,14 +134,15 @@ cd Upkima
 
 [`run.sh`](run.sh) builds and opens the purple **Upkima Debug** app in `.build/`. Use `./run.sh --build` to assemble it without opening. Debug has its own local data and simulates Homebrew upgrades. [Build and distribution details](DISTRIBUTION.md#build-from-source)
 
-Run the tests from the repository root. The [UI suite](test-ui.sh) briefly takes focus and needs an unlocked Mac.
+Run the background checks from the repository root.
 
 ```sh
 python3 Scripts/check-architecture.py
 swift test
 Scripts/test-restart.sh
-./test-ui.sh
 ```
+
+The [Validate macOS workflow](https://github.com/tobiolutimehin/Upkima/actions/workflows/validate.yml) runs the keyboard UI suite on a GitHub-hosted Mac for pull requests and pushes to `main`. To run it for another pushed branch, select that branch in **Run workflow**. For an intentional local run, `./test-ui.sh` needs an unlocked desktop and takes keyboard focus.
 
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
