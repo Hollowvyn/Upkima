@@ -1,0 +1,124 @@
+# Using Folder Rules
+
+[Install the app](README.md#installation) · [Try one file](README.md#try-it-with-one-pdf) · [Shortcuts](#keyboard-shortcuts) · [Templates](#make-one-folder-self-cleaning) · [Undo](#undo-a-move) · [Backups](#backup-and-restore) · [Uninstall](#uninstall)
+
+## Choose a folder
+
+Click the folder with a gear in the Mac menu bar and choose **Open Folder Rules**. Click **Choose Folder…** or **+** next to **Folders**. Select the folder and click **Add Folder**. Each folder starts paused and has its own rules.
+
+- **Start with a template.** Click a [template](#make-one-folder-self-cleaning) to see the conditions and destination. Keep **After saving** set to **Keep auto-move off** to review the results first.
+- **Create your own rule.** Click **New Rule**. The first blank rule suggests moving new arrivals automatically. Choose **Keep auto-move off** for a manual preview.
+- **Restore saved rules.** Use **Import Rules…** in the folder menu to load a [configuration backup](#backup-and-restore). Imported rules start disabled. Check their destinations, then enable the rules you want.
+
+Click **Preview Matches** to review the folder. Uncheck files you want to leave in place for this run. If the preview finds files but none match, click **See Why Files Didn’t Match**.
+
+**Can’t add a folder?** Two watched folders can’t be inside one another. For example, if you already added **Downloads/Practice**, remove it from Folder Rules before adding **Downloads**. Select **Practice**, open the **…** menu and choose **Remove Folder…**. This removes its rules and the ability to undo its moves. Your files stay where they are.
+
+## Create a custom rule and try the shortcuts
+
+1. In a new disposable folder, add **Invoice-042.pdf**. Press **⌘O** to choose the folder. It starts paused.
+2. Press **⌘N**. Enter **File invoices**, extension **pdf**, name contains **invoice** and subfolder **Invoices**. Expand **Rename files (optional)** and set the prefix to **Filed-**. Check the read-only sample. The first new rule suggests automatic moves for new arrivals. For this exercise, choose **Keep auto-move off**, then **Save Rule**.
+3. Press **⌘K**, type **prev** and press **Return**. Check the proposed move to **Invoices/Filed-Invoice-042.pdf**. Uncheck anything you want to leave in place. Press **⌘Return** to move the selection. Check Activity, then press **⌘Z** to restore the original file.
+4. Choose **Start Auto-Move → Auto-Move New Files Only**. Add **Invoice-043.pdf**. It moves after it settles. The previously restored file stays put. Use **Activity → Undo** on a single row or **Undo Last Batch** for the most recent reversible group in this folder.
+5. To organize a backlog, use **Auto-Move Existing & New Files**. This runs all enabled rules on existing files, including on launch, resume and rule edits. Review the full preview first. Use **Pause Automatic Moves** to stop.
+
+A rule name is just a label. If a rule is named “File images” but its extension list contains only **zip**, a PNG will stay in place. Enter **png** in Extensions to match PNGs. Subfolder names also have no effect on matching.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| ⌃⌥⌘R | Open command search globally while the app runs |
+| ⌘K | Search commands, rule names and folders in the window |
+| ↑ / ↓, Return, Esc | Navigate, run or dismiss search |
+| ⌘O / ⌘N | Choose a folder / add a rule |
+| ⌘1 / ⌘2 / ⌘3 | Rules / Preview / Activity |
+| ⌘R / ⌘Return | Refresh preview / move selected files from Preview |
+| ⌘Z | Undo the latest reversible move or batch in the selected folder. In an active text field it edits text |
+| ⌘F / ⌥⌘F / ⇧⌘F | Search Activity / open date, rule, outcome and trigger filters / clear filters |
+| ⌘, / ⌘W / ⌘Q | Settings / close window / quit |
+
+## Make one folder self-cleaning
+
+1. Select the folder. To review a busy folder in peace, pause its automatic moves first. Open **Templates** or press **⌘K** and search for **cleanup**. A new folder shows the six editable templates immediately.
+2. Start with **Archive old files**. Choose **Last modified → Older than** and a number of calendar days. Optionally enter extensions or a filename condition. Leave them blank to cover all eligible files. For an exception, create a **Protect** rule, for example **Protect marked files**, and place it above cleanup. New protection rules go first.
+3. Pick **Move to folder** to archive into a child or a same-volume folder you select. Choose **Move to Trash** for the system Trash. Check the sample, save with automatic moves off, then press **⌘R** for the full list. **Unmatched** explains protections and exclusions. No settings change when you cancel.
+4. Choose **Start Auto-Move → Auto-Move Existing & New Files** to keep the whole folder clean. This applies **every enabled rule** in that folder. Choosing **New Files Only** leaves the initial contents alone, including as they age. Pause to stop processing. Manual previews consider all eligible files in both modes.
+
+![The six starter rules in a new folder, with File invoices at the bottom right.](docs/images/templates.png)
+
+| Starter | Initial behavior |
+| --- | --- |
+| Archive old files | Archive files last modified more than 30 days ago |
+| Keep the newest files | Keep the 20 most recently modified matches and archive older matches |
+| Archive installers | File matching disk images and installers after 14 days |
+| Archive screenshots | File supported image names beginning with Screenshot after 7 days |
+| File invoices | Move PDFs containing invoice in their name to Invoices |
+| Protect marked files | Stop later rules for names beginning with Keep- |
+
+**Age means time since last modification.** A file newly copied into a folder may already be old enough. A running watch checks pending time thresholds on its one-minute reconciliation cycle and after wake. A file need not change again. New-arrival mode preserves pending age and rank candidates across a clean restart. Quitting stops background work. Use launch at login if desired.
+
+**Keep the newest** accepts 1–10,000. The ranking uses modification time, breaking ties by filename. Each rule counts only files that reach it and meet its other filename, kind and size filters. The most recent N stay protected from all later rules. A date filter, if set, applies to the rest. For example, keep the newest 10 matching PDFs and move only the remainder older than 90 days. The count is per rule and folder. Protecting a file earlier removes it from that group.
+
+**Trash is opt-in.** Automatic activation and changes to running rules that can send files to Trash require confirmation. Manual runs also ask before moving a selection containing Trash actions. Imported rules start disabled. The app asks macOS for the source volume’s Trash and uses the same exclusive, journaled move as Archive. It does not enumerate Trash, create a substitute, permanently delete files or empty Trash. Unavailable locations, conflicting names and volume changes block the action. Restore through Activity or **⌘Z** while the file remains unchanged and the original name is free. Finder’s Put Back command may be unavailable. If Trash is emptied by macOS, another app or the user, Undo cannot recover the file.
+
+## Rules and previews
+
+- Rules run from top to bottom. The first enabled match wins, even when blocked. Click a rule to edit it and use its menu to change priority. A rule needs at least one condition. All specified conditions must pass. List up to 32 comma-separated extensions without dots. Any one extension matches, ignoring case.
+- Under **More conditions**, choose contains, starts with, ends with, is, is not or does not contain. The default is a case-insensitive comparison against the full filename. You can match case or ignore the last extension. Kind uses common filename extensions alone. Unknown extensions fail a specific kind check. Compare whole file sizes in bytes, KiB, MiB or GiB. Automatic age checks use calendar days in the current time zone.
+- Choose a visible subfolder directly inside the source or use **Choose Folder** for a separate folder on the same volume. Sources cannot overlap. A destination cannot be a watched root or the app's data directory. The app checks directory identity and never falls back to copying and deleting on another volume.
+- Optionally add a literal prefix or use a template such as **{year}-{month}-{name}**. Tokens include the original stem, kind and local modification date components. The final extension is preserved automatically. An explicit **.{extension}** is allowed only at the end. Captured text and unknown tokens are rejected. Names must be visible, single components of at most 255 UTF-8 bytes. No shell expansion, scripting, permanent deletion or overwriting.
+- The editor previews up to six matches among the first 500 directory entries. A keep-newest rule requires ranking the whole folder, still displaying up to six matches. A disabled draft is shown as if enabled. Use **⌘R** for the entire folder. In Preview, select **Unmatched** to inspect why files were skipped. This list is read-only and stays out of the activity log. A sample can miss collisions. Preview creates no directories, changes no files and appends no activity. Automatic moves can continue once you close the editor. Pause to review without automation.
+
+## Watching and recovery
+
+**New files only** takes a baseline on first activation or after an intentional pause. Files already present stay in place. A clean quit while watching saves a one-use checkpoint of up to 10,000 file identities per folder. On next launch, new or replaced files can catch up. An in-place edit of a preexisting file does not count as an arrival. After a crash, an upgrade from the first version, or a checkpoint overflow, use Preview to check files added while closed. **Existing & new** also evaluates the initial contents. The mode is saved per folder. Upgrading does not enable backlog processing on an existing watch.
+
+Only visible regular files directly inside a chosen folder are eligible. Symlinks, subfolders, system files, known placeholders, Finder busy copies and targets with common browser transfer sidecars are skipped. The watcher listens to FSEvents, checks again every minute and waits for stable metadata over at least 1.5 seconds. A stalled writer without a temporary filename or sidecar can appear complete. Manual Preview checks readiness without waiting for this interval. If a folder disappears or is replaced, correct its location or permissions and use **⌘O** to reselect it, review the rules and restart.
+
+The engine verifies file identity, dates and size, pins directory descriptors and requests an exclusive no-symlink rename. A conflict or unsupported operation leaves the source in place. The app journals intent before directory creation or a rename. After an interruption it checks identity at both locations without replaying the operation. An ambiguous result pauses that folder for review. A newly created subfolder may remain empty.
+
+## Undo a move
+
+Select the folder where the file started and click **Activity**. Find the file and click **Undo** beside it. To reverse the most recent group of moves, click **Undo Last Batch**. The app restores the original names and locations. Any empty folders it created stay in place.
+
+**Why is Undo unavailable?** Folder Rules won’t replace another item or move a file that has changed, disappeared, been replaced or is busy. It also checks that the original folders are still the same. Resolve any conflict and retry from Activity. Restored files stay out of automatic processing across restarts and rule edits until moved manually or replaced. A manual preview can still refile them.
+
+Activity and undo cover the latest **500 attempts across all folders**. Older entries rotate out, including early entries in a larger batch. A batch can succeed partially and only the retained, reversible entries are offered. The button shows how many are available. Check individual errors in Activity. Clearing activity removes undo history. Entries from the first app version, removed folders and moves without verified result metadata cannot be undone. Keep independent backups of important files.
+
+## Permissions and local storage
+
+| Access | Purpose and control |
+| --- | --- |
+| Files & Folders | Separate choosers explain access to source and destination folders. macOS may ask for access to protected locations. If denied, use **Review File Access** in the folder menu or Settings. The app explains why before offering to open System Settings. Full Disk Access is never requested. |
+| Login Keychain | First use creates a random 256-bit key in the local login Keychain. The app retrieves it to open saved records. Unlock the login Keychain and use **Try Again** after a denial. Missing or mismatched keys leave existing records intact. |
+| Login Items | Optional. Turn on **Launch at login** in Settings to register the bundled app with macOS. If approval is required, the app explains the reason before opening Login Items. |
+| Keyboard | A single Carbon hotkey registration handles the global shortcut. Local keyboard handling is scoped to the app window. No global keyboard monitor, Accessibility, Input Monitoring or screen recording access is needed. If registration fails, use the menu bar or ⌘K. |
+
+The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules never read file bodies. FSEvents triggers a rescan of immediate entries. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
+
+- **Database** — ~/Library/Application Support/Folder Rules/FolderRules.sqlite. SQLite stores AES-GCM encrypted settings, history, the pending operation, catch-up checkpoints and watcher exclusions. Table structure and record sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
+- **Key** — generic password **Folder Rules database key**, service **local.FolderRules.storage**, account **database-key-v1**. The app uses the local login Keychain without enabling synchronization. The key is never written to the repository, configuration exports or diagnostics.
+- **Diagnostics** — **Settings → Export Diagnostics** writes JSON with OS and app versions, counts and service statuses. It excludes paths, names, error text, file contents and secrets. Nothing is sent automatically.
+
+## Backup and restore
+
+1. Choose **Settings → Export Configuration**. Save the JSON file somewhere private outside watched folders. It includes paths, folder identity metadata, enabled states, update preference and ordered rules. It excludes history, credentials, macOS permissions and file contents. Back up the files themselves separately.
+2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB. Configurations using Protect, keep-newest limits or Trash use backup format 2. Simpler backups remain compatible with format 1.
+3. To preserve history as well, quit and back up the entire application support directory with the original login Keychain using an encrypted Mac backup. Restore both together while the app is closed. A copied database alone cannot be opened without the original key. If the key is lost, preserve the old database separately before starting fresh and importing a JSON backup.
+
+## Update checks
+
+Checks are off by default. Opting in performs an immediate check and another at each launch. **Check Now** is available while enabled. The app makes a credential-free HTTPS request to [GitHub’s latest release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives ordinary network request metadata. No folder information is sent. The app compares numeric three-part release tags with an optional leading v. It never downloads or installs an update.
+
+Starting with version 1.2.1, the app checks the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest) against the version of the installed app. The same repository supplies the [Homebrew tap and DMG releases](DISTRIBUTION.md). Source builds use the same update channel. A development executable without app metadata shows the latest released version only.
+
+## Uninstall
+
+If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#homebrew) for the app bundle and tap after completing step 1.
+
+1. Undo any moves you want to reverse before clearing data. Export any configuration you want to keep. Pause watchers, turn off **Launch at login** and quit from the menu bar. If needed, remove Folder Rules from **System Settings → General → Login Items & Extensions** and revoke its entries under **Privacy & Security → Files & Folders**.
+2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
+3. Remove **~/Library/Application Support/Folder Rules/**, including SQLite sidecars. If present, remove **~/Library/Preferences/local.FolderRules.app.plist**, **~/Library/Caches/local.FolderRules.app/** and **~/Library/Saved Application State/local.FolderRules.app.savedState/**.
+4. In Keychain Access, find **Folder Rules database key** in the login keychain. Verify service **local.FolderRules.storage** and account **database-key-v1** before deleting it. Deleting this key makes remaining encrypted backups unreadable without a separately backed-up key.
+5. The app installs no helper or launch daemon. Previously moved files and created subfolders stay in place. Items already sent to Trash stay there until restored or emptied. Review them in Finder before deleting anything.

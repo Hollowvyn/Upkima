@@ -8,7 +8,7 @@ In a paused folder, add **Protect marked files** first. Then choose **Archive ol
 
 For example, with 26 matching PDFs including two marked `Keep-`, the two protected files are excluded first. The rule leaves the newest 20 of the remaining 24 in place. Of the four candidates, only those past the modification threshold will move. A freshly downloaded PDF can already be old enough if its modification date was preserved.
 
-Choose **Auto-Move Existing & New Files** only after reviewing every enabled rule in this folder. **New Files Only** leaves the initial files alone even as they age. See the [setup and recovery guide](README.md#make-one-folder-self-cleaning).
+Choose **Auto-Move Existing & New Files** only after reviewing every enabled rule in this folder. **New Files Only** leaves the initial files alone even as they age. See the [setup and recovery guide](GUIDE.md#make-one-folder-self-cleaning).
 
 ## Feature comparison
 
