@@ -2,7 +2,7 @@
 
 Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
 
-**First launch.** Version 1.2.1 is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected both the Homebrew installation and the app from the public disk image during testing. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+**First launch.** Version 1.3.0 is ad-hoc signed and lacks Apple notarization. Gatekeeper rejected the Homebrew installation during testing. macOS can also block the disk image copy or ask again after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
 
 ## Homebrew
 
@@ -17,7 +17,7 @@ Open **Folder Rules** from Applications. The explicit URL points Homebrew at the
 
 ### Switch to Homebrew
 
-If Homebrew already manages your copy, [use the upgrade commands](#update-with-homebrew).
+If Homebrew already manages your copy, [update it in place](#update-with-homebrew).
 
 1. For a manual copy, [back up your rules and history](GUIDE.md#backup-and-restore). If **Launch at login** is on, turn it off in the old app.
 2. Choose **Quit Folder Rules** from the menu bar. Move the old `Folder Rules.app` out of Applications. Leave the Application Support folder and Keychain item in place.
@@ -26,14 +26,22 @@ If Homebrew already manages your copy, [use the upgrade commands](#update-with-h
 ## Before you update
 
 1. Choose **Settings → Export Configuration**. To keep your history as well, follow the [backup instructions](GUIDE.md#backup-and-restore).
-2. Click the folder with a gear in the menu bar and choose **Quit Folder Rules**. Closing the window leaves the app running.
+2. **Update & Restart** quits the app for you. For a Terminal or Finder update, click the folder with a gear in the menu bar and choose **Quit Folder Rules**. Closing the window leaves the app running.
 3. Update using the same method you used to install. Run only one copy at a time. Version 1.2 upgrades the local database on first launch. Keep using the newer version with that database.
 
 [Update checks](GUIDE.md#update-checks) are optional. They tell you about releases and leave installation to you.
 
 ## Update with Homebrew
 
-After [backing up and quitting the app](#before-you-update), run these commands and reopen Folder Rules from Applications.
+From version 1.3.0 onward, open **Settings → Check Now**. When a new release is available, click **Update & Restart**. Leave the app open while it checks Homebrew. It will quit and reopen for you.
+
+Folder Rules first refreshes Homebrew and its taps. It checks that Homebrew manages this copy and offers the same version shown in Settings. If the check fails, the app stays open. It won’t interrupt a file move. A bundled helper waits for Folder Rules to quit, upgrades this cask, checks the installed version and asks macOS to reopen the app. If the upgrade fails and the previous copy is intact, the helper offers an explanation and reopens it.
+
+If the button is missing, open the copy Homebrew installed. A manual copy, a missing tap or a nonstandard Homebrew location can prevent detection. If the release is still reaching the tap, try again later. If macOS blocks the restart, [review the warning](GUIDE.md#if-your-mac-blocks-folder-rules).
+
+### Upgrading from 1.2.1 or earlier
+
+Older versions need one Terminal upgrade to get **Update & Restart**. You can also use these commands if you prefer to update manually. After [backing up and quitting the app](#before-you-update), run both commands, then reopen Folder Rules from Applications.
 
 ```sh
 brew update
@@ -63,10 +71,10 @@ On the [latest release page](https://github.com/tobiolutimehin/FolderRules/relea
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 1.2.1, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 1.3.0, run
 
 ```sh
-shasum -a 256 -c FolderRules-1.2.1-arm64.dmg.sha256
+shasum -a 256 -c FolderRules-1.3.0-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
@@ -87,7 +95,7 @@ To update a source build, quit the app and run `./run.sh` in the updated checkou
 
 ## Build and publish
 
-`./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the signature, compares the binary and property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
+`./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the app and updater signatures, compares both binaries and the property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
 
 For the next release, build on Apple silicon and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
 

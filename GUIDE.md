@@ -23,9 +23,9 @@ When the installation finishes, open **Applications → Folder Rules**. [Try you
 
 ### Install without Homebrew
 
-[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg)
+[![Download Folder Rules for Mac](docs/images/download.svg)](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg)
 
-1. In **Downloads**, double-click `FolderRules-1.2.1-arm64.dmg`.
+1. In **Downloads**, double-click `FolderRules-1.3.0-arm64.dmg`.
 2. In the window that opens, drag **Folder Rules** onto **Applications**.
 3. In Finder, open **Applications** and double-click **Folder Rules**.
 
@@ -162,9 +162,14 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 ## Update checks
 
-Turn on **Settings → Check for Folder Rules updates at launch** to see when a new release is available. This is off by default. Turning it on checks immediately and each time the app opens. You can also click **Check Now** while it’s on.
+Open **Settings** and click **Check Now**. If you want a reminder, turn on **Check for Folder Rules updates at launch**. It’s off by default. Turning it on checks immediately and each time the app opens.
 
-**The app only checks for updates.** If you installed with Homebrew, [upgrade with Homebrew](DISTRIBUTION.md#update-with-homebrew). If you installed by dragging the app into Applications, [replace it with the latest download](DISTRIBUTION.md#drag-and-drop-dmg).
+**When a new version is available**
+
+- **Homebrew, version 1.3.0 or later** — Click **Update & Restart**. Folder Rules saves your place, quits while Homebrew installs the update and reopens. Automatic moves pause while it’s closed. If you’re on 1.2.1 or earlier, [upgrade once to get the button](DISTRIBUTION.md#upgrading-from-121-or-earlier).
+- **Disk image** — Click **View release**, then [replace the app in Finder](DISTRIBUTION.md#drag-and-drop-dmg).
+
+If you expected a button and see only **View release**, make sure you opened the copy Homebrew installed. [Troubleshoot Homebrew updates](DISTRIBUTION.md#update-with-homebrew). If your Mac blocks the updated app, [review the warning](#if-your-mac-blocks-folder-rules).
 
 Starting with version 1.2.1, the app compares its version to the [latest Folder Rules release](https://github.com/tobiolutimehin/FolderRules/releases/latest). It sends an HTTPS request to [GitHub’s release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) using an ephemeral session. GitHub receives normal network request metadata. The app sends no credentials or folder data. Release tags use three numeric parts with an optional leading `v`. Source builds use the same channel. Development executables without version metadata show the latest release only.
 
@@ -176,4 +181,4 @@ If installed via Homebrew, use the [cask removal commands](DISTRIBUTION.md#remov
 2. Move **Folder Rules.app** and any copies to Trash. Remove the source checkout if unwanted, including its generated **.build** and **.swiftpm** directories. Keep or remove any separately saved JSON files yourself.
 3. Remove **~/Library/Application Support/Folder Rules/**, including SQLite sidecars. If present, remove **~/Library/Preferences/local.FolderRules.app.plist**, **~/Library/Caches/local.FolderRules.app/** and **~/Library/Saved Application State/local.FolderRules.app.savedState/**.
 4. In Keychain Access, find **Folder Rules database key** in the login keychain. Verify service **local.FolderRules.storage** and account **database-key-v1** before deleting it. Deleting this key makes remaining encrypted backups unreadable without a separately backed-up key.
-5. The app installs no helper or launch daemon. Previously moved files and created subfolders stay in place. Items already sent to Trash stay there until restored or emptied. Review them in Finder before deleting anything.
+5. The updater is inside the app and goes away with it. There’s no separate background service to remove. Previously moved files and created subfolders stay in place. Items already sent to Trash stay there until restored or emptied. Review them in Finder before deleting anything.

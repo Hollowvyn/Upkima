@@ -12,7 +12,7 @@ Folder Rules is a macOS menu bar app for organizing files automatically. It can 
 
 ### Homebrew (recommended)
 
-Run these commands in Terminal. If you already installed from a disk image, [switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) first.
+With [Homebrew](https://brew.sh/) installed, run these commands in Terminal once. If you already installed from a disk image, [switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) first.
 
 ```sh
 brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
@@ -23,18 +23,13 @@ Open **Folder Rules** from **Applications**. [Try your first rule with one PDF](
 
 > Apple hasn’t notarized this build. macOS may block the first launch with either installation method. [What to do if you see a warning](GUIDE.md#if-your-mac-blocks-folder-rules)
 
-**To update**, quit Folder Rules from the menu bar, run the following commands, then reopen the app.
+**Next time there’s an update**, open **Settings → Check Now** and click **Update & Restart**. Homebrew installs the new version and Folder Rules reopens. You can also [check at launch](GUIDE.md#update-checks).
 
-```sh
-brew update
-brew upgrade --cask tobiolutimehin/folderrules/folder-rules
-```
-
-[Update checks](GUIDE.md#update-checks) can notify you at launch. Homebrew installs updates when you run the upgrade command.
+Already on 1.2.1 or earlier? [Upgrade once to get the button](DISTRIBUTION.md#upgrading-from-121-or-earlier).
 
 ### Without Homebrew
 
-[Download Folder Rules 1.2.1 for Mac](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.2.1/FolderRules-1.2.1-arm64.dmg) (2.1 MB). Open the `.dmg`, drag **Folder Rules** into **Applications**, then open it from there. [Step-by-step setup](GUIDE.md#install-without-homebrew)
+[Download Folder Rules 1.3.0 for Mac](https://github.com/tobiolutimehin/FolderRules/releases/download/v1.3.0/FolderRules-1.3.0-arm64.dmg) (2.1 MB). Open the `.dmg`, drag **Folder Rules** into **Applications**, then open it from there. [Step-by-step setup](GUIDE.md#install-without-homebrew)
 
 ## What moves and why
 
@@ -99,6 +94,7 @@ The app uses SwiftUI and AppKit. [RuleCore](Sources/RuleCore) handles matching, 
 | Store.swift, StoreSQLite.swift, StoreKey.swift | Checked system SQLite calls, transactional journal and history, CryptoKit record encryption and Security framework Keychain access |
 | Backup.swift, Models.swift, RuleCatalog.swift, TrashLocation.swift | Portable JSON, rule definitions, editable starters and macOS Trash resolution |
 | Sources/FolderRules | SwiftUI workspace and single settings screen, AppKit menu bar, command window and file panels, ServiceManagement login control and optional release check |
+| Sources/HomebrewUpdate, Sources/FolderRulesUpdater | Verify the Homebrew installation, run the requested upgrade after quit and reopen the app |
 | Workspace.swift, Workspace+Moves.swift | Main-actor ownership of the store and watchers, serialized preview, move and undo workflows, off-main planning |
 | Folder/ | Rules, imports, activity and file previews. Each preview owns its selection and updates counts as files are checked or moved. |
 | Editor/ | Rule fields, filename templates and live samples. The sample and Save action use the same draft conversion. |
