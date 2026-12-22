@@ -1,3 +1,4 @@
+import FolderFeatures
 import AppKit
 import RuleCore
 
@@ -20,7 +21,7 @@ struct Command: Identifiable {
     }
 }
 
-extension Workspace {
+extension AppSession {
     var commands: [Command] { matchingCommands(in: commandChoices) }
 
     func matchingCommands(in choices: [Command]) -> [Command] {
@@ -99,6 +100,18 @@ extension Workspace {
         showCommands = true
     }
 
+    func closePalette() { showCommands = false }
+
+    func searchCommands(_ query: String) {
+        guard showCommands else { return }
+        search = query
+    }
+
+    func highlightFirst(_ id: Command.ID) {
+        guard showCommands, selectedCommandID == nil, commands.first?.id == id else { return }
+        selectedCommandID = id
+    }
+
     func moveCommandSelection(by step: Int) {
         let matches = commands
         guard !matches.isEmpty else { return }
@@ -139,7 +152,7 @@ extension Workspace {
         case "o": chooseFolder()
         case "n" where destination == .folder: newRule()
         case "r" where destination == .appUpdates:
-            if !appUpdates.isBusy { appUpdates.checkNow() }
+            if !appUpdates.isBusy { appUpdates.send(.checkNow) }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
             guard destination == .folder else { return false }

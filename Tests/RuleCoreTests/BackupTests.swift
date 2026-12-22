@@ -2,17 +2,25 @@ import Foundation
 import Testing
 import RuleCore
 
-@Test func backupDoesNotTransferPermissionOrIDs() throws {
+@Test func backupKeepsCleanupRulesButDoesNotEnableThemOrReuseTheirIDs() throws {
     var config = Configuration()
     config.checkUpdates = true
     let rule = Rule(name: "Receipts", extensions: ["pdf"], destination: "Filed")
-    config.folders = [.init(path: "/example", watching: true, rules: [rule])]
+    var cleanup = Rule(name: "Recycle installers", extensions: ["dmg"], destination: "")
+    cleanup.trash = true
+    cleanup.keepNewest = 10
+    config.folders = [.init(path: "/example", watching: true, rules: [rule, cleanup])]
     let decoded = try Backup.decode(Backup(config).encoded())
+    #expect(decoded.version == 2)
     #expect(decoded.configuration == config)
     let imported = try #require(decoded.rules(forIndex: 0).first)
     #expect(!imported.enabled)
     #expect(imported.id != rule.id)
     #expect(imported.name == rule.name)
+    let importedCleanup = try #require(decoded.rules(forIndex: 0).last)
+    #expect(importedCleanup.id != cleanup.id)
+    #expect(!importedCleanup.enabled)
+    #expect(importedCleanup.trash == true && importedCleanup.keepNewest == 10)
     #expect(decoded.rules(forIndex: 1).isEmpty)
 }
 

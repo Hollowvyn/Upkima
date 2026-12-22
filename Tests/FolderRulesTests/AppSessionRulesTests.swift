@@ -1,0 +1,103 @@
+import Foundation
+import RuleApplication
+import RuleCore
+import Testing
+@testable import FolderFeatures
+@testable import FolderRules
+
+@MainActor
+struct AppSessionRulesTests {
+    @Test func rowActionsRespectFolderPositionAndDestination() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppSession(directory: directory, testing: true)
+        await model.open()
+        let first = Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed")
+        var second = Rule(name: "Notes", extensions: ["txt"], destination: "Notes")
+        second.enabled = false
+        second.needsDestination = true
+        let folder = WatchedFolder(path: "/Inbox", rules: [first, second])
+        var config = Configuration()
+        config.folders = [folder]
+        try #require(model.save(config))
+        model.select(folder.id)
+
+        model.updateRule(first, at: 0, in: UUID(), change: .delete)
+        model.updateRule(first, at: 0, in: folder.id, change: .moveUp)
+        model.updateRule(second, at: 1, in: folder.id, change: .enabled(true))
+        #expect(model.folder?.rules == [first, second])
+        model.updateRule(first, at: 0, in: folder.id, change: .moveDown)
+        model.updateRule(first, at: 0, in: folder.id, change: .delete)
+        #expect(model.folder?.rules == [second, first])
+        model.updateRule(first, at: 1, in: folder.id, change: .enabled(false))
+        model.updateRule(second, at: 0, in: folder.id, change: .delete)
+        model.updateRule(first, at: 1, in: folder.id, change: .delete)
+        #expect(model.folder?.rules.count == 1)
+        #expect(model.folder?.rules.first?.id == first.id)
+        #expect(model.folder?.rules.first?.enabled == false)
+    }
+
+    @Test func importUsesThePresentedBackupAndKeepsTheChosenFolder() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppSession(directory: directory, testing: true)
+        await model.open()
+        let folder = WatchedFolder(path: "/Inbox")
+        let other = WatchedFolder(path: "/Other")
+        var config = Configuration()
+        config.folders = [folder, other]
+        try #require(model.save(config))
+        model.select(folder.id)
+        model.showSettings()
+
+        let rule = RuleTemplate.invoices.draft(existing: [])
+        var backup = Configuration()
+        backup.folders = [WatchedFolder(path: "/Export", rules: [rule])]
+        model.sheet = .restore(Backup(backup))
+        model.select(other.id)
+        model.confirmImport(source: -1)
+        #expect(model.selection == folder.id)
+        #expect(model.sheet != nil)
+        #expect(model.folder?.rules.isEmpty == true)
+
+        model.confirmImport(source: 0)
+        model.confirmImport(source: 0)
+        let imported = try #require(model.folder?.rules.first)
+        #expect(model.sheet == nil && model.destination == .folder)
+        #expect(model.folder?.rules.count == 1)
+        #expect(!imported.enabled && imported.id != rule.id)
+        #expect(model.config.folders[1].rules.isEmpty)
+    }
+
+    @Test func staleEditorCannotSaveIntoADifferentDraft() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppSession(directory: directory, testing: true)
+        await model.open()
+        let original = RuleTemplate.invoices.draft(existing: [])
+        let folder = WatchedFolder(path: "/Inbox", rules: [original])
+        var config = Configuration()
+        config.folders = [folder]
+        try #require(model.save(config))
+        model.select(folder.id)
+        model.editRule(original, in: UUID())
+        #expect(model.sheet == nil)
+        model.editRule(original, in: folder.id)
+        let stale = model.screen(for: folder)
+        let presentation = try #require(model.presentedSheet?.id)
+        model.startTemplate(.cleanup)
+        #expect(try !model.saveRule(RuleTemplate.cleanup.draft(existing: [])))
+        #expect(model.folder?.rules == [original])
+
+        var changed = original
+        changed.name = "Receipts"
+        #expect(try model.saveRule(changed))
+        model.dismissSheet(presentation)
+        model.editRule(changed, in: folder.id)
+        model.dismissSheet(presentation)
+        #expect(model.sheet != nil)
+        #expect(throws: StorageError.self) { try stale.save(original, nil) }
+        #expect(model.folder?.rules == [changed])
+        model.sheet = nil
+    }
+}

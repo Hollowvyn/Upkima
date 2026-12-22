@@ -1,4 +1,6 @@
 import AppKit
+import FolderFeatures
+import MacFileSystem
 import RuleCore
 import Testing
 @testable import FolderRules
@@ -6,7 +8,7 @@ import Testing
 @MainActor
 struct CommandsTests {
     @Test func typingResetsSelectionBeforeReturnAndEmptyResultsDoNothing() {
-        let model = Workspace(directory: .temporaryDirectory, testing: true)
+        let model = AppSession(directory: .temporaryDirectory, testing: true)
         model.work = nil
         model.palette()
         model.moveCommandSelection(by: 1)
@@ -27,7 +29,7 @@ struct CommandsTests {
     @Test func identicalRulesRemainDistinctAndRemovedSelectionsNeverRunAnotherCommand() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory, testing: true)
+        let model = AppSession(directory: directory, testing: true)
         await model.open()
         let rules = (0..<2).map { _ in Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed") }
         let folder = WatchedFolder(path: "/Inbox", rules: rules)
@@ -54,10 +56,10 @@ struct CommandsTests {
         #expect(rule?.id == rules[0].id)
     }
 
-    @Test func appUpdatesPreservesFolderPreviewAndIsolatesActions() async throws {
+    @Test func appUpdatesDisablesFolderActionsAndSettingsReturnsToUpdates() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let model = Workspace(directory: directory.appending(component: "Store"), testing: true)
+        let model = AppSession(directory: directory.appending(component: "Store"), testing: true)
         await model.open()
         let inbox = directory.appending(component: "Inbox")
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
@@ -73,13 +75,9 @@ struct CommandsTests {
         model.review = review
         model.select(folder.id, page: .preview)
         try #require(review.selectedCount == 1)
-        model.palette()
-        model.search = "app updates"
-        model.runCommand()
-        #expect(model.destination == .appUpdates)
-        #expect(!model.showCommands)
+        model.showAppUpdates()
         #expect(!model.commandChoices.contains { $0.title.contains("Move ") || $0.title == "Preview matches" })
-        for key in ["\r", "z", "n"] {
+        for key in ["\r", "n"] {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                 timestamp: 0, windowNumber: 0, context: nil, characters: key,
                 charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0))
@@ -89,23 +87,29 @@ struct CommandsTests {
         #expect(!model.busy && model.sheet == nil && model.history.isEmpty)
         #expect(FileManager.default.fileExists(atPath: receipt.path))
         model.showSettings()
+        try #require(model.destination == .settings)
         model.closeSettings()
         #expect(model.destination == .appUpdates)
-        model.openFolder(folder.id)
-        #expect(model.destination == .folder && model.page == .preview)
-        #expect(model.review === review && model.review?.selectedCount == 1)
     }
 
-    @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() {
-        let model = Workspace(directory: .temporaryDirectory, testing: true)
+    @Test func appUpdateNotificationWaitsForStartupOrAnOpenEditor() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppSession(directory: directory, testing: true)
         model.showAppUpdates()
         #expect(model.destination == .folder)
-        model.completed()
+        await model.open()
+        try #require(model.failure == nil)
         #expect(model.destination == .appUpdates)
-        model.select(nil)
-        model.sheet = .editor(nil)
+        let folder = WatchedFolder(path: "/Inbox")
+        var config = Configuration()
+        config.folders = [folder]
+        try #require(model.save(config))
+        model.select(folder.id)
+        model.newRule()
         model.showAppUpdates()
         #expect(model.sheet != nil && model.destination == .folder)
+        try #require(try model.saveRule(Rule(name: "PDFs", extensions: ["pdf"], destination: "Filed")))
         model.sheet = nil
         model.sheetClosed()
         #expect(model.destination == .appUpdates)

@@ -1,6 +1,6 @@
+import RuleApplication
 import AppKit
 import RuleCore
-import RuleStorage
 import ServiceManagement
 import UniformTypeIdentifiers
 
@@ -29,7 +29,7 @@ extension URL {
     }
 }
 
-extension Workspace {
+extension AppSession {
     func confirm(_ title: String, _ reason: String, _ action: String) -> Bool {
         let dialog = NSAlert()
         dialog.messageText = title
@@ -147,7 +147,7 @@ extension Workspace {
     func clearHistory() {
         guard confirm("Clear all activity?", "Clearing the log removes undo history for every folder. Files and rules stay in place.", "Clear Activity") else { return }
         do {
-            try store?.clearHistory()
+            try repository?.clearHistory()
             history = []
             tell("Activity cleared.")
         } catch { fail(error) }

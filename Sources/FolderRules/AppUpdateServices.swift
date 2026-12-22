@@ -1,6 +1,7 @@
 import AppKit
 import AppUpdates
 import HomebrewUpdate
+import MacAppUpdates
 import UserNotifications
 
 /// System adapters and persistence wiring for the App Updates feature.
@@ -9,10 +10,10 @@ enum AppUpdateServices {
     private static let notifications = AppUpdateNotifications()
     private static var wakeObserver: NSObjectProtocol?
 
-    static func makeModel(testing: Bool) -> AppUpdatesViewModel {
-        if testing { return AppUpdatesViewModel(operations: AppUpdateDemo().operations, notificationOption: false) }
+    static func makeRuntime(testing: Bool) -> UpdateRuntime {
+        if testing { return UpdateRuntime(operations: AppUpdateDemo().operations, notificationOption: false) }
         let discovery = AppDiscovery()
-        return AppUpdatesViewModel(
+        return UpdateRuntime(
             operations: AppUpdateOperations(
                 scan: { try await discovery.scan() },
                 inspect: { inspectInstalledCopy($0) },
@@ -29,30 +30,27 @@ enum AppUpdateServices {
         )
     }
 
-    static func start(workspace: Workspace) {
-        guard let store = workspace.store else { return }
-        if workspace.testing {
-            workspace.appUpdates.start(record: AppUpdateRecord(), save: { _ in }, automatic: false)
-            workspace.appUpdates.checkNow()
+    static func start(session: AppSession) {
+        guard let store = session.store else { return }
+        let runtime = session.appUpdateRuntime
+        if session.testing {
+            runtime.start(load: { AppUpdateRecord() }, save: { _ in }, automatic: false)
+            runtime.send(.checkNow)
             return
         }
-        let record: AppUpdateRecord
-        do {
-            record = try store.loadAppUpdates().map { try JSONDecoder().decode(AppUpdateRecord.self, from: $0) }
-                ?? AppUpdateRecord()
-        } catch {
-            workspace.appUpdates.showStorageError()
-            return
-        }
-        workspace.appUpdates.start(record: record) { [weak workspace] record in
-            guard let store = workspace?.store else { throw ServiceError.storageUnavailable }
+        runtime.start(load: { [weak store] in
+            guard let store else { throw ServiceError.storageUnavailable }
+            guard let data = try store.loadAppUpdates() else { return AppUpdateRecord() }
+            return try JSONDecoder().decode(AppUpdateRecord.self, from: data)
+        }, save: { [weak store] record in
+            guard let store else { throw ServiceError.storageUnavailable }
             try store.saveAppUpdates(JSONEncoder().encode(record))
-        }
+        })
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-            ) { [weak workspace] _ in
-                Task { @MainActor in workspace?.appUpdates.checkIfDue() }
+            ) { [weak runtime] _ in
+                Task { @MainActor in runtime?.send(.checkIfDue) }
             }
         }
     }
@@ -149,10 +147,14 @@ private final class AppUpdateNotifications: NSObject, UNUserNotificationCenterDe
     func deliver(_ names: [String]) async -> Bool {
         guard Self.available, !names.isEmpty else { return false }
         let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-            return false
+        // Read settings on the callback queue and send only the authorization decision to the main actor.
+        let authorized = await withCheckedContinuation { continuation in
+            center.getNotificationSettings { @Sendable settings in
+                let status = settings.authorizationStatus
+                continuation.resume(returning: status == .authorized || status == .provisional)
+            }
         }
+        guard authorized else { return false }
         let content = UNMutableNotificationContent()
         content.categoryIdentifier = Self.category
         content.title = names.count == 1 ? "1 new app update" : "\(names.count) new app updates"

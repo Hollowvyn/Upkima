@@ -10,15 +10,30 @@ let package = Package(
     ],
     targets: [
         .target(name: "RuleCore"),
-        .target(name: "RuleStorage", dependencies: ["RuleCore"]),
+        .target(name: "RuleApplication", dependencies: ["RuleCore"]),
+        .target(name: "MacFileSystem", dependencies: ["RuleCore", "RuleApplication"]),
+        .target(name: "LocalStore", dependencies: ["RuleCore", "RuleApplication", "AppUpdates"]),
+        .target(name: "SharedUI"),
+        .target(name: "FolderFeatures", dependencies: ["SharedUI", "RuleCore"]),
         .target(name: "HomebrewUpdate"),
-        .target(name: "AppUpdates", dependencies: ["HomebrewUpdate"]),
-        .executableTarget(name: "FolderRules", dependencies: ["RuleCore", "RuleStorage", "HomebrewUpdate", "AppUpdates"]),
+        .target(name: "AppUpdates"),
+        .target(name: "MacAppUpdates", dependencies: ["AppUpdates", "HomebrewUpdate"]),
+        .target(name: "AppUpdatesFeature", dependencies: ["AppUpdates", "SharedUI"]),
+        .executableTarget(name: "FolderRules", dependencies: [
+            "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
+            "FolderFeatures", "HomebrewUpdate", "AppUpdates", "MacAppUpdates", "AppUpdatesFeature"
+        ]),
         .executableTarget(name: "FolderRulesUpdater", dependencies: ["HomebrewUpdate"]),
         .testTarget(name: "HomebrewUpdateTests", dependencies: ["HomebrewUpdate"]),
-        .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore", "RuleStorage"]),
-        .testTarget(name: "AppUpdatesTests", dependencies: ["AppUpdates", "HomebrewUpdate"]),
-        .testTarget(name: "FolderRulesTests", dependencies: ["FolderRules", "RuleCore", "AppUpdates"])
+        .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore"]),
+        .testTarget(name: "MacFileSystemTests", dependencies: ["MacFileSystem", "RuleCore"]),
+        .testTarget(name: "RuleApplicationTests", dependencies: ["RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"]),
+        .testTarget(name: "AppUpdatesTests", dependencies: ["AppUpdates", "MacAppUpdates", "AppUpdatesFeature"]),
+        .testTarget(name: "LocalStoreTests", dependencies: ["LocalStore", "RuleCore", "RuleApplication", "AppUpdates"]),
+        .testTarget(name: "FolderRulesTests", dependencies: [
+            "FolderRules", "RuleCore", "AppUpdatesFeature", "RuleApplication",
+            "FolderFeatures", "MacFileSystem", "LocalStore"
+        ])
     ],
     swiftLanguageModes: [.v6]
 )

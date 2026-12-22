@@ -1,7 +1,36 @@
+import SharedUI
+import FolderFeatures
+import AppUpdatesFeature
 import SwiftUI
 
+private enum Modal: Identifiable {
+    case folder(UUID, Sheet, FolderScreen)
+    case approval(UUID)
+    var id: UUID {
+        switch self {
+        case .folder(let id, _, _), .approval(let id): id
+        }
+    }
+}
+
 struct WorkspaceView: View {
-    @Bindable var model: Workspace
+    let model: AppSession
+
+    private var presentation: Binding<Modal?> {
+        let sheetID = model.presentedSheet?.id
+        let approvalID = model.appUpdates.quitApproval?.id
+        return Binding(get: {
+            if let sheet = model.presentedSheet, let folder = model.folder {
+                return .folder(sheet.id, sheet.value, model.screen(for: folder))
+            }
+            if let request = model.appUpdates.quitApproval { return .approval(request.id) }
+            return nil
+        }, set: { value in
+            guard value == nil else { return }
+            if let sheetID { model.dismissSheet(sheetID) }
+            else if let approvalID { model.appUpdates.send(.cancelPrompt(approvalID)) }
+        })
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -11,30 +40,25 @@ struct WorkspaceView: View {
                 WorkspaceDetail(model: model)
             }.disabled(model.work != nil || model.showCommands)
             if model.showCommands {
-                Color.black.opacity(0.22).onTapGesture { model.showCommands = false }
+                Color.black.opacity(0.22).onTapGesture { model.closePalette() }
                 Palette(model: model).padding(.top, 64)
             }
         }
         .background(Color.rail)
         .ignoresSafeArea()
         .tint(.pine)
-        .sheet(item: $model.sheet, onDismiss: model.sheetClosed) { sheet in
-            switch sheet {
-            case .editor(let rule): RuleEditor(model: model, original: rule)
-            case .restore(let backup): ImportSheet(model: model, backup: backup)
+        .sheet(item: presentation, onDismiss: model.sheetClosed) { modal in
+            switch modal {
+            case .folder(_, .editor(let rule), let screen): RuleEditor(model: screen, original: rule)
+            case .folder(_, .restore(let backup), let screen): ImportSheet(model: screen, backup: backup)
+            case .approval: RunningAppsSheet(model: model.appUpdates)
             }
-        }
-        .sheet(isPresented: Binding(
-            get: { model.sheet == nil && !model.appUpdates.runningPrompt.isEmpty },
-            set: { if !$0 && !model.appUpdates.runningPrompt.isEmpty { model.appUpdates.cancelPrompt() } }
-        )) {
-            RunningAppsSheet(model: model.appUpdates)
         }
     }
 }
 
 private struct WorkspaceDetail: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,7 +74,7 @@ private struct WorkspaceDetail: View {
                     AppUpdatesView(model: model.appUpdates, showSettings: model.showSettings)
                 case .folder:
                     if let folder = model.folder {
-                        FolderView(model: model, folder: folder)
+                        FolderView(model: model.screen(for: folder))
                     } else if model.work == nil {
                         WelcomePane(chooseFolder: model.chooseFolder)
                     } else {
@@ -58,7 +82,7 @@ private struct WorkspaceDetail: View {
                     }
                 }
                 if let notice = model.notice {
-                    Banner(notice: notice) { model.notice = nil }
+                    Banner(notice: notice) { model.dismissNotice() }
                         .padding(.horizontal, 26).padding(.vertical, 12)
                 }
             }
@@ -75,7 +99,7 @@ private struct WorkspaceDetail: View {
 }
 
 private struct WorkStatus: View {
-    let model: Workspace
+    let model: AppSession
     let work: String
 
     var body: some View {

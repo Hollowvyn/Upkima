@@ -1,6 +1,6 @@
 import RuleCore
 import Testing
-@testable import FolderRules
+@testable import FolderFeatures
 
 struct RuleDraftTests {
     @Test func normalizesEditsWithoutChangingTheDraftOrRuleID() throws {

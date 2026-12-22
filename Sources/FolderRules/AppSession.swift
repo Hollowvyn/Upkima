@@ -1,0 +1,206 @@
+import AppKit
+import AppUpdates
+import AppUpdatesFeature
+import FolderFeatures
+import LocalStore
+import MacFileSystem
+import Observation
+import RuleApplication
+import RuleCore
+import ServiceManagement
+import SharedUI
+
+/// Composition and lifetime for one menu bar application, independent of NSWindow.
+@MainActor @Observable
+final class AppSession {
+    let directory: URL
+    let testing: Bool
+    let router = WorkspaceRouter()
+    let activityModel = ActivityViewModel()
+    let updates = Updates()
+    let appUpdateRuntime: UpdateRuntime
+    let appUpdates: AppUpdatesViewModel
+    // Payloads live only in the window session. A presentation identity
+    // distinguishes two successive edits of the same rule.
+    var presentedSheet: (id: UUID, value: Sheet)?
+    var pendingUpdate: String?
+    var notice: Notice?
+    var failure: String?
+    var work: String? = "Opening local database…"
+    var progress: String?
+    var review: PreviewSelection?
+    var search = "" { didSet { selectedCommandID = nil } }
+    var selectedCommandID: Command.ID?
+    var hotkeyWorks = false
+    var login = SMAppService.Status.notRegistered
+    var config = Configuration() { didSet { activityModel.show(folder) } }
+    var runtime: AutomationRuntime?
+    @ObservationIgnored var store: Store?
+    @ObservationIgnored var repository: FolderRepository?
+    @ObservationIgnored var rules: RuleService?
+    @ObservationIgnored var editSession: EditSession?
+    @ObservationIgnored private var opening = false
+
+    init(directory: URL, testing: Bool) {
+        self.directory = directory
+        self.testing = testing
+        let updates = AppUpdateServices.makeRuntime(testing: testing)
+        appUpdateRuntime = updates
+        appUpdates = AppUpdatesViewModel(runtime: updates) { path in
+            guard !testing, FileManager.default.fileExists(atPath: path) else { return nil }
+            return NSWorkspace.shared.icon(forFile: path)
+        }
+    }
+
+    var folder: WatchedFolder? { config.folders.first { $0.id == selection } }
+    var active: Set<UUID> { runtime?.active ?? [] }
+    var issues: [UUID: String] { runtime?.issues ?? [:] }
+    var busy: Bool { work != nil || failure != nil }
+    var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling }
+    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil }
+    var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
+    var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
+    var history: [Activity] {
+        get { activityModel.history }
+        set { activityModel.refresh(newValue) }
+    }
+    var latestBatchID: UUID? { activityModel.latestBatchID }
+    var latestBatch: [Activity] { activityModel.latestBatch }
+
+    private nonisolated static func bootstrap(directory: URL, testing: Bool) async throws -> (Store, Activity?) {
+        let store = try Store(directory: directory, testing: testing)
+        let coordinator = FileCoordinator(repository: FolderRepository(store), files: LiveFileOperations())
+        let recovered = try coordinator.reconcile()
+        try store.retireLegacyArchiveAfterVerifiedRestart()
+        return (store, recovered)
+    }
+
+    func open(files: any FileEffects = LiveFileOperations()) async {
+        guard !opening else { return }
+        opening = true
+        work = "Opening local database…"
+        runtime?.shutdown()
+        await runtime?.waitForCurrentFile()
+        runtime = nil
+        failure = nil
+        review = nil
+        defer {
+            opening = false
+            completed()
+        }
+        do {
+            let (connection, recovered) = try await Self.bootstrap(directory: directory, testing: testing)
+            let repository = FolderRepository(connection)
+            let coordinator = FileCoordinator(repository: repository, files: files)
+            let watcher = ArrivalWatcher(
+                onInvalidation: { [weak self] id, names in self?.runtime?.invalidate(id, names: names) },
+                onArrival: { [weak self] id, names in self?.runtime?.receive(id, names: names) },
+                onIssue: { [weak self] id, message in self?.runtime?.failed(id, message: message) }
+            )
+            let runtime = AutomationRuntime(repository: repository, coordinator: coordinator, watcher: watcher) {
+                [weak self] event in self?.receive(event)
+            }
+            if let recovered {
+                let reason = recovered.error ?? recovered.undoError
+                tell(reason ?? "Recovered the last file operation. See Activity.", error: reason != nil)
+            }
+            var configuration = try repository.load()
+            do { try configuration.validateRoutes(protectedPath: directory.path) }
+            catch {
+                let previous = configuration
+                for i in configuration.folders.indices { configuration.folders[i].watching = false }
+                try repository.commit(configuration, replacing: previous)
+                tell("Automatic moves paused. \(error.localizedDescription)", error: true)
+            }
+            let checkpoints = try connection.read().checkpoints
+            history = try repository.history()
+            self.store = connection
+            self.repository = repository
+            self.rules = RuleService(repository: repository, protectedPath: directory.path)
+            self.runtime = runtime
+            config = configuration
+            router.select(configuration.folders.first?.id)
+            activityModel.show(folder)
+            AppUpdateServices.start(session: self)
+            if config.checkUpdates && !testing { updates.check() }
+            for folder in configuration.folders where folder.watching {
+                guard failure == nil else { return }
+                work = "Starting \(folder.title)…"
+                do {
+                    let checkpoint = checkpoints.first { $0.folderID == folder.id }
+                    try await runtime.start(folder, checkpoint: checkpoint)
+                    if checkpoint?.overflow == true {
+                        tell("\(folder.title) exceeded the 10,000-file catch-up limit. Use Preview for files added while the app was closed.")
+                    }
+                } catch { runtime.failed(folder.id, message: error.localizedDescription) }
+            }
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func receive(_ event: AutomationRuntime.Event) {
+        guard failure == nil else { return }
+        switch event {
+        case .changed(let id, let entries):
+            do {
+                history = try repository?.history() ?? []
+                if selection == id { review?.removeFiles(named: Set(entries.map(\.source))) }
+                if entries.contains(where: { $0.error != nil }) {
+                    tell("Some automatic moves were blocked. See Activity.", error: true)
+                }
+            } catch { stopForRecovery(error.localizedDescription) }
+        case .unavailable(let id, let message):
+            if let repository, let index = config.folders.firstIndex(where: { $0.id == id }) {
+                var next = config
+                next.folders[index].watching = false
+                do {
+                    try repository.commit(next, replacing: config)
+                    config = next
+                } catch {
+                    stopForRecovery(error.localizedDescription)
+                    return
+                }
+            }
+            tell(message, error: true)
+        case .recovery(let message): stopForRecovery(message)
+        }
+    }
+
+    func stopForRecovery(_ message: String) {
+        guard failure == nil else { return }
+        runtime?.shutdown()
+        sheet = nil
+        review = nil
+        store = nil
+        appUpdateRuntime.detachStorage()
+        repository = nil
+        rules = nil
+        failure = "Automation stopped. Try again to verify the last action. \(message)"
+    }
+
+    func checkpointBeforeQuit() throws {
+        if pendingUpdate != nil, busy || runtime == nil || store == nil {
+            throw StorageError("Folder Rules could not verify the watcher state.")
+        }
+        guard !busy else { return }
+        try runtime?.checkpoint()
+    }
+
+    func tell(_ message: String, error: Bool = false) { notice = Notice(text: message, error: error) }
+    func fail(_ error: Error) { tell(error.localizedDescription, error: true) }
+
+    @discardableResult
+    func save(_ next: Configuration) -> Bool {
+        guard let rules else { return false }
+        do {
+            try rules.commit(next, replacing: config)
+            config = next
+            return true
+        } catch { fail(error); return false }
+    }
+
+    func completed() {
+        progress = nil
+        work = nil
+        if router.pendingAppUpdates { showAppUpdates() }
+    }
+}

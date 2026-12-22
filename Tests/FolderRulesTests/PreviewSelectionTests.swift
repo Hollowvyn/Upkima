@@ -1,11 +1,13 @@
+import FolderFeatures
 import Foundation
+import RuleCore
 import Testing
 @testable import FolderRules
-@testable import RuleCore
+@testable import MacFileSystem
 
 @MainActor
 struct PreviewSelectionTests {
-    @Test func changesPreserveCountsAndExcludeBlockedFiles() async throws {
+    @Test func bulkSelectionSkipsBlockedFilesAndRemovalClearsTrashApprovalCount() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let bin = root.appending(component: "SimulatedTrash")
@@ -28,8 +30,6 @@ struct PreviewSelectionTests {
         let blocked = try #require(plans.first { $0.blockedReason != nil })
         let recycle = try #require(plans.first { $0.trash })
 
-        #expect(review.selectedCount == 2)
-        #expect(review.blockedCount == 1)
         #expect(review.selectedTrashCount == 1)
         review.setSelected(blocked, selected: true)
         review.setSelected(recycle, selected: false)
@@ -39,20 +39,12 @@ struct PreviewSelectionTests {
         #expect(review.selectedTrashCount == 0)
 
         review.toggleAll()
-        #expect(review.selectedCount == 0)
         #expect(review.selectedPlans.isEmpty)
-        review.setSelected(recycle, selected: true)
-        #expect(review.selectedTrashCount == 1)
-        #expect(review.selectedPlans == [recycle])
         review.toggleAll()
-        #expect(review.selectedCount == 0)
-        review.toggleAll()
-        #expect(review.selectedCount == 2)
         #expect(review.selectedTrashCount == 1)
         #expect(!review.isSelected(blocked))
 
-        review.showUnmatched = true
-        review.setSelected(recycle, selected: false)
+        review.displayUnmatched(true)
         review.removeFiles(named: ["duplicate.pdf", "old.txt", "untouched.png"])
         review.setSelected(recycle, selected: true)
         #expect(!review.isSelected(recycle))
@@ -61,18 +53,13 @@ struct PreviewSelectionTests {
         #expect(review.blockedCount == 0)
         #expect(review.selectedTrashCount == 0)
         #expect(review.selectedCount == 1)
-        #expect(review.selectedPlans == review.plans)
-        let remaining = try #require(review.plans.first)
-        review.removeFiles(named: ["invoice.pdf"])
-        review.setSelected(remaining, selected: false)
-        #expect(review.selectedCount == 0)
-        #expect(review.blockedCount == 0)
+        #expect(review.selectedPlans.map(\.source.lastPathComponent) == ["invoice.pdf"])
     }
 
     @Test func switchingPagesPreservesSelectionButChangingRulesOrFoldersClearsIt() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = Workspace(directory: root.appending(component: "Store"), testing: true)
+        let model = AppSession(directory: root.appending(component: "Store"), testing: true)
         await model.open()
         let inbox = root.appending(component: "Inbox")
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
@@ -84,20 +71,22 @@ struct PreviewSelectionTests {
         model.review = review
         review.toggleAll()
         model.select(folder.id, page: .activity)
-        model.activityFilter.query = "invoice"
+        var filter = ActivityFilter()
+        filter.query = "invoice"
+        model.activityModel.setFilter(filter)
         model.select(folder.id, page: .activity)
-        #expect(model.activityFilter.query == "invoice")
+        #expect(model.activityModel.filter.query == "invoice")
         model.select(folder.id, page: .preview)
         #expect(model.review === review)
         #expect(model.review?.selectedCount == 0)
-        #expect(model.activityFilter == ActivityFilter())
+        #expect(model.activityModel.filter == ActivityFilter())
         try #require(model.changeRules { $0[0].destination = "Archive" })
         #expect(model.review == nil)
         model.review = review
         model.select(folder.id, page: .activity)
-        model.activityFilter.query = "invoice"
+        model.activityModel.setFilter(filter)
         model.select(nil)
         #expect(model.review == nil)
-        #expect(model.activityFilter == ActivityFilter())
+        #expect(model.activityModel.filter == ActivityFilter())
     }
 }

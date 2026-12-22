@@ -47,7 +47,6 @@ public enum RenamePatternTokens {
         ])
     ]
 
-    static let placeholders = Set(groups.flatMap(\.tokens).map(\.placeholder))
     static let suffix = "." + RenameField.fileExtension.rawValue
 
     public static func inserting(_ token: String, into pattern: String) -> String {

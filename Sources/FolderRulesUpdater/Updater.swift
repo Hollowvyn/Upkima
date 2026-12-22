@@ -27,7 +27,7 @@ enum Updater {
             try? await Task.sleep(for: .milliseconds(100))
         }
         guard kill(parent, 0) == -1, errno == ESRCH,
-              let lock = UpdateLock(updating: true),
+              let lock = UpdateLock(),
               NSRunningApplication.runningApplications(withBundleIdentifier: "local.FolderRules.app")
                 .allSatisfy({ $0.isTerminated || $0 == .current }) else {
             alert("Update stopped", "Folder Rules is still running. Close any other copies and try again.")

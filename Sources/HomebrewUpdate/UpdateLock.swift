@@ -6,13 +6,13 @@ import Foundation
 public final class UpdateLock {
     private let descriptor: Int32
 
-    public init?(updating: Bool, directory: URL = .temporaryDirectory) {
+    public init?(directory: URL = .temporaryDirectory) {
         let path = directory.appending(component: "local.FolderRules.app.update.lock").path
         let fd = open(path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR, 0o600)
-        if fd < 0 {
-            // A temporary directory problem should only prevent updates.
-            if updating { return nil }
-        } else if flock(fd, (updating ? LOCK_EX : LOCK_SH) | LOCK_NB) != 0 {
+        // The 1.4 app holds a shared lock here. Take the exclusive lock for
+        // both binaries so an older process cannot straddle store migration.
+        guard fd >= 0 else { return nil }
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 {
             close(fd)
             return nil
         }

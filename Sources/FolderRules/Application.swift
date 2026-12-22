@@ -7,7 +7,15 @@ import ServiceManagement
 @main
 enum FolderRules {
     @MainActor static func main() {
-        guard let lock = UpdateLock(updating: false) else { return }
+        #if DEBUG
+        if CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--ui-test-updates") {
+            let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
+            run(.shared, model: AppSession(directory: directory, testing: true))
+            return
+        }
+        #endif
+
+        guard let lock = UpdateLock() else { return }
         defer { lock.unlock() }
         let app = NSApplication.shared
         if let identifier = Bundle.main.bundleIdentifier,
@@ -19,27 +27,22 @@ enum FolderRules {
             alert.runModal()
             return
         }
-        app.setActivationPolicy(.accessory)
-        let delegate = AppDelegate(model: makeWorkspace())
-        app.delegate = delegate
-        withExtendedLifetime(delegate) { app.run() }
+        let directory = URL.applicationSupportDirectory.appending(component: "Folder Rules")
+        run(app, model: AppSession(directory: directory, testing: false))
     }
 
-    @MainActor private static func makeWorkspace() -> Workspace {
-        #if DEBUG
-        if CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--ui-test-updates") {
-            let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
-            return Workspace(directory: directory, testing: true)
-        }
-        #endif
-        return Workspace(directory: URL.applicationSupportDirectory.appending(component: "Folder Rules"), testing: false)
+    @MainActor private static func run(_ app: NSApplication, model: AppSession) {
+        app.setActivationPolicy(.accessory)
+        let delegate = AppDelegate(model: model)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
 final class CommandWindow: NSWindow {
-    private let workspace: Workspace
+    private let workspace: AppSession
 
-    init(workspace: Workspace) {
+    init(workspace: AppSession) {
         self.workspace = workspace
         let size = NSSize(width: 916, height: 594)
         super.init(contentRect: NSRect(origin: .zero, size: size),
@@ -69,11 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var status: NSStatusItem?
     private var hotkey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
-    let model: Workspace
+    let model: AppSession
     private(set) var window: CommandWindow?
     private var lastFrame: NSRect?
 
-    init(model: Workspace) {
+    init(model: AppSession) {
         self.model = model
     }
 
@@ -118,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         catch {
             show()
             if model.pendingUpdate != nil {
+                model.runtime?.resumeAfterCancelledQuit()
                 model.pendingUpdate = nil
                 model.tell("Couldn’t save watcher state. Folder Rules stayed open. Try again.", error: true)
                 model.completed()
@@ -126,12 +130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if model.confirm("Couldn’t save watcher state",
                 "If you quit now, use Preview next time for files added while the app was closed. Existing files will stay in place in new-files-only mode.",
                 "Quit Anyway") { return .terminateNow }
+            model.runtime?.resumeAfterCancelledQuit()
             return .terminateCancel
         }
         if let release = model.pendingUpdate {
             do { try Updates.startHelper(release) }
             catch {
-                try? model.store?.saveCheckpoints([])
+                try? model.repository?.saveCheckpoints([])
+                model.runtime?.resumeAfterCancelledQuit()
                 model.pendingUpdate = nil
                 model.tell("Couldn’t start the updater. Folder Rules stayed open. Try again.", error: true)
                 model.completed()
@@ -161,6 +167,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidEndSheet(_ notification: Notification) {
+        // Wait for AppKit to finish detaching the sheet. Do not activate the app,
+        // take another window's responder or present a window after it closed.
+        guard let parent = notification.object as? CommandWindow else { return }
+        Task { @MainActor [weak self, weak parent] in
+            guard let self, let parent, parent === window, parent.isVisible,
+                  NSApp.isActive, NSApp.keyWindow == nil, parent.attachedSheet == nil,
+                  !model.hasPresentation else { return }
+            parent.makeKey()
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // A draft belongs to its sheet until the user saves or dismisses it.
         !model.hasPresentation && sender.attachedSheet == nil
@@ -178,8 +196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func commands() { show(); model.palette() }
     @objc func showAppUpdates() {
         show()
-        model.appUpdates.showingAll = false
-        model.appUpdates.search = ""
+        model.appUpdates.send(.tabChanged(false))
+        model.appUpdates.send(.searchChanged(""))
         model.showAppUpdates()
     }
     @objc func settings() { show(); model.showSettings() }

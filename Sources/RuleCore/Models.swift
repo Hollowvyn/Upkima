@@ -30,31 +30,32 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
 
     // Persist only the identity of the directory the user chose. Device numbers
     // can change when a drive is remounted, so pair inode with birth time.
-    var selection: FolderStamp?
-
-    public static func selected(path: String) throws -> WatchedFolder {
-        var folder = WatchedFolder(path: path)
-        folder.selection = try Directory(path).stamp
-        return folder
-    }
+    package var selection: FolderStamp?
 
     public func hasSameSelection(as other: WatchedFolder) -> Bool {
         path == other.path && selection == other.selection
     }
 }
 
-struct FolderStamp: Codable, Sendable, Equatable {
-    let inode: UInt64
-    let seconds: Int
-    let nanos: Int
+package struct FolderStamp: Codable, Sendable, Equatable {
+    package let inode: UInt64
+    package let seconds: Int
+    package let nanos: Int
+
+    package init(inode: UInt64, seconds: Int, nanos: Int) {
+        self.inode = inode
+        self.seconds = seconds
+        self.nanos = nanos
+    }
 }
 
 public struct Destination: Codable, Equatable, Sendable {
     public let path: String
-    let stamp: FolderStamp
+    package let stamp: FolderStamp
 
-    public static func selected(path: String) throws -> Destination {
-        try Destination(path: path, stamp: Directory(path).stamp)
+    package init(path: String, stamp: FolderStamp) {
+        self.path = path
+        self.stamp = stamp
     }
 }
 

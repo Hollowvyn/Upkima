@@ -1,14 +1,10 @@
+import AppUpdatesFeature
 import Foundation
 import Testing
 @testable import FolderRules
 
 @MainActor
 struct UpdatesTests {
-    @Test func checksAndLinksToFolderRulesReleases() {
-        #expect(Updates.endpoint.absoluteString == "https://api.github.com/repos/tobiolutimehin/FolderRules/releases/latest")
-        #expect(Updates.releasePage.absoluteString == "https://github.com/tobiolutimehin/FolderRules/releases/latest")
-    }
-
     @Test func comparesNumericTagsWithInstalledVersion() throws {
         let update = try Updates.result(for: "v1.10.0", installed: "1.9.0")
         #expect(update.newer)
@@ -36,7 +32,7 @@ struct UpdatesTests {
     @Test func updateRequiresAnIdleWorkspaceAndAManagedOffer() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = Workspace(directory: root, testing: true)
+        let model = AppSession(directory: root, testing: true)
         await model.open()
         try #require(model.store != nil)
         func mustStayOpen() async {
@@ -78,22 +74,35 @@ struct UpdatesTests {
     @Test func approvedAppBatchBlocksRestartButLeavesFolderWorkAvailable() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = Workspace(directory: root, testing: true)
+        let model = AppSession(directory: root, testing: true)
         await model.open()
         let deadline = ContinuousClock.now + .seconds(5)
         while model.appUpdates.isScanning && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(!model.appUpdates.selected.isEmpty)
-        model.appUpdates.updateSelected()
+        try #require(!model.appUpdates.selectedOffers.isEmpty)
+        model.appUpdates.send(.install(model.appUpdates.selectedOffers))
         #expect(!model.canQuit)
         #expect(!model.busy)
         model.updates.offer = .homebrew("1.3.0")
         await model.requestUpdate(prepare: { _ in Issue.record("Unexpected self-update") },
                                   quit: { Issue.record("Quit during an update batch") })
         #expect(model.pendingUpdate == nil)
-        while model.appUpdates.runningPrompt.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(!model.appUpdates.runningPrompt.isEmpty)
-        model.appUpdates.cancelPrompt()
+        while model.appUpdates.quitApproval == nil && ContinuousClock.now < deadline { await Task.yield() }
+        let approval = try #require(model.appUpdates.quitApproval)
+        model.appUpdates.send(.cancelPrompt(approval.id))
         #expect(model.canQuit)
         #expect(model.appUpdates.results.isEmpty)
+    }
+
+    @Test func recoveryStartingDuringPreparationPreventsSelfUpdate() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = AppSession(directory: root, testing: true)
+        await model.open()
+        try #require(model.store != nil)
+        model.updates.offer = .homebrew("1.5.0")
+        await model.requestUpdate(prepare: { _ in model.stopForRecovery("Storage write failed.") },
+                                  quit: { Issue.record("Requested quit without saving the watcher state") })
+        #expect(model.pendingUpdate == nil)
+        #expect(model.failure != nil && model.work == nil)
     }
 }

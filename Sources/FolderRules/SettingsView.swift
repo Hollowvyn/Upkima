@@ -1,8 +1,10 @@
+import SharedUI
+import AppUpdatesFeature
 import SwiftUI
 import ServiceManagement
 
 struct SettingsView: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -30,10 +32,11 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    let model: Workspace
+    let model: AppSession
 
     private var launchAtLogin: Binding<Bool> {
-        Binding(get: { model.login == .enabled || model.login == .requiresApproval }, set: model.setLogin)
+        Binding(get: { model.login == .enabled || model.login == .requiresApproval },
+                set: { model.setLogin($0) })
     }
 
     var body: some View {
@@ -56,7 +59,7 @@ private struct GeneralSettings: View {
 }
 
 private struct UpdateSettings: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         let updates = model.updates
@@ -64,7 +67,7 @@ private struct UpdateSettings: View {
             Text("Folder Rules updates").font(.headline)
             HStack {
                 Toggle("Check for Folder Rules updates at launch", isOn:
-                        Binding(get: { model.config.checkUpdates }, set: model.setUpdates))
+                        Binding(get: { model.config.checkUpdates }, set: { model.setUpdates($0) }))
                     .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
                 Spacer()
                 if updates.isChecking { ProgressView().controlSize(.small) }
@@ -95,7 +98,7 @@ private struct UpdateSettings: View {
 }
 
 private struct LocalDataSettings: View {
-    let model: Workspace
+    let model: AppSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {

@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import MacFileSystem
+import RuleCore
 
 /// The shell wrapper supplies an isolated working directory and cleans it on exit.
 @main @MainActor
