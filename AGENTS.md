@@ -3,7 +3,7 @@
 ## Local builds and tests
 
 - Keep routine validation in the terminal. Use `swift build --jobs 2` and `swift test --jobs 2`. Add `--filter <suite-or-test>` for a targeted check. Use `./run.sh --build` when you need a Debug app bundle without launching it.
-- Run the keyboard UI suite with `./test-ui.sh`. It builds locally and runs the app inside the headless `upkima-ui` Tart VM.
+- Run the keyboard UI suite locally with `./test-ui.sh` in the headless `upkima-ui` Tart VM. Use GitHub Actions for architecture, Swift tests, restart recovery, and builds.
 - `./run.sh` without flags, Xcode Run, and `./test-ui.sh --desktop` launch an app on the current desktop. Check with the user before launching the app or running UI tests on their active desktop.
 
 ## Swift concurrency and CPU

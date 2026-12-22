@@ -116,6 +116,8 @@ To build release packages, use `./run.sh --dmg` or `./run.sh --package` for a ZI
 
 `./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the app and updater signatures, compares both binaries and the property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
 
+Release validation uses the local Tart guest for the keyboard suite. [Guest setup](README.md#keyboard-ui-tests)
+
 For the next release, build on Apple silicon and increment **both** version values in [Info.plist](Packaging/Info.plist). Commit the intended application changes before staging. Then run
 
 ```sh

@@ -134,7 +134,9 @@ cd Upkima
 
 [`run.sh`](run.sh) builds and opens the purple **UpkimaDebug** app in `.build/`. Use `./run.sh --build` to assemble it without opening. Debug has its own local data and simulates Homebrew upgrades. [Build and distribution details](DISTRIBUTION.md#build-from-source)
 
-Run the background checks from the repository root.
+### Background checks
+
+Run these commands from the repository root.
 
 ```sh
 python3 Scripts/check-architecture.py
@@ -142,9 +144,13 @@ swift test
 Scripts/test-restart.sh
 ```
 
-The keyboard UI suite runs on your Mac in a [Tart](https://tart.run/quick-start/) VM with its own desktop. The test script builds the current checkout, boots the guest without a window, passes it the debug executable and shuts it down after the run.
+On pull requests and pushes to `main`, GitHub Actions runs the architecture check, Swift tests, restart probe, and debug and release builds. The workflow is also available on demand. [Validate macOS](https://github.com/Hollowvyn/Upkima/actions/workflows/validate.yml)
 
-On an Apple silicon Mac running macOS 26 or later, install Tart and create the guest once.
+### Keyboard UI tests
+
+`./test-ui.sh` builds your current checkout, including uncommitted edits. It boots the local macOS guest without a window, runs the keyboard suite on the guest's desktop and shuts it down afterward.
+
+On an Apple silicon Mac running macOS 26 or later, install Tart and create the guest once. [Tart setup](https://tart.run/quick-start/)
 
 ```sh
 tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest upkima-ui
