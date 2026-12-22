@@ -1,0 +1,140 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		F01100000000000000000001 /* EntryPoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01100000000000000000011 /* EntryPoint.swift */; };
+		F01100000000000000000002 /* UpkimaApp in Frameworks */ = {isa = PBXBuildFile; productRef = F01100000000000000000051 /* UpkimaApp */; };
+		F01100000000000000000003 /* UpkimaDebug.icns in Resources */ = {isa = PBXBuildFile; fileRef = F01100000000000000000012 /* UpkimaDebug.icns */; };
+		F01100000000000000000004 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = F01100000000000000000013 /* LICENSE */; };
+
+		F01100000000000000000011 /* EntryPoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EntryPoint.swift; path = Sources/UpkimaExecutable/EntryPoint.swift; sourceTree = "<group>"; };
+		F01100000000000000000012 /* UpkimaDebug.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = UpkimaDebug.icns; path = Packaging/UpkimaDebug.icns; sourceTree = "<group>"; };
+		F01100000000000000000013 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		F01100000000000000000014 /* Debug-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Debug-Info.plist"; path = "Packaging/Debug-Info.plist"; sourceTree = "<group>"; };
+		F01100000000000000000015 /* Debug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = Debug.entitlements; path = Packaging/Debug.entitlements; sourceTree = "<group>"; };
+		F01100000000000000000016 /* UpkimaDebug.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "UpkimaDebug.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+
+		F01100000000000000000020 = {
+			isa = PBXGroup;
+			children = (
+				F01100000000000000000011 /* EntryPoint.swift */,
+				F01100000000000000000014 /* Debug-Info.plist */,
+				F01100000000000000000015 /* Debug.entitlements */,
+				F01100000000000000000012 /* UpkimaDebug.icns */,
+				F01100000000000000000013 /* LICENSE */,
+				F01100000000000000000021 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F01100000000000000000021 /* Products */ = {
+			isa = PBXGroup;
+			children = (F01100000000000000000016 /* UpkimaDebug.app */,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+
+		F01100000000000000000030 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (F01100000000000000000001 /* EntryPoint.swift in Sources */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F01100000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (F01100000000000000000002 /* UpkimaApp in Frameworks */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F01100000000000000000032 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F01100000000000000000003 /* UpkimaDebug.icns in Resources */,
+				F01100000000000000000004 /* LICENSE in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		F01100000000000000000040 /* UpkimaDebug */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F01100000000000000000063 /* Target configurations */;
+			buildPhases = (
+				F01100000000000000000030 /* Sources */,
+				F01100000000000000000031 /* Frameworks */,
+				F01100000000000000000032 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "UpkimaDebug";
+			packageProductDependencies = (F01100000000000000000051 /* UpkimaApp */,);
+			productName = "UpkimaDebug";
+			productReference = F01100000000000000000016 /* UpkimaDebug.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F01100000000000000000041 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = F01100000000000000000062 /* Project configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base,);
+			mainGroup = F01100000000000000000020;
+			packageReferences = (F01100000000000000000050 /* Local Upkima package */,);
+			productRefGroup = F01100000000000000000021 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (F01100000000000000000040 /* UpkimaDebug */,);
+		};
+		F01100000000000000000050 /* Local Upkima package */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ".";
+		};
+		F01100000000000000000051 /* UpkimaApp */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F01100000000000000000050 /* Local Upkima package */;
+			productName = UpkimaApp;
+		};
+
+		F01100000000000000000060 /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F01100000000000000000061 /* Target Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Packaging/Debug.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_DEBUG_DYLIB = NO;
+				EXECUTABLE_NAME = UpkimaDebug;
+				INFOPLIST_FILE = "Packaging/Debug-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.FolderRules.debug.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		F01100000000000000000062 /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (F01100000000000000000060 /* Project Debug */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F01100000000000000000063 /* Target configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (F01100000000000000000061 /* Target Debug */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+	};
+	rootObject = F01100000000000000000041 /* Project object */;
+}

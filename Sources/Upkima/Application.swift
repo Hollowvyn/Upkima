@@ -4,30 +4,29 @@ import Carbon.HIToolbox
 import SwiftUI
 import ServiceManagement
 
-@main
-enum FolderRules {
-    @MainActor static func main() {
+public enum UpkimaApplication {
+    @MainActor public static func launch() {
         #if DEBUG
         if CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--ui-test-updates") {
-            let directory = URL.temporaryDirectory.appending(component: "FolderRulesUITest-\(UUID())")
+            let directory = URL.temporaryDirectory.appending(component: "UpkimaUITest-\(UUID())")
             run(.shared, model: AppSession(directory: directory, testing: true))
             return
         }
         #endif
 
-        guard let lock = UpdateLock() else { return }
+        guard let lock = UpdateLock(bundleIdentifier: AppBuild.bundleIdentifier) else { return }
         defer { lock.unlock() }
         let app = NSApplication.shared
         if let identifier = Bundle.main.bundleIdentifier,
            NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
             .contains(where: { $0 != NSRunningApplication.current && !$0.isTerminated }) {
             let alert = NSAlert()
-            alert.messageText = "Folder Rules is already running"
-            alert.informativeText = "Quit the other copy from its menu bar before opening this version. Only one copy can watch your folders."
+            alert.messageText = "\(AppBuild.name) is already running"
+            alert.informativeText = "Quit the other copy from its menu bar before opening this build."
             alert.runModal()
             return
         }
-        let directory = URL.applicationSupportDirectory.appending(component: "Folder Rules")
+        let directory = URL.applicationSupportDirectory.appending(component: AppBuild.storageDirectoryName)
         run(app, model: AppSession(directory: directory, testing: false))
     }
 
@@ -48,7 +47,7 @@ final class CommandWindow: NSWindow {
         super.init(contentRect: NSRect(origin: .zero, size: size),
                    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                    backing: .buffered, defer: false)
-        title = "Folder Rules"
+        title = AppBuild.name
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isReleasedWhenClosed = false
@@ -123,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if model.pendingUpdate != nil {
                 model.runtime?.resumeAfterCancelledQuit()
                 model.pendingUpdate = nil
-                model.tell("Couldn’t save watcher state. Folder Rules stayed open. Try again.", error: true)
+                model.tell("Couldn’t save watcher state. Upkima stayed open. Try again.", error: true)
                 model.completed()
                 return .terminateCancel
             }
@@ -139,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 try? model.repository?.saveCheckpoints([])
                 model.runtime?.resumeAfterCancelledQuit()
                 model.pendingUpdate = nil
-                model.tell("Couldn’t start the updater. Folder Rules stayed open. Try again.", error: true)
+                model.tell("Couldn’t start the updater. Upkima stayed open. Try again.", error: true)
                 model.completed()
                 show()
                 return .terminateCancel
@@ -219,8 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func setupMenu() {
         let bar = NSMenu()
-        let appMenu = NSMenu(title: "Folder Rules")
-        appMenu.addItem(withTitle: "Quit Folder Rules", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appMenu = NSMenu(title: AppBuild.name)
+        appMenu.addItem(withTitle: "Quit \(AppBuild.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -238,11 +237,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func setupStatusItem() {
         let icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = icon
-        let image = NSImage(systemSymbolName: "folder.badge.gearshape", accessibilityDescription: "Folder Rules")
-            ?? NSImage(systemSymbolName: "folder", accessibilityDescription: "Folder Rules")
+        let symbol = AppBuild.isDebug ? "ladybug.fill" : "folder.badge.gearshape"
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: AppBuild.name)
+            ?? NSImage(systemSymbolName: "folder", accessibilityDescription: AppBuild.name)
         image?.isTemplate = true
         icon.button?.image = image
-        icon.button?.toolTip = "Folder Rules"
+        if AppBuild.isDebug { icon.button?.contentTintColor = .systemPurple }
+        icon.button?.toolTip = AppBuild.name
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -260,8 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let label = model.failure != nil ? "Storage unavailable" : model.progress ?? model.work ??
             (model.issues.isEmpty ? "Watching \(model.active.count) of \(model.config.folders.count) folders" : "Folder access needs attention")
         item(label, #selector(show), enabled: false)
-        item("Open Folder Rules", #selector(show))
-        item(model.hotkeyWorks ? "Search Commands…     ⌃⌥⌘R" : "Search Commands…", #selector(commands), enabled: ready)
+        item("Open \(AppBuild.name)", #selector(show))
+        item(model.hotkeyWorks ? "Search Commands…     \(AppBuild.shortcut)" : "Search Commands…", #selector(commands), enabled: ready)
         if model.destination == .folder, let folder = model.folder, model.canPreview {
             menu.addItem(.separator())
             item("Preview \(folder.title)", #selector(preview), enabled: ready)
@@ -276,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let count = model.appUpdates.updateCount
         item(count > 0 ? "App Updates (\(count))" : "App Updates", #selector(showAppUpdates), enabled: ready)
         item(model.updates.newer ? "Settings…  •  Update available" : "Settings…", #selector(settings), enabled: ready)
-        menu.addItem(withTitle: "Quit Folder Rules", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit \(AppBuild.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             .isEnabled = model.canQuit
     }
 
@@ -293,7 +294,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }, 1, &spec, nil, &eventHandler)
         guard result == noErr else { return false }
         let id = EventHotKeyID(signature: 0x4652554C, id: 1)
-        return RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(cmdKey | optionKey | controlKey), id,
+        let key = AppBuild.isDebug ? kVK_ANSI_D : kVK_ANSI_R
+        return RegisterEventHotKey(UInt32(key), UInt32(cmdKey | optionKey | controlKey), id,
                                    GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &hotkey) == noErr
     }
 }

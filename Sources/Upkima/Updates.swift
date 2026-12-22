@@ -5,7 +5,7 @@ import RuleApplication
 
 @Observable @MainActor
 final class Updates {
-    private static let repository = "tobiolutimehin/FolderRules"
+    private static let repository = "tobiolutimehin/Upkima"
     static let endpoint = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let releasePage = URL(string: "https://github.com/\(repository)/releases/latest")!
     private static let installedVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -18,6 +18,7 @@ final class Updates {
     }
     var offer: Offer?
     var newer: Bool { offer != nil }
+    // Keep the helper at the path used by released copies.
     private nonisolated static let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/FolderRulesUpdater")
     @ObservationIgnored private var request: Task<Void, Never>?
 
@@ -35,15 +36,15 @@ final class Updates {
             throw URLError(.cannotParseResponse)
         }
         // A bare SwiftPM executable has no app bundle version to compare.
-        guard let installed else { return (false, "Latest Folder Rules release: \(latest).") }
+        guard let installed else { return (false, "Latest Upkima release: \(latest).") }
         if latest.compare(installed, options: .numeric) == .orderedDescending {
-            return (true, "Folder Rules \(latest) is available.")
+            return (true, "Upkima \(latest) is available.")
         }
-        return (false, "Folder Rules \(installed) is up to date.")
+        return (false, "Upkima \(installed) is up to date.")
     }
 
     func check() {
-        guard !isChecking else { return }
+        guard !AppBuild.isDebug, !isChecking else { return }
         status = ""
         offer = nil
         isChecking = true
@@ -53,7 +54,7 @@ final class Updates {
             defer { session.finishTasksAndInvalidate() }
             do {
                 var query = URLRequest(url: Self.endpoint, timeoutInterval: 15)
-                query.setValue("FolderRules", forHTTPHeaderField: "User-Agent")
+                query.setValue("Upkima", forHTTPHeaderField: "User-Agent")
                 let (data, response) = try await session.data(for: query)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 let tag = try JSONDecoder().decode(Release.self, from: data).tag_name
@@ -76,7 +77,7 @@ final class Updates {
 
     private nonisolated static func managedCopy() async -> HomebrewInstall? {
         let bundle = Bundle.main
-        guard let install = HomebrewInstall.detect(app: bundle.bundleURL),
+        guard !AppBuild.isDebug, let install = HomebrewInstall.detect(app: bundle.bundleURL),
               install.version == bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
               FileManager.default.isExecutableFile(atPath: helper.path) else { return nil }
         return install
@@ -88,6 +89,7 @@ final class Updates {
     }
 
     static func startHelper(_ release: String) throws {
+        guard !AppBuild.isDebug else { throw HomebrewInstall.Problem.changed }
         let process = Process()
         process.executableURL = helper
         process.arguments = [String(getpid()), release]
@@ -109,7 +111,7 @@ extension AppSession {
             try runtime.prepareForQuit()
             try await prepare(release)
             guard failure == nil, self.runtime === runtime, self.store === store else {
-                throw StorageError("Couldn’t verify local data. Folder Rules stayed open.")
+                throw StorageError("Couldn’t verify local data. Upkima stayed open.")
             }
             // Keep arrivals queued until the normal quit checkpoint has saved them.
             work = nil

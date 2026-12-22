@@ -41,7 +41,7 @@ enum LegacyStore {
     private static func record(_ table: String, from database: StoreDatabase, required: Bool = false) throws -> Data? {
         let exists = try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='\(table)'")
         if exists == 0 {
-            guard !required else { throw StorageError("The old Folder Rules database is incomplete. Restore a backup before migrating.") }
+            guard !required else { throw StorageError("The old Upkima database is incomplete. Restore a backup before migrating.") }
             return nil
         }
         let query = try SQLiteStatement(database.handle, "SELECT record FROM \(table) WHERE id=1")

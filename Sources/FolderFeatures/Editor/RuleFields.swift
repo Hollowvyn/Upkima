@@ -65,7 +65,7 @@ private struct ActionPicker: View {
             Text("Protect").tag(RuleDraft.Effect.protect)
         }.pickerStyle(.segmented)
         if effect == .trash {
-            Label("Moves matches to macOS Trash. Undo works only while the file remains there. Folder Rules never empties Trash.", systemImage: "trash")
+            Label("Moves matches to macOS Trash. Undo works only while the file remains there. Upkima never empties Trash.", systemImage: "trash")
                 .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         } else if effect == .protect {
             Label(isNew ? "This rule goes first. Matching files stay in place and skip all later rules."

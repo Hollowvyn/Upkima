@@ -61,7 +61,7 @@ final class SwiftDataStore {
         do {
             try load()
         } catch {
-            throw StorageError("The saved Folder Rules store could not be verified. Check the database backup and matching Keychain entry.")
+            throw StorageError("The saved Upkima store could not be verified. Check the database backup and matching Keychain entry.")
         }
     }
 
@@ -71,16 +71,16 @@ final class SwiftDataStore {
         for row in try context.fetch(fetch) {
             let kind = RecordKind(rawValue: row.kind)
             guard (kind != nil && kind != .workPage) || row.kind.hasPrefix(Self.workPagePrefix) else {
-                throw StorageError("Unrecognized Folder Rules record type.")
+                throw StorageError("Unrecognized Upkima record type.")
             }
             if kind == .activity {
                 guard row.ordinal > 0, activityRows.last.map({ $0.ordinal > row.ordinal }) ?? true else {
-                    throw StorageError("Folder Rules activity order is invalid.")
+                    throw StorageError("Upkima activity order is invalid.")
                 }
                 activityRows.append(row)
             } else {
                 guard row.ordinal == 0, rows.updateValue(row, forKey: row.kind) == nil else {
-                    throw StorageError("Folder Rules found duplicate local records.")
+                    throw StorageError("Upkima found duplicate local records.")
                 }
             }
         }
@@ -88,7 +88,7 @@ final class SwiftDataStore {
         guard !rows.isEmpty || !activityRows.isEmpty else { return }
         guard let header = rows[RecordKind.identity.rawValue], let config = rows[RecordKind.configuration.rawValue],
               activityRows.count <= 500, activityRows.first?.ordinal != Int.max else {
-            throw StorageError("The Folder Rules store is incomplete.")
+            throw StorageError("The Upkima store is incomplete.")
         }
         let manifest = try codec.decode(Manifest.self, from: header.payload, kind: .identity, generation: generation)
         for (name, row) in rows where name != RecordKind.identity.rawValue {
@@ -97,7 +97,7 @@ final class SwiftDataStore {
         activityDigests = activityRows.map { Self.digest($0.payload) }
         activityDigest = Self.activityHash(activityDigests)
         guard manifest.generation == generation, manifest.records == recordDigests, manifest.activity == activityDigest else {
-            throw StorageError("Saved Folder Rules records are missing or have changed.")
+            throw StorageError("Saved Upkima records are missing or have changed.")
         }
         identity = generation
         records.configuration = try codec.decode(Configuration.self, from: config.payload, kind: .configuration, generation: generation)
@@ -105,7 +105,7 @@ final class SwiftDataStore {
             try codec.decode(Activity.self, from: $0.payload, kind: .activity, generation: generation, ordinal: $0.ordinal)
         }
         guard Set(records.history.map(\.id)).count == records.history.count else {
-            throw StorageError("The Folder Rules store contains duplicate Activity entries.")
+            throw StorageError("The Upkima store contains duplicate Activity entries.")
         }
         records.intent = try decode(Data.self, kind: .intent)
         records.exclusions = try decode([WatchExclusion].self, kind: .exclusions) ?? []
@@ -118,12 +118,12 @@ final class SwiftDataStore {
     func authenticate(_ codec: StoreCodec) throws {
         guard let row = rows[RecordKind.identity.rawValue],
               try codec.decode(Manifest.self, from: row.payload, kind: .identity, generation: generation).generation == identity else {
-            throw StorageError("The Folder Rules store could not be verified.")
+            throw StorageError("The Upkima store could not be verified.")
         }
     }
 
     func initialize(_ snapshot: StoreRecords) throws {
-        guard self.identity == nil else { throw StorageError("The new Folder Rules store already contains data.") }
+        guard self.identity == nil else { throw StorageError("The new Upkima store already contains data.") }
         try commit(snapshot)
     }
 
@@ -210,12 +210,12 @@ final class SwiftDataStore {
             guard !hasInlineWork, address.count == 2, let id = UUID(uuidString: String(address[0])),
                   let index = Int(address[1]), (0..<Self.maxWorkPages).contains(index),
                   name == Self.workPageName(id, index), var queue = work?.queues[id] else {
-                throw StorageError("The Folder Rules pending queue is invalid.")
+                throw StorageError("The Upkima pending queue is invalid.")
             }
             let page = try codec.decode(WorkPage.self, from: row.payload, kind: .workPage,
                                         generation: generation, recordName: name)
             guard !page.isEmpty, page.count <= WatchQueue.pageSize else {
-                throw StorageError("The Folder Rules pending queue page is invalid.")
+                throw StorageError("The Upkima pending queue page is invalid.")
             }
             while queue.pages.count <= index { queue.pages.append([:]) }
             queue.pages[index] = page
@@ -224,7 +224,7 @@ final class SwiftDataStore {
         for queue in work?.queues.values ?? [:].values {
             let names = queue.pages.flatMap { $0.keys }
             guard names.count <= WatchQueue.limit, Set(names).count == names.count else {
-                throw StorageError("The Folder Rules pending queue contains invalid entries.")
+                throw StorageError("The Upkima pending queue contains invalid entries.")
             }
         }
         return work
@@ -266,7 +266,7 @@ final class SwiftDataStore {
         let ids = history.map(\.id)
         let retained = Set(ids)
         guard retained.count == ids.count, nextOrdinal <= Int.max - history.count else {
-            throw StorageError("Invalid Folder Rules Activity record.")
+            throw StorageError("Invalid Upkima Activity record.")
         }
 
         let old = Dictionary(uniqueKeysWithValues: records.history.indices.map { (records.history[$0].id, $0) })

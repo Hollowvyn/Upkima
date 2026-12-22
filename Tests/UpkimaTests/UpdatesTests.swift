@@ -1,25 +1,25 @@
 import AppUpdatesFeature
 import Foundation
 import Testing
-@testable import FolderRules
+@testable import Upkima
 
 @MainActor
 struct UpdatesTests {
     @Test func comparesNumericTagsWithInstalledVersion() throws {
         let update = try Updates.result(for: "v1.10.0", installed: "1.9.0")
         #expect(update.newer)
-        #expect(update.status == "Folder Rules 1.10.0 is available.")
+        #expect(update.status == "Upkima 1.10.0 is available.")
         for tag in ["1.2.0", "v1.1.9"] {
             let current = try Updates.result(for: tag, installed: "1.2.0")
             #expect(!current.newer)
-            #expect(current.status == "Folder Rules 1.2.0 is up to date.")
+            #expect(current.status == "Upkima 1.2.0 is up to date.")
         }
     }
 
     @Test func unbundledBuildDoesNotClaimToBeCurrent() throws {
         let result = try Updates.result(for: "v1.2.0", installed: nil)
         #expect(!result.newer)
-        #expect(result.status == "Latest Folder Rules release: 1.2.0.")
+        #expect(result.status == "Latest Upkima release: 1.2.0.")
     }
 
     @Test(arguments: ["", "v1.2", "1.2.0-beta", "v1.2.0\n", "2x0x0"])

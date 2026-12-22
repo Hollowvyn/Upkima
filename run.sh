@@ -1,63 +1,94 @@
 #!/bin/bash
-# Build and open a local menu-bar application without developer credentials.
+# Build a local debug app by default, or package a release without launching it.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--package" && "$1" != "--dmg" && "$1" != "--stage-release" ) ]]; then
-    echo "Usage: ./run.sh [--package | --dmg | --stage-release]" >&2
+usage() {
+    echo "Usage: ./run.sh [--debug | --build | --package | --dmg | --stage-release]" >&2
     exit 2
-fi
+}
+[[ $# -le 1 ]] || usage
+mode="${1:-}"
+case "$mode" in
+    ''|--debug|--build) configuration=debug ;;
+    --package|--dmg|--stage-release) configuration=release ;;
+    *) usage ;;
+esac
 
-swift build -c release
-bin="$(swift build -c release --show-bin-path)"
-app="$PWD/Folder Rules.app"
+if [[ "$configuration" == debug ]]; then
+    info_template=Packaging/Debug-Info.plist
+    name="$(plutil -extract CFBundleName raw "$info_template")"
+    executable="$(plutil -extract CFBundleExecutable raw "$info_template")"
+    icon="$(plutil -extract CFBundleIconFile raw "$info_template")"
+    identifier="$(plutil -extract CFBundleIdentifier raw "$info_template")"
+    app="$PWD/.build/$name.app"
+    swift build -c debug --product Upkima
+else
+    info_template=Packaging/Info.plist
+    name="Folder Rules"
+    executable=FolderRules
+    icon=Upkima.icns
+    swift build -c release
+fi
+bin="$(swift build -c "$configuration" --show-bin-path)"
 # File providers can attach Finder metadata to any .app under Documents.
 # Sign and strictly verify a clean bundle before moving it there.
-staging="$(mktemp -d "${TMPDIR:-/tmp}/FolderRules.XXXXXX")"
+staging="$(mktemp -d "${TMPDIR:-/tmp}/Upkima.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
-bundle="$staging/Folder Rules.app"
-mkdir -p "$bundle/Contents/"{MacOS,Resources,Helpers}
-cp -X "$bin/FolderRules" "$bundle/Contents/MacOS/"
-cp -X "$bin/FolderRulesUpdater" "$bundle/Contents/Helpers/"
-# Strip the linker’s local object paths from the packaged copies before signing.
-xcrun strip -S "$bundle/Contents/MacOS/FolderRules" "$bundle/Contents/Helpers/FolderRulesUpdater"
-cp -X Packaging/FolderRules.icns LICENSE "$bundle/Contents/Resources/"
-cp -X Packaging/Info.plist "$bundle/Contents/"
+bundle="$staging/$name.app"
+mkdir -p "$bundle/Contents/"{MacOS,Resources}
+# The release bundle keeps the executable name expected by published updaters.
+cp -X "$bin/Upkima" "$bundle/Contents/MacOS/$executable"
+cp -X "Packaging/$icon" LICENSE "$bundle/Contents/Resources/"
+info="$bundle/Contents/Info.plist"
+cp -X "$info_template" "$info"
+signing_args=()
+if [[ "$configuration" == debug ]]; then
+    signing_args=(--entitlements Packaging/Debug.entitlements)
+else
+    mkdir -p "$bundle/Contents/Helpers"
+    cp -X "$bin/UpkimaUpdater" "$bundle/Contents/Helpers/FolderRulesUpdater"
+    # Strip the linker’s local object paths from the packaged copies before signing.
+    xcrun strip -S "$bundle/Contents/MacOS/FolderRules" "$bundle/Contents/Helpers/FolderRulesUpdater"
+fi
 # Strip signing-incompatible metadata only on this newly assembled copy.
 xattr -dr com.apple.FinderInfo "$bundle" 2>/dev/null || true
 xattr -dr com.apple.ResourceFork "$bundle" 2>/dev/null || true
-codesign --force --sign - "$bundle/Contents/Helpers/FolderRulesUpdater"
-codesign --force --sign - "$bundle"
+if [[ "$configuration" == release ]]; then
+    codesign --force --sign - "$bundle/Contents/Helpers/FolderRulesUpdater"
+fi
+codesign --force --sign - ${signing_args[@]+"${signing_args[@]}"} "$bundle"
 codesign --verify --strict --deep "$bundle"
 
 # Package an update without interrupting a running watcher or accessing its database.
-if [[ "${1:-}" == "--dmg" || "${1:-}" == "--stage-release" ]]; then
-    Packaging/make-dmg.sh "$bundle" "$1"
+if [[ "$mode" == --dmg || "$mode" == --stage-release ]]; then
+    Packaging/make-dmg.sh "$bundle" "$mode"
     exit 0
 fi
 
-if [[ "${1:-}" == "--package" ]]; then
+if [[ "$mode" == --package ]]; then
     mkdir -p .build
-    ditto -c -k --keepParent "$bundle" "$staging/Folder Rules.zip"
-    mv "$staging/Folder Rules.zip" ".build/Folder Rules.zip"
-    echo "Packaged .build/Folder Rules.zip"
+    ditto -c -k --keepParent "$bundle" "$staging/Upkima.zip"
+    mv "$staging/Upkima.zip" ".build/Upkima.zip"
+    echo "Packaged .build/Upkima.zip"
     exit 0
 fi
 
-if [[ -e "$app" ]]; then
-    if [[ -L "$app" || "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != local.FolderRules.app ]]; then
+if [[ -e "$app" || -L "$app" ]]; then
+    if [[ -L "$app" || "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != "$identifier" ]]; then
         echo "The output location contains a different application. Move it before building." >&2
         exit 1
     fi
-    if cmp -s "$app/Contents/MacOS/FolderRules" "$bundle/Contents/MacOS/FolderRules" &&
-       cmp -s "$app/Contents/Helpers/FolderRulesUpdater" "$bundle/Contents/Helpers/FolderRulesUpdater" &&
-       cmp -s "$app/Contents/Info.plist" "$bundle/Contents/Info.plist" &&
-       cmp -s "$app/Contents/Resources/FolderRules.icns" "$bundle/Contents/Resources/FolderRules.icns" &&
-       codesign --verify "$app"; then
-        open "$app"
+    if cmp -s "$app/Contents/MacOS/$executable" "$bundle/Contents/MacOS/$executable" &&
+       cmp -s "$app/Contents/Info.plist" "$info" &&
+       cmp -s "$app/Contents/Resources/$icon" "$bundle/Contents/Resources/$icon" &&
+       cmp -s "$app/Contents/Resources/LICENSE" "$bundle/Contents/Resources/LICENSE" &&
+       codesign --verify --strict "$app"; then
+        echo "Built $app"
+        if [[ "$mode" != --build ]]; then open "$app"; fi
         exit 0
     fi
-    if pgrep -x FolderRules >/dev/null; then
-        echo "Quit Folder Rules from the menu bar before replacing this build, then rerun ./run.sh." >&2
+    if ps -Aww -o comm= | grep -Fx -- "$app/Contents/MacOS/$executable" >/dev/null; then
+        echo "Quit $name from the menu bar before replacing this build, then rerun ./run.sh." >&2
         exit 1
     fi
     mv "$app" "$staging/previous.app"
@@ -66,5 +97,6 @@ if ! mv "$bundle" "$app"; then
     if [[ -d "$staging/previous.app" ]]; then mv "$staging/previous.app" "$app"; fi
     exit 1
 fi
-codesign --verify "$app"
-open "$app"
+codesign --verify --strict "$app"
+echo "Built $app"
+if [[ "$mode" != --build ]]; then open "$app"; fi

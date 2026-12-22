@@ -1,4 +1,10 @@
-# Folder Rules
+# Upkima
+
+## Local builds and tests
+
+- Keep routine validation in the terminal. Use `swift build --jobs 2` and `swift test --jobs 2`. Add `--filter <suite-or-test>` for a targeted check. Use `./run.sh --build` when you need a Debug app bundle without launching it.
+- Run the keyboard UI suite through the [Validate macOS workflow](.github/workflows/validate.yml) on GitHub's hosted Mac. Use the pull request check or dispatch the workflow for the pushed branch.
+- `./run.sh` without flags, Xcode Run, and `./test-ui.sh` launch an app on the current desktop. Check with the user before launching the app or running UI tests on their active desktop.
 
 ## Swift concurrency and CPU
 

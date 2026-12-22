@@ -1,9 +1,9 @@
 ---
 name: folder-rules-performance
-description: Measure and reduce CPU time, idle wakeups, memory pressure and UI stalls in Folder Rules on macOS. Use when tuning FSEvents, watcher lifetimes, rescans, rule evaluation, editor samples, previews, or move and undo batches.
+description: Measure and reduce CPU time, idle wakeups, memory pressure and UI stalls in Upkima on macOS. Use when tuning FSEvents, watcher lifetimes, rescans, rule evaluation, editor samples, previews, or move and undo batches.
 ---
 
-# Folder Rules Performance
+# Upkima Performance
 
 ## Start with the workload
 
@@ -37,7 +37,7 @@ Use one quiet folder with 10,000 existing files, a new-files-only PDF rule and t
 
 - **Watching** — Trace `FileWatcher` → `ScanSignals` → `ArrivalWatcher` → `Subscription.inspect` → `TimeEvaluation.ready` across `Sources/MacFileSystem` and `Sources/RuleCore`. Distinguish FSEvents, settling, explicit rescans and periodic recovery. Preserve the union of pending paths, full recovery on ambiguity or overflow, cancellation on stop and the revision check after asynchronous reads. A partial inventory cannot invalidate unrelated files. Keep the shared alarm, the 1.5-second stability window for eligible files and retained peers, and the minute check for missed events and age transitions.
 - **Rules and samples** — Trace `DraftPreview.load` and `Engine.scan`. Check cancellation during enumeration and before publishing. Keep the editor's 500-entry sample bound except when ranking requires all peers. Reserve destinations in the same order as full preview. Compute invariant rule data once per pass. Calendar-day thresholds use the current wall clock, including after wake.
-- **UI and storage** — Follow `Sources/FolderRules/FileCommands.swift` through `AutomationRuntime` and `FileCoordinator` in `Sources/RuleApplication` to `Sources/LocalStore`. Keep view state on the main actor. Look for discarded formatting, repeated history decoding and work performed before the first suspension. Preserve the single pending journal operation, live identity checks, exclusion updates and recovery order. Never run mutations concurrently to improve a timing.
+- **UI and storage** — Follow `Sources/Upkima/FileCommands.swift` through `AutomationRuntime` and `FileCoordinator` in `Sources/RuleApplication` to `Sources/LocalStore`. Keep view state on the main actor. Look for discarded formatting, repeated history decoding and work performed before the first suspension. Preserve the single pending journal operation, live identity checks, exclusion updates and recovery order. Never run mutations concurrently to improve a timing.
 
 ## Verify the behavior
 

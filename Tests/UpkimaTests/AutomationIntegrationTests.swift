@@ -1,6 +1,6 @@
 import Darwin
 @testable import FolderFeatures
-@testable import FolderRules
+@testable import Upkima
 import Foundation
 import LocalStore
 import MacFileSystem

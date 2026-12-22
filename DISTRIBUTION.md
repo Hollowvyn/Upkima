@@ -1,19 +1,19 @@
-# Install and update Folder Rules
+# Install and update Upkima
 
 Use [Homebrew](#homebrew) for installation and updates, or [install with Finder](GUIDE.md#install-without-homebrew). Both methods provide the same Apple silicon app for macOS 14 or later. Use one method per Mac.
 
-**First launch.** Version 2.0.0 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
+**First launch.** Version 2.1.0 is ad-hoc signed and lacks Apple notarization. macOS may block the first launch or prompt after an update. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445). Developers can also [build from source](#build-from-source).
 
 ## Homebrew
 
-Folder Rules has its own [Homebrew tap](https://docs.brew.sh/Taps) in this public repository. You don’t need a GitHub account. If you already have a copy in Applications, [check how to switch](#switch-to-homebrew) first.
+Upkima has its own [Homebrew tap](https://docs.brew.sh/Taps) in this public repository. You don’t need a GitHub account. If you already have a copy in Applications, [check how to switch](#switch-to-homebrew) first.
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/Upkima.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 ```
 
-Open **Folder Rules** from Applications. The explicit URL points Homebrew at the existing `FolderRules` repository. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/folder-rules.rb) checks the SHA-256 of the DMG in the tap’s `Releases/` directory before installing it.
+Open **Folder Rules.app** in Applications. Its window and menu bar show **Upkima**. The tap and cask names are the same ones used by older installs. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/folder-rules.rb) checks the SHA-256 of the DMG in the tap’s `Releases/` directory before installing it.
 
 ### Switch to Homebrew
 
@@ -21,15 +21,19 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 
 1. If **Launch at login** is on, turn it off in the old app. Follow the [backup and quit steps](#before-you-update).
 2. Move the old `Folder Rules.app` out of Applications. Leave the Application Support folder and Keychain item in place.
-3. Follow the [Homebrew installation steps](#homebrew). Open Folder Rules from Applications, check your rules and re-enable **Launch at login** if needed.
+3. Follow the [Homebrew installation steps](#homebrew). Open Upkima from Applications, check your rules and re-enable **Launch at login** if needed.
 
 ## Before you update
 
 1. Choose **Settings → Export Configuration**. Save the export outside watched folders.
-2. In the menu bar, click the folder with a gear and choose **Quit Folder Rules**. Closing the window leaves the app running. Follow the [backup instructions](GUIDE.md#backup-and-restore) to preserve the entire Application Support folder and the matching login Keychain.
+2. In the menu bar, click the folder with a gear and choose **Quit Upkima**. Closing the window leaves the app running. Follow the [backup instructions](GUIDE.md#backup-and-restore) to preserve the entire Application Support folder and the matching login Keychain.
 3. Update using the same method you used to install. Run only one copy at a time.
 
-**Upgrading to 2.0.0.** The first launch migrates the 1.x database to encrypted SwiftData. To return to 1.x, quit 2.0.0 and restore the pre-upgrade Application Support backup with its original Keychain key before opening the earlier app. A JSON export restores rules through import. Use the full backup to recover Activity and watch state.
+### Upgrading to Upkima
+
+Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or the same `brew upgrade` command below. Existing taps can keep their original GitHub remote. For a manual install, quit the app and replace `Folder Rules.app` in Applications. Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
+
+If you are upgrading from 1.x, the first launch migrates the 1.x database to encrypted SwiftData. To return to 1.x, quit Upkima and restore the pre-upgrade Application Support backup with its original Keychain key before opening the earlier app. A JSON export restores rules through import. Use the full backup to recover Activity and watch state.
 
 [Update checks](GUIDE.md#update-checks) are optional. They tell you about releases and leave installation to you.
 
@@ -37,26 +41,26 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 
 From version 1.3.0 onward, open **Settings → Check Now**. When a new release is available, click **Update & Restart**. Leave the app open while it checks Homebrew. It will quit and reopen for you.
 
-Folder Rules first refreshes Homebrew and its taps. It checks that Homebrew manages this copy and offers the same version shown in Settings. If the check fails, the app stays open. It won’t interrupt a file move. A bundled helper waits for Folder Rules to quit, upgrades this cask, checks the installed version and asks macOS to reopen the app. If the upgrade fails and the previous copy is intact, the helper offers an explanation and reopens it.
+Upkima first refreshes Homebrew and its taps. It checks that Homebrew manages this copy and offers the same version shown in Settings. If the check fails, the app stays open. It won’t interrupt a file move. A bundled helper waits for Upkima to quit, upgrades this cask, checks the installed version and asks macOS to reopen the app. If the upgrade fails and the previous copy is intact, the helper offers an explanation and reopens it.
 
-If the button is missing, open the copy Homebrew installed. A manual copy, a missing tap or a nonstandard Homebrew location can prevent detection. If the release is still reaching the tap, try again later. If macOS blocks the restart, [review the warning](GUIDE.md#if-your-mac-blocks-folder-rules).
+If the button is missing, open the copy Homebrew installed. A manual copy, a missing tap or a nonstandard Homebrew location can prevent detection. If the release is still reaching the tap, try again later. If macOS blocks the restart, [review the warning](GUIDE.md#if-your-mac-blocks-upkima).
 
 ### Upgrading from 1.2.1 or earlier
 
-Older versions need one Terminal upgrade to get **Update & Restart**. You can also use these commands if you prefer to update manually. After [backing up and quitting the app](#before-you-update), run both commands, then reopen Folder Rules from Applications.
+Older versions need one Terminal upgrade to get **Update & Restart**. You can also use these commands if you prefer to update manually. After [backing up and quitting the app](#before-you-update), run both commands, then reopen Upkima from Applications.
 
 ```sh
 brew update
 brew upgrade --cask tobiolutimehin/folderrules/folder-rules
 ```
 
-`brew update` refreshes Homebrew and its taps. The second command upgrades Folder Rules.
+`brew update` refreshes Homebrew and its taps. The second command upgrades Upkima.
 
 To check for an available update after refreshing the tap, run `brew outdated --cask tobiolutimehin/folderrules/folder-rules`. To check the installed version, run `brew list --cask --versions folder-rules`.
 
 ### Does Homebrew install updates automatically?
 
-By default, Homebrew refreshes package information during certain commands. [Unattended upgrades need a separate schedule](https://docs.brew.sh/Homebrew-Fleet-Management#schedule-updates-and-staged-rollouts). Folder Rules doesn’t set one up. If you automate upgrades, wait until the app has quit so you don’t interrupt file moves. macOS may still prompt when you open an updated build.
+By default, Homebrew refreshes package information during certain commands. [Unattended upgrades need a separate schedule](https://docs.brew.sh/Homebrew-Fleet-Management#schedule-updates-and-staged-rollouts). Upkima doesn’t set one up. If you automate upgrades, wait until the app has quit so you don’t interrupt file moves. macOS may still prompt when you open an updated build.
 
 ## Remove the Homebrew installation
 
@@ -69,31 +73,31 @@ brew untap tobiolutimehin/folderrules
 
 ## Drag-and-drop DMG
 
-On the [latest release page](https://github.com/tobiolutimehin/FolderRules/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
+On the [latest release page](https://github.com/tobiolutimehin/Upkima/releases/latest), download the file ending in `.dmg`. Open it, drag **Folder Rules.app** to **Applications** and eject the disk image. To update a manual installation, replace the previous app when Finder asks. Open the copy in Applications. If you installed with Homebrew, use the [Homebrew upgrade instructions](#update-with-homebrew).
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.0.0, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.1.0, run
 
 ```sh
-shasum -a 256 -c FolderRules-2.0.0-arm64.dmg.sha256
+shasum -a 256 -c Upkima-2.1.0-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
 
 ## Build from source
 
-With Xcode 16 or later, Swift 6 and a selected macOS SDK, open Terminal in a trusted checkout of this repository and run one command.
+With Xcode 16 or later, open `Upkima.xcodeproj`, select **UpkimaDebug → My Mac**, and press **Run** (⌘R). To run the Debug build from Terminal, use
 
 ```sh
 ./run.sh
 ```
 
-The script creates **Folder Rules.app** in the repository, signs it locally, verifies it and opens it. Once you have the source and toolchain, the build needs no downloads, account, API key or environment file.
+The script builds and signs `.build/UpkimaDebug.app` with the purple icon and opens it. Use `./run.sh --build` to assemble the bundle without opening it. Xcode and Terminal use the same debug bundle ID, data directory, and Keychain item.
 
-Double-click the app on subsequent launches. Keep it in a stable location when using launch at login. Quit before rebuilding a changed binary. A rebuild can cause macOS to ask again for Keychain or folder access. Use a local checkout outside a synced directory if you want to keep the source and builds off your file provider.
+Debug runs alongside the installed release with separate rules, activity, and Keychain storage. App Updates uses sample apps and simulates Homebrew upgrades. Quit any Terminal-launched debug copy before switching to Xcode Run.
 
-To update a source build, quit the app and run `./run.sh` in the updated checkout. To package without launching, use `./run.sh --dmg` or `./run.sh --package` for a ZIP. Both write to `.build/`. See [Build and publish](#build-and-publish) for publishing a new Homebrew version.
+To build release packages, use `./run.sh --dmg` or `./run.sh --package` for a ZIP. Both write to `.build/`. See [Build and publish](#build-and-publish) for publishing a new Homebrew version.
 
 ## Build and publish
 
@@ -106,7 +110,7 @@ swift test
 ./test-ui.sh
 ./run.sh --stage-release
 version="$(plutil -extract CFBundleShortVersionString raw Packaging/Info.plist)"
-image="FolderRules-$version-arm64.dmg"
+image="Upkima-$version-arm64.dmg"
 (cd Releases && shasum -a 256 -c "$image.sha256")
 git add -- Packaging/Info.plist Casks/folder-rules.rb "Releases/$image" "Releases/$image.sha256"
 git diff --cached --stat
@@ -117,15 +121,15 @@ Staging builds the DMG once, pins that exact file in the cask and refuses to rep
 After reviewing the staged diff and confirming that all staged files are safe to publish publicly, publish from the default branch. Pushing the cask to main makes the version available to Homebrew. Creating the [GitHub release](https://cli.github.com/manual/gh_release_create) also makes the files downloadable through the Releases page.
 
 ```sh
-git commit -m "Package Folder Rules $version"
-git tag -a "v$version" -m "Folder Rules $version"
+git commit -m "Package Upkima $version"
+git tag -a "v$version" -m "Upkima $version"
 git push --atomic origin main "refs/tags/v$version"
-gh release create "v$version" --verify-tag --title "Folder Rules $version" --generate-notes \
+gh release create "v$version" --verify-tag --title "Upkima $version" --generate-notes \
   "Releases/$image" "Releases/$image.sha256"
 ```
 
 After publishing, download the public DMG and verify it against the staged copy. Update the direct download links, release details and signing guidance in the [README](README.md#installation), [user guide](GUIDE.md#installation) and [download page](docs/index.html). Update the checksum example here. The links target a specific release because the asset name includes the version.
 
-GitHub Pages serves [the download page](https://tobiolutimehin.github.io/FolderRules/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the two commands above.
+GitHub Pages serves [the download page](https://tobiolutimehin.github.io/Upkima/) from `main` under `/docs`. In `docs/index.html`, update the `download-for-mac` link, version link and file size. Test **Download for Mac** against the published checksum and compare **Copy commands** with the two commands above.
 
 For an identified-developer release, arrange a Developer ID Application certificate and Apple notarization credentials. Follow Apple's [packaging](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and [notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) workflows. Sign the hardened app and disk image, notarize and staple the final image, and then generate checksums and the cask from those final bytes. The current scripts produce personal ad-hoc builds only.

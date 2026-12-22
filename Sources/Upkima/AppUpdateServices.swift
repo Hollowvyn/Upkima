@@ -11,7 +11,9 @@ enum AppUpdateServices {
     private static var wakeObserver: NSObjectProtocol?
 
     static func makeRuntime(testing: Bool) -> UpdateRuntime {
-        if testing { return UpdateRuntime(operations: AppUpdateDemo().operations, notificationOption: false) }
+        if testing || AppBuild.isDebug {
+            return UpdateRuntime(operations: AppUpdateDemo().operations, notificationOption: false)
+        }
         let discovery = AppDiscovery()
         return UpdateRuntime(
             operations: AppUpdateOperations(
@@ -33,7 +35,7 @@ enum AppUpdateServices {
     static func start(session: AppSession) {
         guard let store = session.store else { return }
         let runtime = session.appUpdateRuntime
-        if session.testing {
+        if session.testing || AppBuild.isDebug {
             runtime.start(load: { AppUpdateRecord() }, save: { _ in }, automatic: false)
             runtime.send(.checkNow)
             return
@@ -56,7 +58,9 @@ enum AppUpdateServices {
     }
 
     static func prepareNotifications() {
-        if AppUpdateNotifications.available { UNUserNotificationCenter.current().delegate = notifications }
+        if !AppBuild.isDebug && AppUpdateNotifications.available {
+            UNUserNotificationCenter.current().delegate = notifications
+        }
     }
 
     nonisolated private static func target(for app: InstalledApp) throws -> CaskTarget {

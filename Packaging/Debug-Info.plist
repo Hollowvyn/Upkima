@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.FolderRules.debug.app</string>
+    <key>CFBundleExecutable</key><string>UpkimaDebug</string>
+    <key>CFBundleName</key><string>UpkimaDebug</string>
+    <key>CFBundleDisplayName</key><string>UpkimaDebug</string>
+    <key>CFBundleIconFile</key><string>UpkimaDebug.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.0.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSDownloadsFolderUsageDescription</key><string>Check names and move matching downloads using your selected folder rules.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Check names and move matching files in your selected Documents folder.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Check names and move matching files in your selected Desktop folder.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>List and organize files in the folder you chose on this drive.</string>
+    <key>NSNetworkVolumesUsageDescription</key><string>List and organize files in the folder you chose on this volume.</string>
+</dict>
+</plist>

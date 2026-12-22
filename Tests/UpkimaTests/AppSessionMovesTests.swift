@@ -2,7 +2,7 @@ import FolderFeatures
 import Foundation
 import RuleCore
 import Testing
-@testable import FolderRules
+@testable import Upkima
 
 @MainActor @Test func automaticMovesPruneAnOpenPreviewAndRespectFailedAndRestoredFiles() async throws {
     let root = URL.temporaryDirectory.appending(component: UUID().uuidString)

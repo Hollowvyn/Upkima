@@ -2,7 +2,7 @@ import FolderFeatures
 import Foundation
 import RuleCore
 import Testing
-@testable import FolderRules
+@testable import Upkima
 @testable import MacFileSystem
 
 @MainActor

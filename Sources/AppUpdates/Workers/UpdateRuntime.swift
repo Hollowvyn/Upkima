@@ -214,7 +214,7 @@ package final class UpdateRuntime {
                 canRequestNotifications = false
                 if started, pendingStorage == nil, !isStale, !storageBlocked { await announceNewReleases() }
             } else {
-                message = "Allow Folder Rules notifications in System Settings. The sidebar shows available updates."
+                message = "Allow Upkima notifications in System Settings. The sidebar shows available updates."
             }
         }
     }

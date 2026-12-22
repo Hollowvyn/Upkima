@@ -1,10 +1,10 @@
-# Folder Rules architecture
+# Upkima architecture
 
-The menu bar app owns two independent activities. One watches folders and moves files. The other checks for updates and installs explicitly approved versions. The separate FolderRulesUpdater executable only updates Folder Rules itself.
+The menu bar app owns two independent activities. One watches folders and moves files. The other checks for updates and installs explicitly approved versions. The separate UpkimaUpdater executable only updates Upkima itself.
 
 ## Who owns what?
 
-The Swift package has twelve production targets. The table lists every direct project dependency. The order in each row has no significance.
+The table lists every direct dependency between production targets in the Swift package.
 
 | Target | Owns | Imports |
 | --- | --- | --- |
@@ -18,10 +18,13 @@ The Swift package has twelve production targets. The table lists every direct pr
 | SharedUI | Reusable visual controls and styles | None |
 | FolderFeatures | Folder screens, editor draft, preview choices, activity filter and import review | SharedUI, RuleCore |
 | AppUpdatesFeature | Updates screen, offer selections, running-app sheet and settings controls | SharedUI, AppUpdates |
-| FolderRules | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All ten libraries |
-| FolderRulesUpdater | Wait for exit, upgrade Folder Rules, verify and reopen | HomebrewUpdate |
+| Upkima | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All ten libraries |
+| UpkimaExecutable | Entry point shared by the SwiftPM executable and the native Xcode app | Upkima |
+| UpkimaUpdater | Wait for exit, upgrade Upkima, verify and reopen | HomebrewUpdate |
 
 The two feature targets cannot call each other. Only the shell constructs live dependencies. The package manifest and `Scripts/check-architecture.py` enforce target dependencies, flag unused dependencies and check for common shortcuts such as invoking processes directly from a screen.
+
+`Upkima.xcodeproj` builds the local debug bundle with the `UpkimaApp` library product and the shared entry point. Release packaging builds the `Upkima` and `UpkimaUpdater` executable products with SwiftPM.
 
 ## Follow a user action
 

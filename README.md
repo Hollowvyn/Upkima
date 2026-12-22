@@ -1,6 +1,6 @@
 <h1 align="center">
-  <img src="docs/images/folder-rules.png" width="88" alt=""><br>
-  Folder Rules
+  <img src="docs/images/upkima.png" width="88" alt=""><br>
+  Upkima
 </h1>
 
 <p align="center">
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://tobiolutimehin.github.io/FolderRules/">Download</a> &nbsp;·&nbsp;
+  <a href="https://tobiolutimehin.github.io/Upkima/">Download</a> &nbsp;·&nbsp;
   <a href="GUIDE.md">Guide</a> &nbsp;·&nbsp;
   <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#build-and-test">Build</a>
@@ -19,27 +19,29 @@
 
 Install with [Homebrew](https://brew.sh/) on **Apple silicon** running **macOS 14 or later**.
 
-**Upgrading from 1.x?** Back up your configuration and local data before launching 2.0.0. First launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade backup. [Back up and update](DISTRIBUTION.md#before-you-update)
+**Upgrading from 1.x?** Back up your configuration and local data before first launching Upkima. First launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade backup. [Back up and update](DISTRIBUTION.md#before-you-update)
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/FolderRules.git
+brew tap tobiolutimehin/folderrules https://github.com/tobiolutimehin/Upkima.git
 brew install --cask tobiolutimehin/folderrules/folder-rules
 open "/Applications/Folder Rules.app"
 ```
 
-For Homebrew updates, open **Settings → Check Now**. When a new version is available, click **Update & Restart**. Folder Rules reopens after the upgrade.
+Upkima was previously named Folder Rules. Existing installations upgrade in place using the same Homebrew cask and app file. [Upgrade details](DISTRIBUTION.md#upgrading-to-upkima)
+
+For Homebrew updates, open **Settings → Check Now**. When a new version is available, click **Update & Restart**. Upkima reopens after the upgrade.
 
 Open **App Updates** in the sidebar to review the other apps on your Mac. It checks daily for verified Homebrew updates and installs the apps you approve. [Using App Updates](GUIDE.md#app-updates)
 
-> Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-folder-rules)
+> Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
-[Download the 2.0.0 DMG](https://github.com/tobiolutimehin/FolderRules/releases/download/v2.0.0/FolderRules-2.0.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
+[Download the 2.1.0 DMG](https://github.com/tobiolutimehin/Upkima/releases/download/v2.1.0/Upkima-2.1.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew) · [Upgrade from 1.2.1 or earlier](DISTRIBUTION.md#upgrading-from-121-or-earlier)
 
 ## Architecture
 
-The [Swift package](Package.swift) has two features, **Folders** and **App Updates**, and a separate updater for Folder Rules itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps all twelve targets and traces Save, Move and Update through them.
+The [Swift package](Package.swift) has two features, **Folders** and **App Updates**, and a separate updater for Upkima itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps the targets and traces Save, Move and Update through them.
 
-The [app session](Sources/FolderRules/AppSession.swift) owns both runtimes. Closing the [window](Sources/FolderRules/Application.swift) releases SwiftUI and leaves the runtimes running. Quit stops them. Editing one folder holds its moves while other folders and app checks continue.
+The [app session](Sources/Upkima/AppSession.swift) owns both runtimes. Closing the [window](Sources/Upkima/Application.swift) releases SwiftUI and leaves the runtimes running. Quit stops them. Editing one folder holds its moves while other folders and app checks continue.
 
 <p align="center">
   <picture>
@@ -67,13 +69,13 @@ One shared timer handles the settling period and checks every minute for missed 
 
 ### What if the app quits mid-move?
 
-A filesystem rename and a SwiftData save can’t share a transaction. Folder Rules journals each move separately.
+A filesystem rename and a SwiftData save can’t share a transaction. Upkima journals each move separately.
 
 1. [`FileCoordinator.move`](Sources/RuleApplication/FileCoordinator.swift) saves intent before creating a directory and the prepared receipt before rename.
 2. [`Engine.perform`](Sources/MacFileSystem/UndoSafety.swift) rechecks file and directory identities, then uses `renameatx_np` for an exclusive, same-volume move. It rejects symlinks and never overwrites files.
 3. The store saves the result to Activity and clears the pending move in one transaction.
 
-On relaunch, [recovery](Tests/RuleApplicationTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Folder Rules pauses automation for that folder. Automatic work resumes only after identity checks. Unfinished manual batches need a new command.
+On relaunch, [recovery](Tests/RuleApplicationTests/JournalTests.swift) checks both locations without repeating the move. If the result is ambiguous, Upkima pauses automation for that folder. Automatic work resumes only after identity checks. Unfinished manual batches need a new command.
 
 ### Local storage and updates
 
@@ -81,17 +83,17 @@ Rules run offline and inspect only files directly inside selected folders. They 
 
 [Local SwiftData records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
 
-Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdate](Sources/HomebrewUpdate) checks that Homebrew manages this copy and that the [cask](Casks/folder-rules.rb) offers the requested version. [FolderRulesUpdater](Sources/FolderRulesUpdater) waits for the app to quit, upgrades the cask, verifies the installed version, and reopens the app.
+Optional [release checks](GUIDE.md#update-checks) contact GitHub. [HomebrewUpdate](Sources/HomebrewUpdate) checks that Homebrew manages this copy and that the [cask](Casks/folder-rules.rb) offers the requested version. [UpkimaUpdater](Sources/UpkimaUpdater) waits for the app to quit, upgrades the cask, verifies the installed version, and reopens the app.
 
 <details>
 <summary>Where to start in the source</summary>
 
-The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.0.0 release source](https://github.com/tobiolutimehin/FolderRules/tree/v2.0.0).
+The [module graph](docs/architecture.md) describes the current checkout. [Browse the 2.1.0 release source](https://github.com/tobiolutimehin/Upkima/tree/v2.1.0).
 
-- **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/FolderRules/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
+- **Editing** · [Rule templates](Sources/RuleCore/RuleCatalog.swift), [editor](Sources/FolderFeatures/Editor), [rule changes and imports](Sources/Upkima/RuleCommands.swift), [conditions](Sources/RuleCore/Conditions.swift), and [rename templates](Sources/RuleCore/RenameTemplate.swift).
 - **Watching** · [File identity](Sources/MacFileSystem/FileFingerprint.swift), [snapshots](Sources/RuleCore/Snapshot.swift), and [restart checkpoints](Sources/RuleCore/WatchBaseline.swift).
 - **Persistence** · [SwiftData](Sources/LocalStore/SwiftDataStore.swift), [legacy migration](Sources/LocalStore/Store.swift), [Keychain access](Sources/LocalStore/StoreKey.swift), and [portable backups](Sources/RuleCore/Backup.swift).
-- **Interface** · [Folder views](Sources/FolderFeatures/Folder), [keyboard shortcuts](Sources/FolderRules/Commands.swift), and [command search](Sources/FolderRules/Palette.swift).
+- **Interface** · [Folder views](Sources/FolderFeatures/Folder), [keyboard shortcuts](Sources/Upkima/Commands.swift), and [command search](Sources/Upkima/Palette.swift).
 - **App Updates** · [Scheduling and update execution](Sources/AppUpdates), [discovery](Sources/MacAppUpdates), [review screen](Sources/AppUpdatesFeature) and [Homebrew integration](Sources/HomebrewUpdate).
 
 </details>
@@ -120,24 +122,27 @@ Choose **Auto-Move New Files Only** to leave existing files alone, or **Auto-Mov
 
 ## Build and test
 
-Use Xcode 16 or later. The [Swift package](Package.swift) has no third-party dependencies. Quit any running copy before launching a local build.
+Use Xcode 16 or later. Open `Upkima.xcodeproj`, select **UpkimaDebug → My Mac**, and press **Run** (⌘R). The [Swift package](Package.swift) has no third-party dependencies.
+
+You can also build and run Debug from Terminal.
 
 ```sh
-git clone https://github.com/tobiolutimehin/FolderRules.git
-cd FolderRules
+git clone https://github.com/tobiolutimehin/Upkima.git
+cd Upkima
 ./run.sh
 ```
 
-[`run.sh`](run.sh) builds, signs locally, and opens the app. Use `./run.sh --package` to create a ZIP without launching it.
+[`run.sh`](run.sh) builds and opens the purple **UpkimaDebug** app in `.build/`. Use `./run.sh --build` to assemble it without opening. Debug has its own local data and simulates Homebrew upgrades. [Build and distribution details](DISTRIBUTION.md#build-from-source)
 
-Run the tests from the repository root. The [UI suite](test-ui.sh) briefly takes focus and needs an unlocked Mac.
+Run the background checks from the repository root.
 
 ```sh
 python3 Scripts/check-architecture.py
 swift test
 Scripts/test-restart.sh
-./test-ui.sh
 ```
+
+The [Validate macOS workflow](https://github.com/tobiolutimehin/Upkima/actions/workflows/validate.yml) runs the keyboard UI suite on a GitHub-hosted Mac for pull requests and pushes to `main`. To run it for another pushed branch, select that branch in **Run workflow**. For an intentional local run, `./test-ui.sh` needs an unlocked desktop and takes keyboard focus.
 
 <details>
 <summary>10,000-file benchmarks and optional filesystem checks</summary>
@@ -160,8 +165,8 @@ The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) b
 
 </details>
 
-[Releases](https://github.com/tobiolutimehin/FolderRules/releases) · [Packaging and distribution](DISTRIBUTION.md#build-and-publish) · [Report an issue](https://github.com/tobiolutimehin/FolderRules/issues)
+[Releases](https://github.com/tobiolutimehin/Upkima/releases) · [Packaging and distribution](DISTRIBUTION.md#build-and-publish) · [Report an issue](https://github.com/tobiolutimehin/Upkima/issues)
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/FolderRules/tags).
+[GPL-3.0-or-later](LICENSE). Earlier releases retain their own source and attribution notices in the [tagged versions](https://github.com/tobiolutimehin/Upkima/tags).

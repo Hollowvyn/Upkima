@@ -3,7 +3,7 @@ import RuleApplication
 import RuleCore
 import Testing
 @testable import FolderFeatures
-@testable import FolderRules
+@testable import Upkima
 
 @MainActor
 struct AppSessionRulesTests {

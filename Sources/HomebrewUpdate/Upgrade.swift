@@ -7,9 +7,9 @@ extension HomebrewInstall {
         public var errorDescription: String? {
             switch self {
             case .changed:
-                "Homebrew couldn’t confirm this copy of Folder Rules. Open the copy it installed and try again."
+                "Homebrew couldn’t confirm this copy of Upkima. Open the copy it installed and try again."
             case .pinned:
-                "Homebrew has pinned this version of Folder Rules. It will stay installed until you unpin it."
+                "Homebrew has pinned this version of Upkima. It will stay installed until you unpin it."
             case .unavailable:
                 "Homebrew doesn’t have this release yet. Try again later."
             case .refresh:

@@ -179,7 +179,7 @@ final class AppSession {
 
     func checkpointBeforeQuit() throws {
         if pendingUpdate != nil, busy || runtime == nil || store == nil {
-            throw StorageError("Folder Rules could not verify the watcher state.")
+            throw StorageError("Upkima could not verify the watcher state.")
         }
         guard !busy else { return }
         try runtime?.checkpoint()

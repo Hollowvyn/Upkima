@@ -1,4 +1,4 @@
 interface:
-  display_name: "Folder Rules Performance"
+  display_name: "Upkima Performance"
   short_description: "Profile CPU, wakeups, and folder scans on macOS"
-  default_prompt: "Use $folder-rules-performance to find and verify a CPU saving in Folder Rules while preserving file safety."
+  default_prompt: "Use $folder-rules-performance to find and verify a CPU saving in Upkima while preserving file safety."

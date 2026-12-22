@@ -112,7 +112,7 @@ private struct AppList: View {
                 }
             } else if model.isScanning {
                 EmptyPane(symbol: "arrow.triangle.2.circlepath", title: "Checking for updates…",
-                          message: "You can close this window while Folder Rules checks your apps.") {}
+                          message: "You can close this window while Upkima checks your apps.") {}
             } else if model.lastChecked == nil || model.warning != nil {
                 EmptyPane(symbol: "arrow.triangle.2.circlepath", title: "No verified updates",
                           message: "Check now to compare your installed apps with Homebrew releases.") {
@@ -120,7 +120,7 @@ private struct AppList: View {
                 }
             } else if model.apps.isEmpty {
                 EmptyPane(symbol: "app.dashed", title: "No apps found",
-                          message: "Folder Rules checks Applications on your Mac and in your home folder.") {}
+                          message: "Upkima checks Applications on your Mac and in your home folder.") {}
             } else {
                 EmptyPane(symbol: "checkmark", title: "No Homebrew updates available",
                           message: "Check All Apps for the App Store and other updaters.") {
@@ -200,7 +200,7 @@ package struct AppUpdateSettings: View {
                     Button("Enable Notifications") { model.send(.enableNotifications) }
                 }
             }
-            Text("Folder Rules checks for new Homebrew releases while it’s running. You choose which apps to update.")
+            Text("Upkima checks for new Homebrew releases while it’s running. You choose which apps to update.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

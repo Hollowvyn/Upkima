@@ -5,13 +5,18 @@ cd "$(dirname "$0")/.."
 bundle="$1"
 mode="$2"
 info="$bundle/Contents/Info.plist"
+if [[ "${bundle##*/}" != "Folder Rules.app" ||
+      "$(plutil -extract CFBundleIdentifier raw "$info")" != local.FolderRules.app ]]; then
+    echo "An Upkima release bundle is required." >&2
+    exit 1
+fi
 version="$(plutil -extract CFBundleShortVersionString raw "$info")"
 arch="$(lipo -archs "$bundle/Contents/MacOS/FolderRules")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$arch" =~ ^(arm64|x86_64)$ ]] || {
     echo "Expected a three-part version and a single native architecture." >&2
     exit 1
 }
-name="FolderRules-$version-$arch.dmg"
+name="Upkima-$version-$arch.dmg"
 if [[ "$mode" == --stage-release ]]; then
     if [[ "$arch" != arm64 || "$(plutil -extract LSMinimumSystemVersion raw "$info")" != 14.0 ]]; then
         echo "This tap targets Apple silicon and macOS 14 or later. Review the cask before changing platforms." >&2
@@ -23,7 +28,7 @@ if [[ "$mode" == --stage-release ]]; then
     fi
 fi
 
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/FolderRulesImage.XXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/UpkimaImage.XXXXXX")"
 payload="$scratch/payload"
 mount="$scratch/verify"
 mounted=false
@@ -42,16 +47,16 @@ trap cleanup EXIT
 mkdir "$payload"
 ditto --norsrc --noextattr "$bundle" "$payload/Folder Rules.app"
 ln -s /Applications "$payload/Applications"
-cp -X Packaging/FolderRules.icns "$payload/.VolumeIcon.icns"
+cp -X Packaging/Upkima.icns "$payload/.VolumeIcon.icns"
 SetFile -a C "$payload"
 
 image="$scratch/$name"
 modern=false
 if diskutil image create from --help >/dev/null 2>&1; then
     modern=true
-    diskutil image create from --format UDZO --volumeName "Folder Rules" "$payload" "$image"
+    diskutil image create from --format UDZO --volumeName "Upkima" "$payload" "$image"
 else
-    hdiutil create -quiet -format UDZO -fs HFS+ -volname "Folder Rules" -srcfolder "$payload" "$image"
+    hdiutil create -quiet -format UDZO -fs HFS+ -volname "Upkima" -srcfolder "$payload" "$image"
 fi
 hdiutil verify -quiet "$image"
 if [[ "$modern" == true ]]; then
@@ -78,15 +83,16 @@ if [[ "$mode" != --stage-release ]]; then exit 0; fi
 
 # The tap's Git clone supplies the payload. No API token or separate download login.
 digest="$(cut -d' ' -f1 ".build/$name.sha256")"
+# Keep the legacy cask token and app artifact for existing receipts and helpers.
 cat > "$scratch/folder-rules.rb" <<RUBY
 cask "folder-rules" do
   version "$version"
   sha256 "$digest"
 
-  url "file://#{__dir__}/../Releases/FolderRules-#{version}-arm64.dmg"
-  name "Folder Rules"
+  url "file://#{__dir__}/../Releases/Upkima-#{version}-arm64.dmg"
+  name "Upkima"
   desc "Preview, automate and undo local file organization"
-  homepage "https://github.com/tobiolutimehin/FolderRules"
+  homepage "https://github.com/tobiolutimehin/Upkima"
 
   depends_on arch: :arm64
   depends_on macos: :sonoma

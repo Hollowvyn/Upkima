@@ -81,7 +81,7 @@ package struct FileCoordinator: Sendable {
         try repository.records.transaction { state in
             guard let prior = try FileIntent.read(state), prior.entry.id == entry.id,
                   prior.stagingSource != nil, !prior.reversing else {
-                throw StorageError("The pending operation changed. Reopen Folder Rules.")
+                throw StorageError("The pending operation changed. Reopen Upkima.")
             }
             state.intent = try JSONEncoder().encode(FileIntent(entry: entry, reversing: false, candidate: prior.candidate))
         }
@@ -94,11 +94,11 @@ package struct FileCoordinator: Sendable {
         let protect = !pause && !retryAutomatic && (reversing ? entry.undoneAt != nil : entry.error != nil)
         let exclusion = protect ? try? files.exclusion(folder, name: entry.source, restored: reversing) : nil
         if protect && reversing && exclusion == nil {
-            throw StorageError("Cannot verify the restored file. Reopen Folder Rules to reconcile it.")
+            throw StorageError("Cannot verify the restored file. Reopen Upkima to reconcile it.")
         }
         try repository.records.transaction { state in
             guard let prior = try FileIntent.read(state), prior.entry.id == entry.id, prior.reversing == reversing else {
-                throw StorageError("Unexpected pending operation. Reopen Folder Rules.")
+                throw StorageError("Unexpected pending operation. Reopen Upkima.")
             }
             var work = state.work ?? WorkLedger()
             let id = entry.folderID

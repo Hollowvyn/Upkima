@@ -30,11 +30,11 @@ enum Updater {
               let lock = UpdateLock(),
               NSRunningApplication.runningApplications(withBundleIdentifier: "local.FolderRules.app")
                 .allSatisfy({ $0.isTerminated || $0 == .current }) else {
-            alert("Update stopped", "Folder Rules is still running. Close any other copies and try again.")
+            alert("Update stopped", "Upkima is still running. Close any other copies and try again.")
             return
         }
         guard let install = HomebrewInstall.detect(app: app) else {
-            alert("Update stopped", "Homebrew couldn’t confirm this copy. Open Folder Rules from Applications.")
+            alert("Update stopped", "Homebrew couldn’t confirm this copy. Open Upkima from Applications.")
             return
         }
         do {
@@ -43,24 +43,24 @@ enum Updater {
         } catch {
             panel.orderOut(nil)
             guard let current = install.current, current.version == install.version || current.version == release else {
-                alert("Couldn’t verify Folder Rules", "Check Applications for Folder Rules before trying to open it again.")
+                alert("Couldn’t verify Upkima", "Check Applications for Upkima before trying to open it again.")
                 return
             }
-            alert("Homebrew reported a problem", "\(error.localizedDescription)\n\nFolder Rules \(current.version) will reopen.")
+            alert("Homebrew reported a problem", "\(error.localizedDescription)\n\nUpkima \(current.version) will reopen.")
         }
         do {
             _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
         } catch {
             panel.orderOut(nil)
             NSWorkspace.shared.activateFileViewerSelecting([app])
-            alert("Folder Rules couldn’t reopen", "Open Folder Rules in Finder. If macOS blocks the app, review the warning in System Settings → Privacy & Security.")
+            alert("Upkima couldn’t reopen", "Open Upkima in Finder. If macOS blocks the app, review the warning in System Settings → Privacy & Security.")
         }
     }
 
     private static func progressPanel() -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 352, height: 84),
                             styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Folder Rules"
+        panel.title = "Upkima"
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
         spinner.startAnimation(nil)

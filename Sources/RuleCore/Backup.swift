@@ -59,7 +59,7 @@ public struct Backup: Codable, Sendable {
         public var errorDescription: String? {
             switch self {
             case .tooLarge: "Configuration exceeds 8 MB. Choose a smaller file."
-            case .format: "Choose a version 1 or 2 JSON export from Folder Rules."
+            case .format: "Choose a version 1 or 2 JSON export from Upkima or Folder Rules."
             case .empty: "This backup has no rules to import."
             }
         }
