@@ -9,11 +9,11 @@ Use [Homebrew](#homebrew) for installation and updates, or [install with Finder]
 Upkima has its own [Homebrew tap](https://docs.brew.sh/Taps) in this public repository. You don’t need a GitHub account. If you already have a copy in Applications, [check how to switch](#switch-to-homebrew) first.
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/Hollowvyn/Upkima.git
-brew install --cask tobiolutimehin/folderrules/folder-rules
+brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
+brew install --cask hollowvyn/upkima/folder-rules
 ```
 
-Open **Folder Rules.app** in Applications. Its window and menu bar show **Upkima**. The tap and cask names are the same ones used by older installs. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/folder-rules.rb) checks the SHA-256 of the DMG in the tap’s `Releases/` directory before installing it.
+Open **Folder Rules.app** in Applications. Its window and menu bar show **Upkima**. New installations use the Hollowvyn tap and the existing cask token. The full cask name [limits trust to this cask](https://docs.brew.sh/Tap-Trust). The [cask](Casks/folder-rules.rb) checks the SHA-256 of the DMG in the tap’s `Releases/` directory before installing it.
 
 ### Switch to Homebrew
 
@@ -31,20 +31,24 @@ If Homebrew already manages your copy, [back up first](#before-you-update) and [
 
 ### Upgrading to Upkima
 
-Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or the same `brew upgrade` command below. Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
+Upkima 2.1.0 is the first release under the new name. Existing Homebrew installs can use **Update & Restart** or [switch to the Hollowvyn tap](#switch-to-the-hollowvyn-tap). Both methods keep the original bundle identifier, app and helper filenames, Application Support directory and Keychain item so the old updater can reopen the app and Upkima can read existing rules and history.
 
-For an existing Homebrew installation, `brew update` follows the GitHub redirect and keeps the tap and cask names. Some Homebrew versions require you to trust the cask again after its repository URL changes. If **Update & Restart** reports that Homebrew could not refresh, run these commands. Confirm the redirect is to `Hollowvyn/Upkima` before trusting the cask.
-
-```sh
-brew update
-brew trust --cask tobiolutimehin/folderrules/folder-rules
-```
-
-Then retry **Update & Restart**. For a manual install, quit the app and replace `Folder Rules.app` in Applications.
+For a manual install, quit the app and replace `Folder Rules.app` in Applications.
 
 If you are upgrading from 1.x, the first launch migrates the 1.x database to encrypted SwiftData. To return to 1.x, quit Upkima and restore the pre-upgrade Application Support backup with its original Keychain key before opening the earlier app. A JSON export restores rules through import. Use the full backup to recover Activity and watch state.
 
 [Update checks](GUIDE.md#update-checks) are optional. They tell you about releases and leave installation to you.
+
+### Switch to the Hollowvyn tap
+
+If Homebrew installed Upkima from the previous tap, follow the [backup and quit steps](#before-you-update), then run:
+
+```sh
+brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
+brew reinstall --cask hollowvyn/upkima/folder-rules
+```
+
+The reinstall replaces the app bundle and records the Hollowvyn tap. Reopen Upkima from Applications and check your rules and Activity.
 
 ## Update with Homebrew
 
@@ -56,16 +60,16 @@ If the button is missing, open the copy Homebrew installed. A manual copy, a mis
 
 ### Upgrading from 1.2.1 or earlier
 
-Older versions need one Terminal upgrade to get **Update & Restart**. You can also use these commands if you prefer to update manually. After [backing up and quitting the app](#before-you-update), run both commands, then reopen Upkima from Applications.
+Versions 1.2.1 and earlier need one Terminal upgrade to get **Update & Restart**. If you installed from the previous tap, follow the [steps to switch to Hollowvyn](#switch-to-the-hollowvyn-tap). To update manually from Hollowvyn, [back up and quit the app](#before-you-update), run both commands, then reopen Upkima from Applications.
 
 ```sh
 brew update
-brew upgrade --cask tobiolutimehin/folderrules/folder-rules
+brew upgrade --cask hollowvyn/upkima/folder-rules
 ```
 
 `brew update` refreshes Homebrew and its taps. The second command upgrades Upkima.
 
-To check for an available update after refreshing the tap, run `brew outdated --cask tobiolutimehin/folderrules/folder-rules`. To check the installed version, run `brew list --cask --versions folder-rules`.
+To check for an available update after refreshing the tap, run `brew outdated --cask hollowvyn/upkima/folder-rules`. To check the installed version, run `brew list --cask --versions folder-rules`.
 
 ### Does Homebrew install updates automatically?
 
@@ -76,8 +80,8 @@ By default, Homebrew refreshes package information during certain commands. [Una
 To remove the Homebrew app and this tap, quit first, then run the following. Configuration and history remain available. The [uninstall guide](GUIDE.md#uninstall) covers deleting them.
 
 ```sh
-brew uninstall --cask tobiolutimehin/folderrules/folder-rules
-brew untap tobiolutimehin/folderrules
+brew uninstall --cask hollowvyn/upkima/folder-rules
+brew untap hollowvyn/upkima
 ```
 
 ## Drag-and-drop DMG

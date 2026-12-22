@@ -15,8 +15,8 @@ If you already installed the app by dragging it into Applications, follow the [s
 Open **Terminal** and run these two commands. The first adds this project as a source of software for [Homebrew](https://brew.sh/). The second installs Upkima.
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/Hollowvyn/Upkima.git
-brew install --cask tobiolutimehin/folderrules/folder-rules
+brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
+brew install --cask hollowvyn/upkima/folder-rules
 ```
 
 When the installation finishes, open **Folder Rules.app** in Applications. The window and menu bar call it **Upkima**. [Try your first rule](#try-it-with-one-pdf) or [learn how to update](DISTRIBUTION.md#update-with-homebrew).

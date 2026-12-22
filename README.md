@@ -22,12 +22,12 @@ Install with [Homebrew](https://brew.sh/) on **Apple silicon** running **macOS 1
 **Upgrading from 1.x?** Back up your configuration and local data before first launching Upkima. First launch migrates the database to encrypted SwiftData. Returning to 1.x requires restoring the pre-upgrade backup. [Back up and update](DISTRIBUTION.md#before-you-update)
 
 ```sh
-brew tap tobiolutimehin/folderrules https://github.com/Hollowvyn/Upkima.git
-brew install --cask tobiolutimehin/folderrules/folder-rules
+brew tap hollowvyn/upkima https://github.com/Hollowvyn/Upkima.git
+brew install --cask hollowvyn/upkima/folder-rules
 open "/Applications/Folder Rules.app"
 ```
 
-Upkima was previously named Folder Rules. Existing installations upgrade in place using the same Homebrew cask and app file. [Upgrade details](DISTRIBUTION.md#upgrading-to-upkima)
+Already installed through the previous tap? [Switch your Homebrew installation to Hollowvyn](DISTRIBUTION.md#switch-to-the-hollowvyn-tap).
 
 For Homebrew updates, open **Settings → Check Now**. When a new version is available, click **Update & Restart**. Upkima reopens after the upgrade.
 

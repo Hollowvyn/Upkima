@@ -1,5 +1,5 @@
 import Foundation
-import HomebrewUpdate
+@testable import HomebrewUpdate
 import Testing
 
 struct HomebrewInstallTests {
@@ -10,6 +10,14 @@ struct HomebrewInstallTests {
         #expect(found.app == fixture.app)
         #expect(found.brew == fixture.brew)
         #expect(found.version == "1.2.0")
+        #expect(found.tap == .hollowvyn)
+    }
+
+    @Test func detectsLegacyReceiptOnlyWithItsOwnCaskPath() throws {
+        let fixture = try Fixture(tap: .legacy)
+        #expect(fixture.detect()?.tap == .legacy)
+        try fixture.writeReceipt(tap: HomebrewInstall.Tap.hollowvyn.rawValue)
+        #expect(fixture.detect() == nil)
     }
 
     @Test func rejectsManualCopyAndSymlinkedApp() throws {
@@ -89,13 +97,13 @@ final class Fixture {
     var executable: URL { app.appendingPathComponent("Contents/MacOS/FolderRules") }
     var receipt: URL { room.appendingPathComponent(".metadata/INSTALL_RECEIPT.json") }
     let intel: Bool
+    let tap: HomebrewInstall.Tap
     var repository: URL { intel ? prefix.appendingPathComponent("Homebrew") : prefix }
-    var cask: URL {
-        repository.appendingPathComponent("Library/Taps/tobiolutimehin/homebrew-folderrules/Casks/folder-rules.rb")
-    }
+    var cask: URL { repository.appendingPathComponent(tap.caskPath) }
 
-    init(intel: Bool = false) throws {
+    init(intel: Bool = false, tap: HomebrewInstall.Tap = .hollowvyn) throws {
         self.intel = intel
+        self.tap = tap
         let files = FileManager.default
         let binary = repository.appendingPathComponent("bin/brew")
         for file in [binary, brew, cask, executable, receipt] {
@@ -127,8 +135,8 @@ final class Fixture {
         try PropertyListEncoder().encode(values).write(to: info)
     }
 
-    func writeReceipt(tap: String = "tobiolutimehin/folderrules", version: String = "1.2.0", path: String? = nil) throws {
-        let source = ["tap": tap, "version": version, "path": path ?? cask.path]
+    func writeReceipt(tap: String? = nil, version: String = "1.2.0", path: String? = nil) throws {
+        let source = ["tap": tap ?? self.tap.rawValue, "version": version, "path": path ?? cask.path]
         try JSONEncoder().encode(["source": source]).write(to: receipt)
     }
 

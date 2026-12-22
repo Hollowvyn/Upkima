@@ -31,7 +31,7 @@ extension HomebrewInstall {
     /// The helper calls this only after the original process has exited.
     public func upgrade(to release: String) async throws {
         try await verifyOffer(release)
-        do { _ = try await BrewCommand.upgrade.run(brew: brew) }
+        do { _ = try await BrewCommand.upgrade(tap).run(brew: brew) }
         catch { throw Problem.upgrade }
         // Homebrew can also return success when it has nothing to do.
         guard current?.version == release else { throw Problem.upgrade }
@@ -43,7 +43,7 @@ extension HomebrewInstall {
 
     private func verifyOffer(_ release: String) async throws {
         let data: Data
-        do { data = try await BrewCommand.info.run(brew: brew) }
+        do { data = try await BrewCommand.info(tap).run(brew: brew) }
         catch { throw Problem.refresh }
         guard current == self else { throw Problem.changed }
         try validate(data, release: release)
@@ -52,7 +52,7 @@ extension HomebrewInstall {
     func validate(_ data: Data, release: String) throws {
         guard let casks = try? JSONDecoder().decode(Info.self, from: data).casks,
               casks.count == 1, let cask = casks.first,
-              cask.full_token == Self.cask, cask.installed == version,
+              cask.full_token == tap.cask, cask.installed == version,
               let target = cask.artifacts.first(where: { $0.app == [app.lastPathComponent] })?.target,
               URL(fileURLWithPath: target).resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path
         else { throw Problem.changed }

@@ -1,7 +1,20 @@
 import Foundation
 
 public struct HomebrewInstall: Sendable, Equatable {
-    public static let cask = "tobiolutimehin/folderrules/folder-rules"
+    enum Tap: String {
+        case hollowvyn = "hollowvyn/upkima"
+        // Keep upgrades available for receipts issued before the repository transfer.
+        case legacy = "tobiolutimehin/folderrules"
+
+        var cask: String { "\(rawValue)/folder-rules" }
+
+        var caskPath: String {
+            let directory = rawValue.replacingOccurrences(of: "/", with: "/homebrew-")
+            return "Library/Taps/\(directory)/Casks/folder-rules.rb"
+        }
+    }
+
+    let tap: Tap
 
     public let brew: URL
     public let app: URL
@@ -33,19 +46,19 @@ public struct HomebrewInstall: Sendable, Equatable {
             // On Intel, /usr/local/bin/brew links into /usr/local/Homebrew.
             let binary = brew.resolvingSymlinksInPath()
             let repository = binary.deletingLastPathComponent().deletingLastPathComponent()
-            let caskFile = repository.appendingPathComponent(
-                "Library/Taps/tobiolutimehin/homebrew-folderrules/Casks/folder-rules.rb"
-            )
             guard isExecutable(binary),
                   let json = try? Data(contentsOf: receipt),
                   let source = try? JSONDecoder().decode(Receipt.self, from: json).source,
-                  source.tap == "tobiolutimehin/folderrules", source.version == version,
-                  (try? caskFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let tap = Tap(rawValue: source.tap), source.version == version
+            else { continue }
+
+            let caskFile = repository.appendingPathComponent(tap.caskPath)
+            guard (try? caskFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                   URL(fileURLWithPath: source.path).resolvingSymlinksInPath().path == caskFile.resolvingSymlinksInPath().path,
                   (try? link.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true,
                   link.resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path
             else { continue }
-            return HomebrewInstall(brew: brew, app: app, version: version)
+            return HomebrewInstall(tap: tap, brew: brew, app: app, version: version)
         }
         return nil
     }

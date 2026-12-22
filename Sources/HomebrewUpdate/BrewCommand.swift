@@ -2,7 +2,9 @@ import Darwin
 import Foundation
 
 enum BrewCommand: Sendable, Equatable {
-    case refresh, info, upgrade
+    case refresh
+    case info(HomebrewInstall.Tap)
+    case upgrade(HomebrewInstall.Tap)
     case caskInfo(String)
     case caskCheck(String)
     case caskUpgrade(String, directory: String)
@@ -14,8 +16,8 @@ enum BrewCommand: Sendable, Equatable {
     private var arguments: [String] {
         switch self {
         case .refresh: ["update"]
-        case .info: ["info", "--json=v2", "--cask", HomebrewInstall.cask]
-        case .upgrade: ["upgrade", "--cask", HomebrewInstall.cask]
+        case let .info(tap): ["info", "--json=v2", "--cask", tap.cask]
+        case let .upgrade(tap): ["upgrade", "--cask", tap.cask]
         case let .caskInfo(token): ["info", "--json=v2", "--cask", "homebrew/cask/\(token)"]
         case let .caskCheck(token):
             ["outdated", "--cask", "--json=v2", "--greedy-auto-updates", "homebrew/cask/\(token)"]

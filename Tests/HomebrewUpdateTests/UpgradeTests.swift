@@ -6,19 +6,20 @@ import Testing
 struct UpgradeTests {
     private func info(_ fixture: Fixture) -> String {
         """
-        {"casks":[{"full_token":"tobiolutimehin/folderrules/folder-rules","installed":"1.2.0",
+        {"casks":[{"full_token":"\(fixture.tap.cask)","installed":"1.2.0",
         "version":"1.3.0","pinned":false,"outdated":true,"disabled":false,
         "artifacts":[{"app":["Folder Rules.app"],"target":"\(fixture.app.path)"}]}]}
         """
     }
 
-    @Test func checksExactReleaseAndTargetBeforeQuitting() throws {
-        let fixture = try Fixture()
+    @Test(arguments: [HomebrewInstall.Tap.hollowvyn, .legacy])
+    func checksExactReleaseAndTargetBeforeQuitting(tap: HomebrewInstall.Tap) throws {
+        let fixture = try Fixture(tap: tap)
         let install = try #require(fixture.detect())
         let valid = info(fixture)
         try install.validate(Data(valid.utf8), release: "1.3.0")
         for (from, to, problem) in [
-            ("folderrules/", "foreign/", HomebrewInstall.Problem.changed),
+            (fixture.tap.cask, "foreign/upkima/folder-rules", HomebrewInstall.Problem.changed),
             ("1.2.0", "1.2.1", .changed),
             (fixture.app.path, "/Applications/Folder Rules.app", .changed),
             ("\"pinned\":false", "\"pinned\":true", .pinned),
