@@ -242,7 +242,8 @@ package struct AppCleanerView: View {
     }
 
     @ViewBuilder private var applicationList: some View {
-        if model.visibleApps.isEmpty {
+        let visibleApps = model.visibleApps
+        if visibleApps.isEmpty {
             if !model.search.isEmpty {
                 EmptyPane(symbol: "magnifyingglass", title: "No matching applications", message: "Try another name or path.") {
                     Button("Clear Search") { model.search = "" }
@@ -256,11 +257,11 @@ package struct AppCleanerView: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let system = model.visibleApps.filter { $0.location == .system }
-                    let installed = model.visibleApps.filter { $0.location == .applicationRoot }
+                    let system = visibleApps.filter { $0.location == .system }
+                    let installed = visibleApps.filter { $0.location == .applicationRoot }
                     let shared = installed.filter { $0.id.hasPrefix("/Applications/") }
                     let personal = installed.filter { !$0.id.hasPrefix("/Applications/") }
-                    let other = model.visibleApps.filter { $0.location != .system && $0.location != .applicationRoot }
+                    let other = visibleApps.filter { $0.location != .system && $0.location != .applicationRoot }
                     if !shared.isEmpty { appGroup("System-wide applications", apps: shared) }
                     if !personal.isEmpty { appGroup("Personal applications", apps: personal) }
                     if !other.isEmpty { appGroup("Other selected or running copies", apps: other) }
@@ -273,18 +274,21 @@ package struct AppCleanerView: View {
                 Button("Review Selected…") {
                     if let app = model.selectedApp { send(.review(app)) }
                 }.buttonStyle(ActionStyle()).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(model.isBusy || !model.visibleApps.contains { $0.id == model.selectedPath })
+                    .disabled(model.isBusy || !visibleApps.contains { $0.id == model.selectedPath })
             }
         }
     }
 
     private func appGroup(_ title: String, apps: [InstalledApplication]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.vertical, 8)
+        Section {
             ForEach(apps) { app in
-                applicationRow(app)
-                Divider()
+                VStack(alignment: .leading, spacing: 0) {
+                    applicationRow(app)
+                    Divider()
+                }
             }
+        } header: {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.vertical, 8)
         }
     }
 

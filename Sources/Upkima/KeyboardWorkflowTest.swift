@@ -9,6 +9,7 @@ import MacFileSystem
 import RuleApplication
 import RuleCore
 import SharedUI
+import SwiftUI
 
 /// Run in a separate debug process on the macOS WindowServer. Input is delivered
 /// only to this app's own window. No global event tap or Accessibility grant.
@@ -32,6 +33,11 @@ extension AppDelegate {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
             try snapshot("welcome")
+            if ProcessInfo.processInfo.environment["TEST_CLEANER_LIST_ONLY"] == "1" {
+                try await checkLazyCleanerList()
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_HEALTH_ONLY"] == "1" {
                 guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing Health fixture") }
                 try await AppSession.prepareCleanerFixture(fixture)
@@ -67,6 +73,7 @@ extension AppDelegate {
                 try await checkDuplicates()
                 try await checkExistingApplicationArchives()
                 try await checkApplicationHealth()
+                try await checkLazyCleanerList()
                 status = 0
                 return
             }
@@ -294,10 +301,63 @@ extension AppDelegate {
             try await checkDuplicates()
             try await checkExistingApplicationArchives()
             try await checkApplicationHealth()
+            try await checkLazyCleanerList()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
         }
+    }
+
+    /// A grouped list must not resolve every app icon on its first layout.
+    /// Render actual rows in an isolated window, then search for an offscreen copy.
+    private func checkLazyCleanerList() async throws {
+        let cleaner = AppCleanerViewModel()
+        let fixture = model.directory.appendingPathComponent("LargeCleanerList")
+        let apps = (0..<120).map { index in
+            let name = String(format: "Fixture App %03d", index)
+            return InstalledApplication(url: fixture.appendingPathComponent(name + ".app"),
+                bundleID: "org.fixture.largecleaner.\(index)", name: name, version: "1.0",
+                source: .manual, isUserControlledCopy: true)
+        }
+        cleaner.replaceInventory(InstalledAppsSnapshot(applications: apps))
+        var requestedIcons = Set<URL>()
+        let host = NSHostingView(rootView: AppCleanerView(model: cleaner, icon: { url in
+            requestedIcons.insert(url)
+            return nil
+        }, send: { _ in }).background(Color.canvas))
+        host.sizingOptions = []
+        let probe = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 694, height: 594),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        probe.isReleasedWhenClosed = false
+        probe.contentView = host
+        probe.center()
+        probe.makeKeyAndOrderFront(nil)
+        defer {
+            probe.contentView = nil
+            probe.close()
+            window?.makeKeyAndOrderFront(nil)
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while requestedIcons.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(750))
+        let initialCount = requestedIcons.count
+        guard let last = apps.last, initialCount > 0, initialCount < apps.count / 2,
+              !requestedIcons.contains(last.url), cleaner.visibleApps.count == apps.count else {
+            throw TestFailure(message: "Cleaner rendered \(initialCount) of \(apps.count) applications in the first viewport; offscreen rows must remain lazy.")
+        }
+        try snapshot("cleaner-lazy-first-viewport", target: probe)
+        cleaner.search = last.name
+        let searchDeadline = ContinuousClock.now + .seconds(5)
+        while !requestedIcons.contains(last.url) && ContinuousClock.now < searchDeadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard cleaner.visibleApps.map(\.id) == [last.id], requestedIcons.contains(last.url) else {
+            throw TestFailure(message: "An offscreen application did not render when reached through search.")
+        }
+        try snapshot("cleaner-lazy-filtered-row", target: probe)
+        print("PASS · App Cleaner grouped list → \(initialCount) of \(apps.count) icon providers initially → offscreen app renders through search")
     }
 
     private func checkAppUpdates() async throws {
