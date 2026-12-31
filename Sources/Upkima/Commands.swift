@@ -87,6 +87,7 @@ extension AppSession {
             Command("App Cleaner", "sparkles.rectangle.stack") { self.showAppCleaner() },
             Command("Widgets & Plug-ins", "puzzlepiece.extension") { self.showAppComponents() },
             Command("Duplicates", "square.on.square") { self.showDuplicates() },
+            Command("App Health", "stethoscope") { self.showAppHealth() },
             Command("Settings", "gearshape", "⌘,") { self.showSettings() },
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
@@ -168,6 +169,7 @@ extension AppSession {
             else if appCleaner.mode == .components { refreshComponents() }
             else if appCleaner.mode == .duplicates { refreshDuplicates() }
             else if appCleaner.mode == .backups { refreshBackups() }
+            else if appCleaner.mode == .health { refreshHealth() }
             else { refreshAppCleaner() }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
@@ -182,7 +184,7 @@ extension AppSession {
                     }
                 } else if appCleaner.mode == .duplicates {
                     if appCleaner.review?.intent == .duplicate && appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
-                } else if appCleaner.mode == .backups {
+                } else if appCleaner.mode == .backups || appCleaner.mode == .health {
                     return false
                 } else if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil && appCleaner.review?.intent != .duplicate) ||
                     (appCleaner.mode == .leftovers && appCleaner.smartDeleteReview != nil)) {

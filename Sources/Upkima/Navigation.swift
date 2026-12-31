@@ -91,7 +91,7 @@ extension AppSession {
     }
 
     func showAppUpdates() {
-        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil
+        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil || appCleaner.healthReview != nil
         guard !router.pendingAppUpdates else { return }
         router.updates()
         notice = nil
@@ -104,6 +104,8 @@ extension AppSession {
         notice = nil
         if appCleaner.mode == .backups {
             if enteringCleaner { refreshBackups() }
+        } else if appCleaner.mode == .health {
+            if enteringCleaner && appCleaner.healthScan == nil { refreshHealth() }
         } else if !appCleaner.hasScanned || (enteringCleaner && appCleaner.review == nil) {
             refreshAppCleaner()
         }

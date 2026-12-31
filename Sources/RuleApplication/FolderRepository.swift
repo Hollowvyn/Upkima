@@ -72,6 +72,37 @@ struct WatchCapacityExceeded: LocalizedError {
     var errorDescription: String? { "Too many pending files. Review this folder in Preview." }
 }
 
+/// The folder repository does not interpret application-management
+/// receipts. It needs only their authenticated pending markers when a
+/// settings change would alter a live application's protection authority.
+private struct ApplicationMutationHeader: Decodable {
+    private struct Pending: Decodable {
+        private enum CodingKeys: String, CodingKey { case id }
+        init(from decoder: any Decoder) throws {
+            _ = try decoder.container(keyedBy: CodingKeys.self)
+        }
+    }
+
+    private struct Catalog: Decodable { let pending: Pending? }
+    private let version: Int
+    private let pending: Pending?
+    private let backups: Catalog?
+    private let health: Catalog?
+
+    static func isPending(_ data: Data?) throws -> Bool {
+        guard let data else { return false }
+        do {
+            let header = try JSONDecoder().decode(Self.self, from: data)
+            guard (1...3).contains(header.version) else {
+                throw StorageError("The application operation record could not be verified.")
+            }
+            return header.pending != nil || header.backups?.pending != nil || header.health?.pending != nil
+        } catch {
+            throw StorageError("Review the application operation record before changing protected directories.")
+        }
+    }
+}
+
 package struct FolderRepository: Sendable {
     package let records: any RecordStore
     package init(_ records: any RecordStore) { self.records = records }
@@ -96,6 +127,12 @@ package struct FolderRepository: Sendable {
             }
             guard next.effectiveProtectedDirectoryPaths == previous.effectiveProtectedDirectoryPaths || state.intent == nil else {
                 throw StorageError("Wait for the current file operation before changing protected directories.")
+            }
+            if next.protectedDirectoryPaths != previous.protectedDirectoryPaths ||
+                next.applicationBackupLocations != previous.applicationBackupLocations {
+                guard try !ApplicationMutationHeader.isPending(state.applicationManagement) else {
+                    throw StorageError("Review the interrupted application operation before changing protected directories.")
+                }
             }
             guard next.folders != previous.folders else {
                 state.configuration = next

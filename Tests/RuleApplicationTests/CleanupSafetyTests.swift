@@ -165,6 +165,32 @@ import Testing
         #expect(preview.plans.isEmpty)
     }
 
+    @Test func pendingHealthRecoveryBlocksProtectionChangesButNotUnrelatedSettings() throws {
+        let fixture = try Fixture()
+        let store = try Store(directory: fixture.root.appending(component: "HealthProtectionStore"), testing: true)
+        let repository = FolderRepository(store)
+        var config = Configuration()
+        config.folders = [fixture.folder]
+        try repository.commit(config, replacing: Configuration())
+        // The application-management actor owns its encrypted payload. The
+        // folder repository reads only these authenticated pending markers.
+        let pending = Data("{\"version\":3,\"health\":{\"pending\":{\"plan\":{}}}}".utf8)
+        try store.saveApplicationManagement(pending, replacing: nil)
+        var protected = config
+        protected.protectedDirectoryPaths = [fixture.inbox.path]
+        #expect(throws: StorageError.self) { try repository.commit(protected, replacing: config) }
+
+        var unrelated = config
+        unrelated.checkUpdates = true
+        try repository.commit(unrelated, replacing: config)
+        #expect(try repository.load() == unrelated)
+        let finished = Data("{\"version\":3,\"health\":{\"pending\":null}}".utf8)
+        try store.saveApplicationManagement(finished, replacing: pending)
+        protected.checkUpdates = true
+        try repository.commit(protected, replacing: unrelated)
+        #expect(try repository.load() == protected)
+    }
+
     // Opt in only. Use a single unique, disposable file and return it with
     // the normal undo path. Never list, purge or retry anything in Trash.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_SYSTEM_TRASH"] == "1"))

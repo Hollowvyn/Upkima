@@ -16,6 +16,25 @@ struct AppCleanerViewModelTests {
         #expect(model.mode == .applications)
     }
 
+    @Test func changingHealthAccessClearsDiagnosticSelectionsAndKeepsHealthIndependent() throws {
+        let fixture = try CleanerFixture()
+        let model = AppCleanerViewModel()
+        model.selectHealthTarget(fixture.app)
+        model.replaceHealthScan(ApplicationHealthScan(application: fixture.app))
+        model.selectHealthTrashItems([fixture.app.url])
+        model.ignoreHealthFinding("fixture-finding")
+        #expect(model.mode == .health)
+        #expect(model.healthScan != nil)
+        #expect(model.ignoredHealthFindings == ["fixture-finding"])
+        model.replaceHealthScope(ApplicationHealthScope())
+        #expect(model.healthTarget?.id == fixture.app.id)
+        #expect(model.healthScan == nil)
+        #expect(model.selectedHealthTrashItems.isEmpty)
+        #expect(model.ignoredHealthFindings.isEmpty)
+        #expect(model.availableModes.contains(.health))
+        #expect(!model.availableModes.contains(.backups))
+    }
+
     @Test func duplicateReviewNeverInheritsPreviouslySelectedApplicationBundle() throws {
         let fixture = try CleanerFixture()
         let model = AppCleanerViewModel()

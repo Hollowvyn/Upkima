@@ -208,6 +208,14 @@ Open **App Cleaner → Duplicates** to compare exact application copies. Groups 
 
 For a verified eligible duplicate, choose **Review Removal…**, explicitly select the exact installed copy to retain, then independently select the removal target and confirm. Recommendations use running state and verified installation evidence. Associated support files and preferences stay protected. The selected eligible duplicate bundle moves to Trash, with the retained copy rechecked before the move and the result recorded in Cleaner Activity.
 
+### App Health
+
+Open **App Cleaner → App Health** and select the application to inspect. Choose **Choose Library…** and **Approve Trash…** for separate session approval of relevant locations. Health checks the selected application's installation, known paths, targeted open files and relevant Activity. The approvals can be revoked at any time.
+
+Typical bundle-identifier paths may be absent during normal use. Findings explain the evidence and uncertainty, including active files in Trash. Review the affected files before emptying Trash.
+
+Eligible findings offer **Preview Recovery…**. Confirm the exact original location, save your work and close the affected application and helpers, or use **Quit & Review Again…** when offered. Upkima rechecks ownership, access, open files and the vacant destination before restoring a complete support directory or exact preferences file. Conflicting existing files and ambiguous ownership remain protected. Health recovery results appear in Cleaner Activity.
+
 ### Existing application archives
 
 If you created a verified application archive with Upkima 2.7.0, **App Cleaner → Archives** provides access to the saved archive and manifest. The section appears when an existing archive or interrupted archive operation is recorded. Choose **Verify**, **Preview Restore…**, **Show in Finder**, or **Remove…** to review the exact existing archive. The archive is preserved until you independently confirm its removal to Trash.

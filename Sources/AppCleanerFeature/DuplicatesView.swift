@@ -127,6 +127,7 @@ struct DuplicatesView: View {
             }
         }.padding(.vertical, 8).contentShape(.rect).contextMenu {
             Button("Show in Finder") { send(.reveal(app.url)) }
+            Button("Inspect Application Health…") { send(.inspectHealth(app)) }.disabled(model.isBusy)
             Button("Estimate Bundle Size") { send(.estimateDuplicateSize(app)) }.disabled(model.isBusy || !canEstimate(app))
             Button("Review Duplicate Removal…") { send(.chooseDuplicateRetention(groupID: group.id, targetID: copy.application.id)) }
                 .disabled(!canReview || model.isBusy)

@@ -229,8 +229,9 @@ package struct ApplicationManagementRecord: Codable, Equatable, Sendable {
     package fileprivate(set) var history: [ApplicationCleanupActivity] = []
     package fileprivate(set) var preferences = ApplicationCleanerPreferences()
     package fileprivate(set) var backups: ApplicationBackupCatalog?
+    package fileprivate(set) var health: ApplicationHealthCatalog?
 
-    package var hasPendingOperation: Bool { pending != nil || backups?.pending != nil }
+    package var hasPendingOperation: Bool { pending != nil || backups?.pending != nil || health?.pending != nil }
 
     package init() {}
 }
@@ -282,10 +283,72 @@ package actor ApplicationCleanupJournal {
             guard (record.backups ?? ApplicationBackupCatalog()) == expected else {
                 throw ApplicationBackupError.changed
             }
-            guard next.pending == nil || record.pending == nil else { throw ApplicationBackupError.busy }
+            guard next.pending == nil || (record.pending == nil && record.health?.pending == nil) else {
+                throw ApplicationBackupError.busy
+            }
             guard next.isValid else { throw ApplicationBackupError.invalidRecord }
             record.backups = next
-            record.version = 2
+            record.version = max(record.version, 2)
+        }
+    }
+
+    func healthCatalog() throws -> ApplicationHealthCatalog {
+        try load().record.health ?? ApplicationHealthCatalog()
+    }
+
+    /// The Health catalog is a distinct durable operation record. Retain the
+    /// original Cleaner receipt when it establishes the original location,
+    /// and mark that exact item restored in the same committed record.
+    func saveHealthCatalog(_ next: ApplicationHealthCatalog, replacing expected: ApplicationHealthCatalog,
+                           restored: ApplicationHealthRecoveryReceipt? = nil) throws {
+        try change { record in
+            guard (record.health ?? ApplicationHealthCatalog()) == expected else {
+                throw ApplicationHealthRecoveryError.changed
+            }
+            guard next.pending == nil || (record.pending == nil && record.backups?.pending == nil) else {
+                throw ApplicationHealthRecoveryError.busy
+            }
+            guard next.isValid else { throw ApplicationHealthRecoveryError.invalidRecord }
+            if let pending = next.pending, expected.pending == nil {
+                try Self.verifyHealthReceiptEvidence(pending.plan, in: record)
+            }
+            if let restored {
+                guard let pending = expected.pending, restored.matches(pending.plan), next.pending == nil,
+                      next.history.contains(where: { $0.id == pending.id && $0.receipt == restored && $0.outcome == .restored }) else {
+                    throw ApplicationHealthRecoveryError.changed
+                }
+                if case .applicationActivity(let activityID, let candidateID, let receipt) = pending.plan.evidence,
+                   let activity = record.history.firstIndex(where: { $0.id == activityID }),
+                   let item = record.history[activity].items.firstIndex(where: {
+                       $0.id == candidateID && $0.canRestore && $0.receipt == receipt
+                   }) {
+                    record.history[activity].items[item].status = .restored
+                    record.history[activity].items[item].restoredIdentity = restored.restoredIdentity
+                }
+            }
+            record.health = next
+            record.version = 3
+        }
+    }
+
+    func verifyHealthIntent(_ plan: ApplicationHealthRecoveryPlan) throws {
+        let record = try record()
+        guard let pending = record.health?.pending, pending.plan == plan,
+              pending.confirmedOriginalLocation, pending.phase == .prepared,
+              record.pending == nil, record.backups?.pending == nil else {
+            throw ApplicationHealthRecoveryError.changed
+        }
+        try Self.verifyHealthReceiptEvidence(plan, in: record)
+    }
+
+    private static func verifyHealthReceiptEvidence(_ plan: ApplicationHealthRecoveryPlan,
+                                                     in record: ApplicationManagementRecord) throws {
+        if case .applicationActivity(let activityID, let candidateID, let receipt) = plan.evidence {
+            guard let activity = record.history.first(where: { $0.id == activityID }),
+                  activity.target.bundleID.caseInsensitiveCompare(plan.target.bundleID) == .orderedSame,
+                  activity.items.contains(where: { $0.id == candidateID && $0.canRestore && $0.receipt == receipt }) else {
+                throw ApplicationHealthRecoveryError.changed
+            }
         }
     }
 
@@ -724,9 +787,12 @@ package actor ApplicationCleanupJournal {
         let record: ApplicationManagementRecord
         do { record = try JSONDecoder().decode(ApplicationManagementRecord.self, from: data) }
         catch { throw ApplicationCleanupJournalError.invalidRecord }
-        guard (record.version == 1 && record.backups == nil || record.version == 2 && record.backups != nil),
-              record.backups?.isValid ?? true,
-              record.pending == nil || record.backups?.pending == nil,
+        let validVersion = (record.version == 1 && record.backups == nil && record.health == nil) ||
+            (record.version == 2 && record.backups != nil && record.health == nil) ||
+            (record.version == 3 && record.health != nil)
+        let pendingCount = [record.pending != nil, record.backups?.pending != nil, record.health?.pending != nil].filter { $0 }.count
+        guard validVersion, record.backups?.isValid ?? true, record.health?.isValid ?? true,
+              pendingCount <= 1,
               record.history.count <= Self.historyLimit,
               record.history.allSatisfy(Self.validArchivedActivity),
               record.pending?.finishedAt == nil,

@@ -27,6 +27,9 @@ final class AppSession {
     let appUpdates: AppUpdatesViewModel
     let appCleaner = AppCleanerViewModel()
     let cleanerFixtureRoot: URL?
+    #if DEBUG
+    let healthFixtureProcesses: HealthFixtureProcesses?
+    #endif
     // Payloads live only in the window session. A presentation identity
     // distinguishes two successive edits of the same rule.
     var presentedSheet: (id: UUID, value: Sheet)?
@@ -57,6 +60,7 @@ final class AppSession {
     @ObservationIgnored var cleanerService: ApplicationCleanerService?
     @ObservationIgnored var backupService: ApplicationBackupService?
     @ObservationIgnored var backupJournal: ApplicationBackupJournal?
+    @ObservationIgnored var healthService: ApplicationHealthService?
     @ObservationIgnored var cleanerTask: Task<Void, Never>?
     @ObservationIgnored var cleanerManagedReview: ApplicationCleanerManagedReview?
     @ObservationIgnored var store: Store?
@@ -70,8 +74,17 @@ final class AppSession {
         self.testing = testing
         let fixture = testing || AppBuild.isDebug ? directory.appending(component: "CleanerFixture") : nil
         cleanerFixtureRoot = fixture
+        let fixtureRunning: InstalledAppsService.RunningApplications
+        #if DEBUG
+        let testProcesses = testing ? HealthFixtureProcesses() : nil
+        healthFixtureProcesses = testProcesses
+        if let testProcesses { fixtureRunning = { await testProcesses.current() } }
+        else { fixtureRunning = { [] } }
+        #else
+        fixtureRunning = { [] }
+        #endif
         let inventory = fixture.map {
-            InstalledAppsService(roots: [$0.appending(component: "Applications")], supportHome: $0.appending(component: "Home"),
+            InstalledAppsService(roots: [$0.appending(component: "Applications")], supportHome: $0.appending(component: "Home"), runningApplications: fixtureRunning,
                                  componentReceiptCheck: { _ in .unclaimed },
                                  duplicateVolumeProbe: { app in DuplicateVolumeEvidence(kind: .internalVolume, readOnly: false, device: app.identity?.device) })
         } ?? InstalledAppsService()
@@ -95,7 +108,7 @@ final class AppSession {
     var busy: Bool { work != nil || failure != nil }
     var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling && !appCleaner.isMutating && !appCleaner.hasPendingApplicationOperation }
     var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling && !appCleaner.isMutating }
-    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil }
+    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil || appCleaner.healthReview != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
     var history: [Activity] {
@@ -224,6 +237,7 @@ final class AppSession {
         cancelDuplicateSize()
         cleanerTask?.cancel()
         appCleaner.dismissBackupReview()
+        appCleaner.dismissHealthReview()
         appUpdateRuntime.detachStorage()
         repository = nil
         rules = nil

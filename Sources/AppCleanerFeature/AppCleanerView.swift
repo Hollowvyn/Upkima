@@ -17,6 +17,10 @@ package enum AppCleanerAction {
     case refreshBackups, reviewBackupRestore(UUID), reviewBackupRemoval(UUID)
     case verifyBackup(UUID), confirmBackupReview(UUID), cancelBackupReview
     case recoverBackup, closeUnresolvedBackup(UUID)
+    case inspectHealth(InstalledApplication), changeHealthApplication, refreshHealth
+    case chooseHealthLibrary, revokeHealthLibrary, chooseHealthTrash, revokeHealthTrash(URL), chooseHealthItems, clearHealthItems
+    case ignoreHealthFinding(String), reviewHealthRecovery(ApplicationHealthRecoveryCandidate), quitAndReviewHealth(UUID)
+    case confirmHealthRecovery(UUID, Bool), cancelHealthReview, recoverHealth, closeUnresolvedHealth(UUID)
     case cancelReview, skipDropped(String), prepareRemoval, confirmRemoval(AppCleanerConfirmation), cancelConfirmation, stopOperation
     case restore(UUID, String), checkRecovery, archiveUnresolved(UUID), showSettings
 }
@@ -41,7 +45,7 @@ package struct AppCleanerView: View {
             header
             tabs
             Divider()
-            if let warning = model.warning, model.mode != .components && model.mode != .duplicates && model.mode != .backups {
+            if let warning = model.warning, model.mode != .components && model.mode != .duplicates && model.mode != .backups && model.mode != .health {
                 Banner(notice: Notice(text: warning, error: true))
             }
             if let message = model.message {
@@ -74,6 +78,14 @@ package struct AppCleanerView: View {
                     Button("View Archives") { model.mode = .backups }
                 }
             }
+            if model.healthCatalog?.pending != nil {
+                Banner(notice: Notice(text: "An application data recovery needs review. Its exact recorded paths are available in App Health.", error: true))
+                HStack {
+                    Button("Check Recovery") { send(.recoverHealth) }.disabled(model.isBusy)
+                    Spacer()
+                    Button("View App Health") { model.mode = .health }
+                }
+            }
             switch model.mode {
             case .applications:
                 if let review = model.review, model.smartDeleteReview == nil, review.intent != .duplicate {
@@ -98,6 +110,7 @@ package struct AppCleanerView: View {
                     DuplicatesView(model: model, icon: icon, send: send)
                 }
             case .backups: ApplicationBackupsView(model: model, send: send)
+            case .health: ApplicationHealthView(model: model, icon: icon, send: send)
             case .activity: CleanerActivityView(model: model, send: send)
             }
             if model.isBusy {
@@ -106,7 +119,7 @@ package struct AppCleanerView: View {
                     Text(model.progress ?? "Checking application information…").font(.callout)
                     Spacer()
                     if model.work == .removing { Button("Stop After Current") { send(.stopOperation) } }
-                    if model.isArchiveWorkCancellable { Button("Cancel") { send(.stopOperation) } }
+                    if model.isArchiveWorkCancellable || model.isHealthWorkCancellable { Button("Cancel") { send(.stopOperation) } }
                 }
             }
         }.padding(.horizontal, 28).padding(.top, 42).padding(.bottom, 18)
@@ -115,6 +128,9 @@ package struct AppCleanerView: View {
             }
             .sheet(item: Binding(get: { model.backupReview }, set: { if $0 == nil { send(.cancelBackupReview) } })) { review in
                 ApplicationBackupReviewView(model: model, review: review, send: send)
+            }
+            .sheet(item: Binding(get: { model.healthReview }, set: { if $0 == nil { send(.cancelHealthReview) } })) { review in
+                ApplicationHealthRecoveryView(model: model, review: review, send: send)
             }
     }
 
@@ -136,7 +152,10 @@ package struct AppCleanerView: View {
             } else if model.mode == .duplicates {
                 Button("Scan Again") { send(.refreshDuplicates) }.disabled(model.isBusy).help("Scan exact installed copies (⌘R)")
             } else if model.mode == .backups {
-                Button("Refresh History") { send(.refreshBackups) }.disabled(model.isBusy).help("Reload local backup history (⌘R)")
+                Button("Refresh History") { send(.refreshBackups) }.disabled(model.isBusy).help("Reload local archive history (⌘R)")
+            } else if model.mode == .health {
+                Button(model.healthTarget == nil ? "Scan Applications" : "Scan Again") { send(.refreshHealth) }
+                    .disabled(model.isBusy).help("Run local application diagnostics (⌘R)")
             } else {
                 Button("Scan Again") { send(.refresh) }.disabled(model.isBusy).help("Scan installed applications (⌘R)")
             }
@@ -147,6 +166,7 @@ package struct AppCleanerView: View {
         switch model.mode {
         case .components: model.hasScannedComponents ? "\(model.components.count) components found" : "Review widgets and plug-ins on this Mac"
         case .backups: "Existing application archives"
+        case .health: "Targeted local diagnostics and recovery"
         case .duplicates: model.hasScannedDuplicates ? "\(model.duplicateGroups.count) groups found" : "Compare installed and historical application copies"
         default: model.hasScanned ? "\(model.apps.count) copies found · Local inventory" : "Review apps and related files on this Mac"
         }
@@ -218,6 +238,7 @@ package struct AppCleanerView: View {
         if mode == .components, model.componentReview == nil, !model.isBusy { send(.refreshComponents) }
         if mode == .duplicates, model.review?.intent != .duplicate, !model.isBusy { send(.refreshDuplicates) }
         if mode == .backups, !model.isBusy { send(.refreshBackups) }
+        if mode == .health, model.healthScan == nil, !model.isBusy { send(.refreshHealth) }
     }
 
     @ViewBuilder private var applicationList: some View {
@@ -295,6 +316,7 @@ package struct AppCleanerView: View {
             .accessibilityLabel("\(app.name), \(app.version), \(app.id)")
             .contextMenu {
                 Button("Review Removal…") { send(.review(app)) }.disabled(model.isBusy)
+                Button("Inspect Application Health…") { send(.inspectHealth(app)) }.disabled(model.isBusy)
                 Button("Show in Finder") { send(.reveal(app.url)) }
                 Button(model.isPersonallyProtected(app) ? "Remove Personal Protection" : "Protect Application") {
                     send(.setProtection(app, !model.isPersonallyProtected(app)))
@@ -527,11 +549,12 @@ private struct CleanerActivityView: View {
         if let next = model.selectedApp, model.droppedPaths.contains(next.id), !model.isBusy {
             HStack { Spacer(); Button("Review Next Dropped App…") { send(.review(next)) } }
         }
-        if model.history.isEmpty && model.pending == nil && model.backupCatalog?.history.isEmpty != false && model.backupCatalog?.pending == nil {
+        if model.history.isEmpty && model.pending == nil && model.backupCatalog?.history.isEmpty != false && model.backupCatalog?.pending == nil && model.healthCatalog?.history.isEmpty != false && model.healthCatalog?.pending == nil {
             EmptyPane(symbol: "clock", title: "No application activity", message: "Reviewed application operations and recovery results appear here.") {}
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 15) {
+                    HealthActivityRows(model: model, send: send)
                     BackupActivityRows(model: model, send: send)
                     ForEach(([model.pending].compactMap { $0 } + model.history), id: \.id) { operation in
                         VStack(alignment: .leading, spacing: 8) {

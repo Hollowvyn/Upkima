@@ -282,6 +282,32 @@ package enum ApplicationDataProtection {
         Set(snapshot.runningApplications.filter { isRelatedProcess($0, to: target) }.map(\.processID))
     }
 
+    package static func relatedCopies(for target: InstalledApplication, in snapshot: InstalledAppsSnapshot) -> [InstalledApplication] {
+        snapshot.applications.filter {
+            !$0.matchesReviewedCopy(target) && mayShareData(target, $0)
+        }.sorted { $0.url.path < $1.url.path }
+    }
+
+    /// A positive Health ownership observation requires the main process of
+    /// the exact selected bundle, not a helper, sibling or ID-only match.
+    package static func directProcessIDs(for target: InstalledApplication, in snapshot: InstalledAppsSnapshot) -> Set<Int32> {
+        directProcessIDs(for: target, in: snapshot.runningApplications)
+    }
+
+    package static func directProcessIDs(for target: InstalledApplication, in running: [RunningApplicationFact]) -> Set<Int32> {
+        guard let bundle = ApplicationDataIdentity.physicalComponents(of: target.url),
+              let executableURL = target.executableURL,
+              let executable = ApplicationDataIdentity.physicalComponents(of: executableURL) else { return [] }
+        return Set(running.compactMap { fact in
+            guard fact.processID > 0, let bundleID = fact.bundleID,
+                  bundleID.caseInsensitiveCompare(target.bundleID) == .orderedSame,
+                  let url = fact.url, ApplicationDataIdentity.physicalComponents(of: url) == bundle else { return nil }
+            if let runningExecutable = fact.executableURL,
+               ApplicationDataIdentity.physicalComponents(of: runningExecutable) != executable { return nil }
+            return fact.processID
+        })
+    }
+
     private struct Context {
         let target: InstalledApplication
         let snapshot: InstalledAppsSnapshot
@@ -306,9 +332,7 @@ package enum ApplicationDataProtection {
             self.openPaths = openPaths
             self.userProtectedDirectories = userProtectedDirectories
             let current = snapshot.applications.first { target.matchesReviewedCopy($0) }
-            related = snapshot.applications.filter {
-                !$0.matchesReviewedCopy(target) && ApplicationDataProtection.mayShareData(target, $0)
-            }.sorted { $0.url.path < $1.url.path }
+            related = ApplicationDataProtection.relatedCopies(for: target, in: snapshot)
             targetRunning = current?.running == true || snapshot.runningApplications.contains {
                 ApplicationDataProtection.isRunningCopy($0, of: target)
             }

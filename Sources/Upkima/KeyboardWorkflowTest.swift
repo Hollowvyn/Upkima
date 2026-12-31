@@ -32,6 +32,13 @@ extension AppDelegate {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
             try snapshot("welcome")
+            if ProcessInfo.processInfo.environment["TEST_HEALTH_ONLY"] == "1" {
+                guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing Health fixture") }
+                try await AppSession.prepareCleanerFixture(fixture)
+                try await checkApplicationHealth()
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_ARCHIVES_ONLY"] == "1" {
                 guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing backup fixture") }
                 try await AppSession.prepareCleanerFixture(fixture)
@@ -59,6 +66,7 @@ extension AppDelegate {
                 try await checkComponents()
                 try await checkDuplicates()
                 try await checkExistingApplicationArchives()
+                try await checkApplicationHealth()
                 status = 0
                 return
             }
@@ -285,6 +293,7 @@ extension AppDelegate {
             try await checkComponents()
             try await checkDuplicates()
             try await checkExistingApplicationArchives()
+            try await checkApplicationHealth()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -1010,6 +1019,180 @@ extension AppDelegate {
         }
         try snapshot("existing-archive-activity")
         print("PASS · fresh Cleaner hides Archives → legacy record restores Archives → verify → occupied restore blocked → exact restore preserves metadata and personal data → reviewed removal hides empty section")
+    }
+
+    private func checkApplicationHealth() async throws {
+        let cleaner = model.appCleaner
+        let files = FileManager.default
+        guard let fixture = model.cleanerFixtureRoot, let processes = model.healthFixtureProcesses else {
+            throw TestFailure(message: "Missing isolated Health process fixture")
+        }
+        defer { processes.stop() }
+        let bundleID = "org.healthfixture.probe"
+        let app = fixture.appending(path: "Applications/Health Probe.app")
+        let info = app.appending(path: "Contents/Info.plist")
+        let executable = app.appending(path: "Contents/MacOS/sqlite3")
+        try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.copyItem(at: URL(fileURLWithPath: "/usr/bin/sqlite3"), to: executable)
+        try PropertyListEncoder().encode(["CFBundleIdentifier": bundleID, "CFBundleName": "Health Probe",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "CFBundleExecutable": "sqlite3"])
+            .write(to: info)
+        let library = fixture.appending(path: "Home/Library")
+        let support = library.appending(path: "Application Support/" + bundleID)
+        try files.createDirectory(at: support, withIntermediateDirectories: true)
+        let database = support.appending(component: "History.db")
+        let fact = try processes.start(app: app, executable: executable, database: database, bundleID: bundleID)
+        let deadline = ContinuousClock.now + .seconds(12)
+        var openDatabase = false
+        while ContinuousClock.now < deadline && !openDatabase {
+            if files.fileExists(atPath: database.path) {
+                let evidence = try await ApplicationOpenFileInspector.inspect(processIDs: [fact.processID], authorizedRoots: [support])
+                openDatabase = evidence.paths.contains { SmartDeleteTrashRoot.sameLocation($0, database) }
+            }
+            if !openDatabase { try await Task.sleep(for: .milliseconds(150)) }
+        }
+        guard openDatabase, files.fileExists(atPath: database.path + "-wal"), files.fileExists(atPath: database.path + "-shm") else {
+            throw TestFailure(message: "The synthetic SQLite process did not hold a real database and its WAL/SHM files open")
+        }
+        let trash = fixture.appending(component: ".Trash")
+        let trashed = trash.appending(component: bundleID)
+        try files.moveItem(at: support, to: trashed)
+        let trashedDatabase = trashed.appending(component: "History.db")
+        let historical = trash.appending(path: "Unrelated History/" + bundleID)
+        try files.createDirectory(at: historical, withIntermediateDirectories: true)
+        let unrelated = historical.appending(component: "History.db")
+        let unrelatedBytes = Data("Unrelated historical fixture".utf8)
+        try unrelatedBytes.write(to: unrelated)
+        try await searchAndRun([("a", 0), ("p", 35), ("p", 35), (" ", 49), ("h", 4), ("e", 14), ("a", 0), ("l", 37), ("t", 17), ("h", 4)])
+        try await waitForCleaner("Health application inventory") { !cleaner.isBusy && cleaner.apps.contains { $0.bundleID == bundleID && $0.running } }
+        guard let target = cleaner.apps.first(where: { $0.bundleID == bundleID }) else { throw TestFailure(message: "Running Health fixture is missing") }
+        model.sendCleanerAction(.inspectHealth(target))
+        try await waitForCleaner("initial scoped Health scan") { !cleaner.isBusy && cleaner.healthScan != nil }
+        guard let unapproved = cleaner.healthScan, unapproved.scope.library == nil, unapproved.scope.trashRoots.isEmpty,
+              unapproved.recoveryCandidates.isEmpty,
+              !unapproved.findings.contains(where: { $0.kind == .activeTrashDatabase || $0.kind == .activeTrashData }) else {
+            throw TestFailure(message: "App Health observed Trash activity without session approval")
+        }
+        try snapshot("health-unapproved")
+        model.approveHealthLibrary(library)
+        try await waitForCleaner("explicit Health Library approval") { !cleaner.isBusy && cleaner.healthScan?.scope.library != nil }
+        model.approveHealthTrash([trash])
+        try await waitForCleaner("active database in approved Trash") {
+            !cleaner.isBusy && cleaner.healthScan?.findings.contains { $0.kind == .activeTrashDatabase || $0.kind == .activeTrashData } == true
+        }
+        try snapshot("health-active-database")
+        guard let scan = cleaner.healthScan, scan.recoveryCandidates.count == 1,
+              let candidate = scan.recoveryCandidates.first,
+              SmartDeleteTrashRoot.sameLocation(candidate.sourceURL, trashed),
+              SmartDeleteTrashRoot.sameLocation(candidate.destinationURL, support),
+              candidate.openedPaths.contains(where: { path in
+                  [trashedDatabase, URL(fileURLWithPath: trashedDatabase.path + "-wal"), URL(fileURLWithPath: trashedDatabase.path + "-shm")]
+                      .contains { SmartDeleteTrashRoot.sameLocation($0, path) }
+              }),
+              !cleaner.preferences.smartDeleteEnabled else {
+            let scan = cleaner.healthScan
+            let direct = try await ApplicationOpenFileInspector.inspect(processIDs: [fact.processID], authorizedRoots: [trash])
+            print("Health fixture scan complete: " + String(describing: scan?.complete) + "; candidate count: " + String(scan?.recoveryCandidates.count ?? 0))
+            for finding in scan?.findings ?? [] { print("Health fixture finding: " + finding.kind.rawValue + " · " + finding.explanation + " · " + finding.evidence.joined(separator: ", ")) }
+            for candidate in scan?.recoveryCandidates ?? [] { print("Candidate: " + candidate.sourceURL.path + " → " + candidate.destinationURL.path + " · " + candidate.openedPaths.map(\.path).joined(separator: ", ")) }
+            print("Direct fixture lsof status: " + String(describing: direct.status) + " · paths: " + direct.paths.map(\.path).sorted().joined(separator: ", "))
+            throw TestFailure(message: "Health did not identify only the actively used, exact missing application data destination")
+        }
+        try await checkHealthRecovery(candidate: candidate, support: support, trashed: trashed,
+                                      database: database, unrelated: unrelated, unrelatedBytes: unrelatedBytes, fixture: fixture)
+        print("PASS · App Health → separate Library and Trash approval → real SQLite database active in Trash → normal quit → explicit original path confirmation → conflict blocked → exact whole-directory recovery and Activity")
+    }
+
+    private func checkHealthRecovery(candidate: ApplicationHealthRecoveryCandidate, support: URL, trashed: URL,
+                                     database: URL, unrelated: URL, unrelatedBytes: Data, fixture: URL) async throws {
+        let cleaner = model.appCleaner
+        let files = FileManager.default
+        guard let healthWindow = window, let healthSize = healthWindow.contentView?.bounds.size else {
+            throw TestFailure(message: "Missing App Health window")
+        }
+        try click(NSPoint(x: healthSize.width - 104, y: healthSize.height - 345), target: healthWindow)
+        try await waitForCleaner("Health recovery while database is open") { self.window?.attachedSheet != nil && cleaner.healthReview != nil && !cleaner.isBusy }
+        guard let running = cleaner.healthReview, running.value.requiresQuit, running.value.canQuit, !running.value.canRestore,
+              let runningSheet = window?.attachedSheet else { throw TestFailure(message: "Active database was not protected by the restore preview") }
+        try snapshot("health-recovery-running", target: runningSheet)
+        try click(NSPoint(x: 94, y: 34), target: runningSheet)
+        try await waitForCleaner("normal quit and reviewed destination") {
+            self.window?.attachedSheet != nil && !cleaner.isBusy && cleaner.healthReview?.id != running.id
+        }
+        if let sheet = window?.attachedSheet { try snapshot("health-recovery-after-quit", target: sheet) }
+        guard let ready = cleaner.healthReview, ready.value.canRestore, let readySheet = window?.attachedSheet,
+              let readySize = readySheet.contentView?.bounds.size, ready.id != running.id,
+              model.healthFixtureProcesses?.current().isEmpty == true else {
+            throw TestFailure(message: "App Health failed to re-review the exact directory after the synthetic app quit. " + (cleaner.healthReview?.value.protectionReason ?? cleaner.message ?? "No feedback"))
+        }
+        try snapshot("health-recovery-confirm-location", target: readySheet)
+        try click(NSPoint(x: readySize.width - 74, y: 34), target: readySheet)
+        try await Task.sleep(for: .milliseconds(250))
+        guard window?.attachedSheet === readySheet, files.fileExists(atPath: trashed.path), cleaner.healthCatalog?.pending == nil else {
+            throw TestFailure(message: "Recovery continued without explicit confirmation of the original location")
+        }
+
+        try files.createDirectory(at: support, withIntermediateDirectories: false)
+        let newer = Data("Newer configuration must survive".utf8)
+        try newer.write(to: database)
+        try click(NSPoint(x: 34, y: 70), target: readySheet)
+        try await Task.sleep(for: .milliseconds(150))
+        try click(NSPoint(x: readySize.width - 74, y: 34), target: readySheet)
+        try await waitForCleaner("new original destination conflict") { self.window?.attachedSheet == nil && !cleaner.isBusy && cleaner.healthReview == nil }
+        guard try Data(contentsOf: database) == newer, files.fileExists(atPath: trashed.path),
+              cleaner.healthCatalog?.history.contains(where: { $0.outcome == .restored }) != true else {
+            throw TestFailure(message: "Late destination conflict overwrote existing data or moved the Trash source")
+        }
+        let conflict = fixture.appending(component: "Preserved Newer Configuration")
+        try files.moveItem(at: support, to: conflict)
+        let expectedNames = try files.contentsOfDirectory(atPath: trashed.path).sorted()
+        let expectedBytes = try Dictionary(uniqueKeysWithValues: expectedNames.map { name in
+            (name, try Data(contentsOf: trashed.appending(component: name)))
+        })
+        model.sendCleanerAction(.reviewHealthRecovery(candidate))
+        try await waitForCleaner("review same quiescent candidate after conflict") {
+            self.window?.attachedSheet != nil && !cleaner.isBusy && cleaner.healthReview?.value.canRestore == true
+        }
+        guard let finalSheet = window?.attachedSheet, let finalSize = finalSheet.contentView?.bounds.size else {
+            throw TestFailure(message: "Missing confirmed original path recovery sheet")
+        }
+        try click(NSPoint(x: 34, y: 70), target: finalSheet)
+        try await Task.sleep(for: .milliseconds(150))
+        try click(NSPoint(x: finalSize.width - 74, y: 34), target: finalSheet)
+        try await waitForCleaner("whole application data recovery") {
+            !cleaner.isBusy && cleaner.healthCatalog?.history.contains { $0.outcome == .restored } == true
+        }
+        guard !files.fileExists(atPath: trashed.path), try files.contentsOfDirectory(atPath: support.path).sorted() == expectedNames,
+              try Data(contentsOf: conflict.appending(component: "History.db")) == newer,
+              try Data(contentsOf: unrelated) == unrelatedBytes,
+              let activity = cleaner.healthCatalog?.history.first(where: { $0.outcome == .restored }),
+              activity.confirmedOriginalLocation, SmartDeleteTrashRoot.sameLocation(activity.plan.destinationURL, support),
+              activity.receipt != nil else { throw TestFailure(message: "Recovery moved the wrong directory, lost a related file, or lacked a verified receipt") }
+        for (name, bytes) in expectedBytes {
+            guard try Data(contentsOf: support.appending(component: name)) == bytes else {
+                throw TestFailure(message: "Recovery changed database or companion-file bytes")
+            }
+        }
+        let query = Process()
+        let output = Pipe()
+        query.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        query.arguments = ["-readonly", database.path, "SELECT value FROM records;"]
+        query.standardOutput = output
+        query.standardError = FileHandle.nullDevice
+        try query.run()
+        query.waitUntilExit()
+        guard query.terminationStatus == 0,
+              String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "health fixture" else {
+            throw TestFailure(message: "Recovered SQLite data was unreadable")
+        }
+        try snapshot("health-recovery-activity")
+        model.showAppHealth()
+        try await waitForCleaner("post-recovery App Health") { !cleaner.isBusy && cleaner.healthScan != nil }
+        model.revokeHealthTrash(candidate.trashRoot)
+        try await waitForCleaner("Health Trash revocation") { !cleaner.isBusy && cleaner.healthScope?.trashRoots.isEmpty == true }
+        model.revokeHealthLibrary()
+        try await waitForCleaner("Health Library revocation") { !cleaner.isBusy && cleaner.healthScope?.library == nil }
+        guard cleaner.healthScan?.recoveryCandidates.isEmpty == true else { throw TestFailure(message: "Revoking diagnostic access retained a recovery candidate") }
     }
 
     private func waitForSmartDelete(_ description: String, condition: () -> Bool) async throws {

@@ -9,6 +9,7 @@ package enum AppCleanerMode: String, CaseIterable, Hashable, Sendable {
     case components = "Widgets & Plug-ins"
     case duplicates = "Duplicates"
     case backups = "Archives"
+    case health = "App Health"
     case activity = "Activity"
 }
 
@@ -34,15 +35,17 @@ package enum DuplicateSizeDisplay: Equatable, Sendable {
 package enum AppCleanerWork: Equatable, Sendable {
     case scanning, reviewing, confirming, removing, restoring, recovering
     case restoringArchive, removingArchive, verifyingArchive
+    case diagnosingHealth, reviewingHealth, quittingForHealth, restoringHealthData
 
     var isMutation: Bool {
         switch self {
-        case .removing, .restoring, .recovering, .restoringArchive, .removingArchive, .verifyingArchive: true
+        case .removing, .restoring, .recovering, .restoringArchive, .removingArchive, .verifyingArchive, .quittingForHealth, .restoringHealthData: true
         default: false
         }
     }
 
     var canCancelArchiveWork: Bool { self == .restoringArchive || self == .verifyingArchive }
+    var canCancelHealthWork: Bool { self == .diagnosingHealth || self == .reviewingHealth || self == .restoringHealthData }
 }
 
 package struct AppCleanerConfirmation: Identifiable, Equatable, Sendable {
@@ -68,6 +71,7 @@ package final class AppCleanerViewModel {
     package var search = ""
     package var duplicateSearch = ""
     package var componentSearch = ""
+    package var healthSearch = ""
     package var componentFilter: ComponentFilter = .all
     package private(set) var apps: [InstalledApplication] = []
     package private(set) var selectedPath: String?
@@ -98,6 +102,13 @@ package final class AppCleanerViewModel {
     package private(set) var smartDeleteReview: SmartDeleteProposal?
     package private(set) var backupCatalog: ApplicationBackupCatalog?
     package private(set) var backupReview: AppCleanerBackupReview?
+    package private(set) var healthTarget: InstalledApplication?
+    package private(set) var healthScope: ApplicationHealthScope?
+    package private(set) var healthScan: ApplicationHealthScan?
+    package private(set) var selectedHealthTrashItems: [URL] = []
+    package private(set) var ignoredHealthFindings: Set<String> = []
+    package private(set) var healthReview: AppCleanerHealthReview?
+    package private(set) var healthCatalog: ApplicationHealthCatalog?
     package private(set) var history: [ApplicationCleanupActivity] = []
     package private(set) var pending: ApplicationCleanupActivity?
     package private(set) var work: AppCleanerWork?
@@ -111,7 +122,7 @@ package final class AppCleanerViewModel {
 
     package var isBusy: Bool { work != nil }
     package var isMutating: Bool { work?.isMutation == true }
-    package var hasPendingApplicationOperation: Bool { pending != nil || backupCatalog?.pending != nil }
+    package var hasPendingApplicationOperation: Bool { pending != nil || backupCatalog?.pending != nil || healthCatalog?.pending != nil }
     package var archiveSectionAvailable: Bool {
         backupCatalog?.pending != nil || backupCatalog?.entries.contains { !$0.isRemoved } == true
     }
@@ -119,6 +130,7 @@ package final class AppCleanerViewModel {
         AppCleanerMode.allCases.filter { $0 != .backups || archiveSectionAvailable }
     }
     package var isArchiveWorkCancellable: Bool { work?.canCancelArchiveWork == true }
+    package var isHealthWorkCancellable: Bool { work?.canCancelHealthWork == true }
     package var selectedApp: InstalledApplication? { apps.first { $0.id == selectedPath } }
     package var selectedComponent: InstalledComponent? { components.first { $0.id == selectedComponentPath } }
 
@@ -323,6 +335,7 @@ package final class AppCleanerViewModel {
         history = record.history
         pending = record.pending
         replaceBackupCatalog(record.backups)
+        replaceHealthCatalog(record.health)
     }
 
     package func replaceBackupCatalog(_ catalog: ApplicationBackupCatalog?) {
@@ -345,6 +358,65 @@ package final class AppCleanerViewModel {
 
     package func acceptsBackupReview(_ id: UUID) -> Bool {
         !isBusy && !hasPendingApplicationOperation && backupReview?.id == id
+    }
+
+    package func selectHealthTarget(_ app: InstalledApplication?) {
+        healthTarget = app
+        healthScan = nil
+        healthReview = nil
+        selectedHealthTrashItems = []
+        ignoredHealthFindings = []
+        mode = .health
+    }
+
+    package func replaceHealthScope(_ scope: ApplicationHealthScope) {
+        healthScope = scope
+        healthScan = nil
+        healthReview = nil
+        selectedHealthTrashItems = []
+        ignoredHealthFindings = []
+    }
+
+    package func selectHealthTrashItems(_ paths: [URL]) { selectedHealthTrashItems = paths }
+
+    package func replaceHealthScan(_ scan: ApplicationHealthScan) {
+        healthTarget = scan.application
+        healthScope = scan.scope
+        healthScan = scan
+        ignoredHealthFindings = []
+    }
+
+    package func ignoreHealthFinding(_ id: String) { ignoredHealthFindings.insert(id) }
+
+    package func setHealthReview(_ value: ApplicationHealthRecoveryReview) {
+        guard !hasPendingApplicationOperation else { return }
+        healthReview = AppCleanerHealthReview(value: value)
+        mode = .health
+    }
+
+    package func dismissHealthReview() { healthReview = nil }
+
+    package func acceptsHealthReview(_ id: UUID) -> Bool {
+        !isBusy && !hasPendingApplicationOperation && healthReview?.id == id
+    }
+
+    package func replaceHealthCatalog(_ catalog: ApplicationHealthCatalog?) {
+        healthCatalog = catalog
+        if catalog?.pending != nil && !isMutating {
+            healthReview = nil
+            backupReview = nil
+            confirmation = nil
+            duplicateRetention = nil
+        }
+    }
+
+    package func clearHealthSession() {
+        healthTarget = nil
+        healthScope = nil
+        healthScan = nil
+        healthReview = nil
+        selectedHealthTrashItems = []
+        ignoredHealthFindings = []
     }
 
     package func applyPreferences(_ next: ApplicationCleanerPreferences, protectedDirectories: [String]) {

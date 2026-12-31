@@ -15,6 +15,7 @@ extension AppSession {
         cleanerTask?.cancel()
         appCleaner.end()
         appCleaner.dismissBackupReview()
+        appCleaner.dismissHealthReview()
         cleanerManagedReview = nil
         let journal = ApplicationCleanupJournal(read: { [weak connection] in
             guard let connection else { throw StorageError("Local storage is unavailable.") }
@@ -47,6 +48,7 @@ extension AppSession {
         cleanerJournal = journal
         cleanerService = service
         attachApplicationBackups(connection, cleanupJournal: journal)
+        attachApplicationHealth(connection, cleanupJournal: journal, protection: protection)
         do {
             let record = try await journal.record()
             appCleaner.loadRecord(record, protectedDirectories: config.effectiveProtectedDirectoryPaths)
@@ -56,6 +58,7 @@ extension AppSession {
             await attachSmartDelete(journal: journal, protection: protection)
             if record.pending != nil { recoverAppCleaner(service) }
             else if record.backups?.pending != nil { recoverBackups() }
+            else if record.health?.pending != nil { recoverHealth() }
         } catch {
             appCleaner.report("Couldn’t verify Cleaner activity. \(error.localizedDescription)")
         }
@@ -135,6 +138,22 @@ extension AppSession {
         case .cancelBackupReview: cancelBackupReview()
         case .recoverBackup: recoverBackups()
         case .closeUnresolvedBackup(let id): closeUnresolvedBackup(id)
+        case .inspectHealth(let app): inspectHealth(app)
+        case .changeHealthApplication: changeHealthApplication()
+        case .refreshHealth: refreshHealth()
+        case .chooseHealthLibrary: chooseHealthLibrary()
+        case .revokeHealthLibrary: revokeHealthLibrary()
+        case .chooseHealthTrash: chooseHealthTrash()
+        case .revokeHealthTrash(let root): revokeHealthTrash(root)
+        case .chooseHealthItems: chooseHealthItems()
+        case .clearHealthItems: clearHealthItems()
+        case .ignoreHealthFinding(let id): appCleaner.ignoreHealthFinding(id)
+        case .reviewHealthRecovery(let candidate): beginHealthRecoveryReview(candidate)
+        case .quitAndReviewHealth(let id): quitAndReviewHealth(id)
+        case .confirmHealthRecovery(let id, let confirmed): performHealthRecovery(id, confirmed: confirmed)
+        case .cancelHealthReview: cancelHealthReview()
+        case .recoverHealth: recoverHealth()
+        case .closeUnresolvedHealth(let id): closeUnresolvedHealth(id)
         case .reveal(let url):
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             else { NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()]) }

@@ -941,7 +941,7 @@ package actor ApplicationCleanerService {
         return false
     }
 
-    @MainActor private static func normalQuit(_ app: InstalledApplication) async -> Bool {
+    @MainActor static func normalQuit(_ app: InstalledApplication) async -> Bool {
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).filter {
             !$0.isTerminated && $0.bundleURL.map { samePath($0, app.url) } == true
         }
