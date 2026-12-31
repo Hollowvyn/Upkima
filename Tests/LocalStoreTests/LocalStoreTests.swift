@@ -167,6 +167,30 @@ import Testing
         #expect(try Set(store.read().history.map(\.source)) == Set((0..<20).map { String($0) }))
     }
 
+    @Test func lastStoreHandleReleasesOwnershipDuringConcurrentReopen() async throws {
+        let fixture = try Fixture()
+        let directory = fixture.directory
+        let filename = fixture.filename
+        let key = fixture.codec.key
+        let payload = Data("Synthetic archive history".utf8)
+        try fixture.open().saveAppUpdates(payload)
+
+        // Repeatedly cross the last-handle boundary, with opens on different
+        // tasks racing other handles' final releases in the same process.
+        for _ in 0..<16 {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<3 {
+                    group.addTask {
+                        let store = try Store(directory: directory, filename: filename, resolveKey: { _ in key })
+                        #expect(try store.loadAppUpdates() == payload)
+                    }
+                }
+                try await group.waitForAll()
+            }
+        }
+        #expect(try fixture.open().loadAppUpdates() == payload)
+    }
+
     @Test func interruptedFreshInstallCanContinueWithTheSameGeneration() throws {
         let fixture = try Fixture()
         let id = UUID()

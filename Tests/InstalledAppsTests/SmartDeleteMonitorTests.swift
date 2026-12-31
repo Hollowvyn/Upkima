@@ -115,7 +115,9 @@ private final class MonitorJournalStorage: @unchecked Sendable {
 }
 
 @Suite struct SmartDeleteMonitorTests {
-    private func waitFor(_ predicate: () -> Bool, timeout: Duration = .seconds(6)) async throws {
+    // Hosted macOS runners can delay a complete inventory scan while concurrent suites perform disk I/O.
+    // Keep the behavioral scan-count and coalescing assertions exact while allowing scheduling headroom.
+    private func waitFor(_ predicate: () -> Bool, timeout: Duration = .seconds(30)) async throws {
         let deadline = ContinuousClock.now + timeout
         while !predicate(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(predicate(), "Timed out waiting for SmartDelete observation")

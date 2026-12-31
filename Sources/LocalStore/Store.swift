@@ -4,10 +4,21 @@ import RuleApplication
 
 /// The private queue owns the SwiftData contexts and the weak owner registry. Only snapshots cross it.
 package final class Store: RecordStore {
-    private static let queue = DispatchQueue(label: "local.FolderRules.store", qos: .userInitiated)
+    private static let queueIdentity = QueueIdentity()
+    private static let queue: DispatchQueue = {
+        let queue = DispatchQueue(label: "local.FolderRules.store", qos: .userInitiated)
+        queue.setSpecific(key: queueIdentity.key, value: true)
+        return queue
+    }()
     private static let owners = Owners()
     private static let session = UUID()
-    private let owner: Owner
+    private let handle: OwnerHandle
+
+    private var owner: Owner {
+        dispatchPrecondition(condition: .onQueue(Self.queue))
+        // A live Store owns one handle. Its value is released only in deinit.
+        return handle.owner!
+    }
 
     package convenience init(directory: URL, testing: Bool = false) throws {
         let filename = testing ? "Testing.sqlite" : "FolderRules.sqlite"
@@ -38,17 +49,28 @@ package final class Store: RecordStore {
                 if let open = Self.owners.entries[files.legacy]?.owner {
                     try open.verifyActiveFile()
                     try open.database.authenticate(StoreCodec(key: resolveKey(false)))
-                    return open
+                    return OwnerHandle(open)
                 }
                 let open = try Self.open(files: files, resolveKey: resolveKey, verifyFresh: verifyFresh)
                 Self.owners.entries[files.legacy] = WeakOwner(open)
-                return open
+                return OwnerHandle(open)
             }
         }
         Self.queue.async(execute: job)
         job.wait()
         guard let result = opening.result else { throw StorageError("Couldn’t open the Upkima store.") }
-        owner = try result.get()
+        handle = try result.get()
+    }
+
+    deinit {
+        // Releasing the last Owner on the same queue as open() prevents the
+        // weak registry from becoming empty before its file lock is closed.
+        let handle = handle
+        if DispatchQueue.getSpecific(key: Self.queueIdentity.key) == true {
+            handle.owner = nil
+        } else {
+            Self.queue.sync { handle.owner = nil }
+        }
     }
 
     package func read() throws -> StoreRecords {
@@ -210,7 +232,16 @@ package final class Store: RecordStore {
     // These objects are confined to the store queue. DispatchWorkItem.wait synchronizes the single
     // result handoff from Opening to the synchronous initializer. No model objects escape the queue.
     private final class Opening: @unchecked Sendable {
-        var result: Result<Owner, any Error>?
+        var result: Result<OwnerHandle, any Error>?
+    }
+
+    private final class OwnerHandle: @unchecked Sendable {
+        var owner: Owner?
+        init(_ owner: Owner) { self.owner = owner }
+    }
+
+    private final class QueueIdentity: @unchecked Sendable {
+        let key = DispatchSpecificKey<Bool>()
     }
 
     private final class Owner: @unchecked Sendable {
