@@ -29,8 +29,10 @@ PRODUCTION = {
     },
     "UpkimaExecutable": {"Upkima"},
     "UpkimaUpdater": {"HomebrewUpdate"},
+    "UpkimaCLI": {"RuleCore", "RuleApplication", "MacFileSystem", "LocalStore"},
 }
 TESTS = {
+    "PolicyTests": {"RuleCore", "MacFileSystem"},
     "HomebrewUpdateTests": {"HomebrewUpdate"},
     "RuleCoreTests": {"RuleCore"},
     "MacFileSystemTests": {"MacFileSystem", "RuleCore"},
@@ -44,7 +46,7 @@ TESTS = {
         "FolderFeatures", "MacFileSystem", "LocalStore",
     },
 }
-EXECUTABLES = {"UpkimaExecutable", "UpkimaUpdater"}
+EXECUTABLES = {"UpkimaExecutable", "UpkimaUpdater", "UpkimaCLI"}
 
 # These targets implement policy or present state. Platform I/O lives in adapters or the app shell.
 SDK_IMPORTS = {
@@ -125,6 +127,7 @@ def check_manifest(manifest, errors):
     expected_products = {
         "Upkima": ({"executable": None}, ["UpkimaExecutable"]),
         "UpkimaUpdater": ({"executable": None}, ["UpkimaUpdater"]),
+        "upkima-cli": ({"executable": None}, ["UpkimaCLI"]),
         "UpkimaApp": ({"library": ["automatic"]}, ["Upkima"]),
     }
     if products != expected_products:

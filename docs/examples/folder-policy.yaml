@@ -1,0 +1,52 @@
+# Upkima policy v1. All paths are relative to an explicitly supplied --root.
+# Watching starts paused. Use dry-run before authorizing any moves.
+policyVersion: 1
+folders:
+  - id: "62C78DBB-BAC3-47CF-9AB3-C923D73D8D01"
+    path: Downloads
+    watching: false
+    includeExisting: true
+    archiveRetentionDays: 30
+    rules:
+      - id: "76BC6FC1-3E12-4268-BE80-3B96216CCF05"
+        name: "Archive unfiled downloads after 60 days"
+        conditions:
+          age: "Older than"
+          ageBasis: arrival
+          days: "60"
+        destination: Archive
+        datedArchive: true
+  - id: "62C78DBB-BAC3-47CF-9AB3-C923D73D8D02"
+    path: ScreenCapture/Screenshots
+    watching: false
+    includeExisting: true
+    rules:
+      - id: "76BC6FC1-3E12-4268-BE80-3B96216CCF06"
+        name: "Review screenshots after 30 days"
+        captureKind: screenshot
+        conditions:
+          age: "Older than"
+          ageBasis: capture
+          days: "30"
+        trash: true
+      - id: "76BC6FC1-3E12-4268-BE80-3B96216CCF07"
+        name: "Name native screenshots"
+        captureKind: screenshot
+        renameInPlace: true
+  - id: "62C78DBB-BAC3-47CF-9AB3-C923D73D8D03"
+    path: ScreenCapture/ScreenRecordings
+    watching: false
+    includeExisting: true
+    rules:
+      - id: "76BC6FC1-3E12-4268-BE80-3B96216CCF08"
+        name: "Review screen recordings after 30 days"
+        captureKind: screenRecording
+        conditions:
+          age: "Older than"
+          ageBasis: capture
+          days: "30"
+        trash: true
+      - id: "76BC6FC1-3E12-4268-BE80-3B96216CCF09"
+        name: "Name finished native recordings"
+        captureKind: screenRecording
+        renameInPlace: true

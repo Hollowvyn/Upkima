@@ -7,7 +7,8 @@ let package = Package(
     products: [
         .executable(name: "Upkima", targets: ["UpkimaExecutable"]),
         .library(name: "UpkimaApp", targets: ["Upkima"]),
-        .executable(name: "UpkimaUpdater", targets: ["UpkimaUpdater"])
+        .executable(name: "UpkimaUpdater", targets: ["UpkimaUpdater"]),
+        .executable(name: "upkima-cli", targets: ["UpkimaCLI"])
     ],
     targets: [
         .target(name: "FileSafety"),
@@ -29,6 +30,8 @@ let package = Package(
         ]),
         .executableTarget(name: "UpkimaExecutable", dependencies: ["Upkima"]),
         .executableTarget(name: "UpkimaUpdater", dependencies: ["HomebrewUpdate"]),
+        .executableTarget(name: "UpkimaCLI", dependencies: ["RuleCore", "RuleApplication", "MacFileSystem", "LocalStore"]),
+        .testTarget(name: "PolicyTests", dependencies: ["RuleCore", "MacFileSystem"]),
         .testTarget(name: "HomebrewUpdateTests", dependencies: ["HomebrewUpdate"]),
         .testTarget(name: "RuleCoreTests", dependencies: ["RuleCore"]),
         .testTarget(name: "MacFileSystemTests", dependencies: ["MacFileSystem", "RuleCore"]),

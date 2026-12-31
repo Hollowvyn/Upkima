@@ -25,6 +25,8 @@ jobs:
         run: python3 Scripts/check-architecture.py
       - name: Run debug tests
         run: swift test -c debug
+      - name: Verify policy CLI
+        run: bash Scripts/test-policy.sh
       - name: Verify process restart
         run: bash Scripts/test-restart.sh
       - name: Build the Xcode debug app

@@ -72,6 +72,8 @@ cmp "$info" "$app/Contents/Info.plist"
 cmp "$bundle/Contents/MacOS/Upkima" "$app/Contents/MacOS/Upkima"
 test -x "$app/Contents/Helpers/UpkimaUpdater"
 cmp "$bundle/Contents/Helpers/UpkimaUpdater" "$app/Contents/Helpers/UpkimaUpdater"
+test -x "$app/Contents/Helpers/upkima-cli"
+cmp "$bundle/Contents/Helpers/upkima-cli" "$app/Contents/Helpers/upkima-cli"
 eject_image
 mounted=false
 
@@ -97,6 +99,7 @@ cask "upkima" do
   depends_on macos: :sonoma
 
   app "Upkima.app"
+  binary "#{appdir}/Upkima.app/Contents/Helpers/upkima-cli"
 end
 RUBY
 mkdir -p Releases Casks

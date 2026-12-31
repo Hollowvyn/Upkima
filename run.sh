@@ -43,14 +43,16 @@ if [[ "$configuration" == debug ]]; then
 else
     mkdir -p "$bundle/Contents/Helpers"
     cp -X "$bin/UpkimaUpdater" "$bundle/Contents/Helpers/UpkimaUpdater"
+    cp -X "$bin/upkima-cli" "$bundle/Contents/Helpers/upkima-cli"
     # Strip the linker’s local object paths from the packaged copies before signing.
-    xcrun strip -S "$bundle/Contents/MacOS/$executable" "$bundle/Contents/Helpers/UpkimaUpdater"
+    xcrun strip -S "$bundle/Contents/MacOS/$executable" "$bundle/Contents/Helpers/UpkimaUpdater" "$bundle/Contents/Helpers/upkima-cli"
 fi
 # Strip signing-incompatible metadata only on this newly assembled copy.
 xattr -dr com.apple.FinderInfo "$bundle" 2>/dev/null || true
 xattr -dr com.apple.ResourceFork "$bundle" 2>/dev/null || true
 if [[ "$configuration" == release ]]; then
     codesign --force --sign - "$bundle/Contents/Helpers/UpkimaUpdater"
+    codesign --force --sign - "$bundle/Contents/Helpers/upkima-cli"
 fi
 codesign --force --sign - ${signing_args[@]+"${signing_args[@]}"} "$bundle"
 codesign --verify --strict --deep "$bundle"

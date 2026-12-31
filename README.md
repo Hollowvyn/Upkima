@@ -80,7 +80,7 @@ On relaunch, [recovery](Tests/RuleApplicationTests/JournalTests.swift) checks bo
 
 ### Local storage and updates
 
-Rules run offline and inspect only files directly inside selected folders. They never read file contents. There’s no account or telemetry.
+Rules run offline and inspect direct files in selected folders, plus verified tracked files in dated archive batches. They never read file contents. There’s no account or telemetry.
 
 [Local SwiftData records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
 
@@ -169,6 +169,8 @@ The default suite exercises real filesystem events, moves, and encrypted SwiftDa
 TEST_JOURNALED_BURST=1 swift test -c release --filter AutomationIntegrationTests.journaledBurst
 ```
 
+The [folder policy and CLI guide](docs/folder-policy.md) documents portable YAML, validation, dry runs, idempotent configuration updates, and rollback with a disposable example.
+
 The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) builds optimized copies of RuleCore, RuleApplication and MacFileSystem and uses disposable files. It measures three individual arrivals or 130 seconds of idle watching without launching the installed app.
 
 ```sh
@@ -176,7 +178,7 @@ The [isolated CPU benchmark](.agents/skills/folder-rules-performance/SKILL.md) b
 .agents/skills/folder-rules-performance/scripts/measure.sh --idle
 ```
 
-- `TEST_LARGE_FOLDER=1 ./test-ui.sh` exercises the UI while watching 10,000 entries. Use `TEST_CLEANUP_ONLY=1 ./test-ui.sh` to isolate the template, cleanup, Undo and Trash denial workflow.
+- `TEST_LARGE_FOLDER=1 ./test-ui.sh` exercises the UI while watching 10,000 entries. Use `TEST_CLEANUP_ONLY=1 ./test-ui.sh` to isolate the template, cleanup, Undo and Trash denial workflow. `TEST_LIFECYCLE_ONLY=1 ./test-ui.sh` exercises capture rename and dated archive preview, apply and Undo.
 - Trash tests use a temporary stand-in by default. `TEST_SYSTEM_TRASH=1 swift test --filter CleanupSafetyTests.macOSTrashRoundTrip` moves one disposable file to the real macOS Trash and restores it through Undo.
 
 </details>
