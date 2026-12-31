@@ -130,9 +130,16 @@ package struct AppCleanerView: View {
                             .disabled(mode == .components && model.isBusy && !model.hasScannedComponents)
                     }
                 }.fixedSize(horizontal: true, vertical: false)
-                Picker("App Cleaner section", selection: Binding(get: { model.mode }, set: activate)) {
-                    ForEach(AppCleanerMode.allCases, id: \.self) { mode in Text(title(for: mode)).tag(mode) }
-                }.labelsHidden().pickerStyle(.menu)
+                Menu {
+                    ForEach(AppCleanerMode.allCases, id: \.self) { mode in
+                        Button { activate(mode) } label: {
+                            if model.mode == mode { Label(title(for: mode), systemImage: "checkmark") }
+                            else { Text(title(for: mode)) }
+                        }.disabled(mode == .components && model.isBusy && !model.hasScannedComponents)
+                    }
+                } label: {
+                    Text(title(for: model.mode))
+                }.accessibilityLabel("App Cleaner section")
             }
             let componentSearch = model.mode == .components && model.componentReview == nil
             let appSearch = model.mode == .applications && (model.review == nil || model.smartDeleteReview != nil)
