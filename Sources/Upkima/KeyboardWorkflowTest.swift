@@ -32,9 +32,17 @@ extension AppDelegate {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
             try snapshot("welcome")
+            if ProcessInfo.processInfo.environment["TEST_COMPONENTS_ONLY"] == "1" {
+                guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing component fixture") }
+                try await AppSession.prepareCleanerFixture(fixture)
+                try await checkComponents()
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_CLEANER_ONLY"] == "1" {
                 try await checkAppCleaner()
                 try await checkSmartDelete()
+                try await checkComponents()
                 status = 0
                 return
             }
@@ -258,6 +266,7 @@ extension AppDelegate {
             try await checkProtectedApplication(in: folder)
             try await checkAppCleaner()
             try await checkSmartDelete()
+            try await checkComponents()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -685,6 +694,119 @@ extension AppDelegate {
         print("PASS · SmartDelete opt-in → nested removal while window closed → menu bar → review → restore invalidates confirmation → later confirmed leftovers → opt-out")
     }
 
+    private func checkComponents() async throws {
+        let cleaner = model.appCleaner
+        guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing component fixture") }
+        let files = FileManager.default
+        let library = fixture.appending(path: "Home/Library")
+        let widgetRoot = library.appending(component: "Widgets")
+        let paneRoot = library.appending(component: "PreferencePanes")
+        let widget = widgetRoot.appending(component: "Legacy Clock.wdgt")
+        let pane = paneRoot.appending(component: "Fixture Panel.prefPane")
+        let host = fixture.appending(path: "Applications/New Launcher.app")
+        let embedded = host.appending(path: "Contents/PlugIns/Launcher Widget.appex")
+        try files.createDirectory(at: widget, withIntermediateDirectories: true)
+        let widgetMetadata = ["CFBundleIdentifier": "org.fixture.legacy-clock", "CFBundleName": "Legacy Clock",
+                              "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "MainHTML": "index.html"]
+        try PropertyListEncoder().encode(widgetMetadata).write(to: widget.appending(component: "Info.plist"))
+        try Data("<html><body>Fixture widget</body></html>".utf8).write(to: widget.appending(component: "index.html"))
+        for (path, name, id) in [(pane, "Fixture Panel", "org.fixture.panel"), (embedded, "Launcher Widget", "com.fixture.launcher.widget")] {
+            let contents = path.appending(component: "Contents")
+            let executable = contents.appending(path: "MacOS/Sample")
+            try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var metadata: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": name,
+                "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "CFBundleExecutable": "Sample"]
+            if path == embedded { metadata["NSExtension"] = ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"] }
+            else { metadata["NSPrincipalClass"] = "FixturePanel" }
+            try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
+                .write(to: contents.appending(component: "Info.plist"))
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        }
+        try await searchAndRun([("w", 13), ("i", 34), ("d", 2), ("g", 5), ("e", 14), ("t", 17), ("s", 1)])
+        try await waitForCleaner("embedded components") { cleaner.mode == .components && cleaner.hasScannedComponents && !cleaner.isBusy }
+        guard cleaner.preferences.approvedComponentRoots?.isEmpty != false,
+              cleaner.components.contains(where: { $0.bundleID == "com.fixture.launcher.widget" && $0.location == .embedded && $0.protectionReason != nil }),
+              !cleaner.components.contains(where: { $0.bundleID == "org.fixture.legacy-clock" || $0.bundleID == "org.fixture.panel" }) else {
+            throw TestFailure(message: "Unapproved standalone locations were scanned or the embedded widget was missing")
+        }
+        try key("l", 37, .command)
+        try await waitForCleaner("component location chooser") { self.window?.attachedSheet != nil }
+        guard let chooser = window?.attachedSheet else { throw TestFailure(message: "Missing approved-location sheet") }
+        try snapshot("component-locations", target: chooser)
+        try key("\u{1b}", 53, target: chooser)
+        try await waitForCleaner("component approval cancellation") { self.window?.attachedSheet == nil }
+        guard cleaner.preferences.approvedComponentRoots?.isEmpty != false else { throw TestFailure(message: "Cancel approved component roots") }
+        let allowed = cleaner.componentDirectories.filter {
+            $0.location == .userStandalone && ["Widgets", "PreferencePanes"].contains($0.url.lastPathComponent)
+        }.map(\.url)
+        guard allowed.count == 2 else { throw TestFailure(message: "Missing known component location choices") }
+        try key("l", 37, .command)
+        try await waitForCleaner("component location approval") { self.window?.attachedSheet != nil }
+        guard let approval = window?.attachedSheet else { throw TestFailure(message: "Missing component approval sheet") }
+        guard let approvalSize = approval.contentView?.bounds.size else { throw TestFailure(message: "Missing component approval content") }
+        // The first two fixed location rows are the Widgets and Preference Panes
+        // checkboxes. Deliver real mouse events to the sheet in the test VM.
+        try click(NSPoint(x: 31, y: approvalSize.height - 111), target: approval)
+        try await Task.sleep(for: .milliseconds(200))
+        try click(NSPoint(x: 31, y: approvalSize.height - 175), target: approval)
+        try await Task.sleep(for: .milliseconds(250))
+        try snapshot("component-locations-selected", target: approval)
+        try click(NSPoint(x: approvalSize.width - 78, y: 34), target: approval)
+        try await waitForCleaner("component approval committed") {
+            self.window?.attachedSheet == nil && cleaner.preferences.approvedComponentRoots == allowed
+        }
+        try await waitForCleaner("standalone components") {
+            cleaner.hasScannedComponents && !cleaner.isBusy && cleaner.components.contains { $0.bundleID == "org.fixture.legacy-clock" }
+        }
+        guard let widgetCopy = cleaner.components.first(where: { $0.bundleID == "org.fixture.legacy-clock" }),
+              let widgetExtension = cleaner.components.first(where: { $0.bundleID == "com.fixture.launcher.widget" }),
+              cleaner.components.contains(where: { $0.bundleID == "org.fixture.panel" }), widgetCopy.canReviewRemoval,
+              let record = try await model.cleanerJournal?.record(), record.preferences.approvedComponentRoots == allowed else {
+            throw TestFailure(message: "Approved standalone component discovery was incomplete. \(cleaner.componentWarning ?? cleaner.message ?? "No feedback.")")
+        }
+        try snapshot("components-list")
+        cleaner.componentFilter = .widgets
+        try key("f", 3, .command)
+        try await settle()
+        for (letter, code) in [("l", 37), ("e", 14), ("g", 5), ("a", 0), ("c", 8), ("y", 16)] { try key(letter, UInt16(code)) }
+        try await settle()
+        guard cleaner.visibleComponents.map(\.id) == [widgetCopy.id] else { throw TestFailure(message: "Component search/filter failed") }
+        try key("\u{1b}", 53)
+        try await settle()
+        cleaner.componentSearch = ""
+        model.sendCleanerAction(.selectComponent(widgetExtension))
+        try await settle()
+        try key("\r", 36, .command)
+        try await waitForCleaner("protected component review") { !cleaner.isBusy && (cleaner.componentReview != nil || cleaner.message != nil) }
+        guard !cleaner.canSubmit, files.fileExists(atPath: embedded.path), files.fileExists(atPath: host.path) else {
+            throw TestFailure(message: "An embedded host component could be independently removed")
+        }
+        try snapshot("component-protected-review")
+        model.sendCleanerAction(.cancelReview)
+        model.sendCleanerAction(.selectComponent(widgetCopy))
+        try await settle()
+        try key("\r", 36, .command)
+        try await waitForCleaner("standalone widget review") { !cleaner.isBusy && cleaner.componentReview != nil }
+        guard cleaner.componentReview?.target.id == widgetCopy.id, cleaner.canSubmit else {
+            throw TestFailure(message: "The eligible standalone widget was not reviewable. \(cleaner.message ?? "")")
+        }
+        try snapshot("component-removal-review")
+        try key("\r", 36, .command)
+        try await waitForCleaner("widget confirmation") { self.window?.attachedSheet != nil && cleaner.confirmation != nil }
+        guard let sheet = window?.attachedSheet else { throw TestFailure(message: "Component confirmation did not open") }
+        try key("\r", 36, .command, target: sheet)
+        try await waitForCleaner("confirmed widget removal") { !cleaner.isBusy && cleaner.history.first?.kind == .componentRemoval }
+        guard let activity = cleaner.history.first, activity.status == .completed,
+              !files.fileExists(atPath: widget.path), files.fileExists(atPath: pane.path),
+              files.fileExists(atPath: embedded.path), files.fileExists(atPath: host.path),
+              activity.items.first?.receipt.map({ files.fileExists(atPath: $0.trashURL.path) }) == true else {
+            throw TestFailure(message: "Reviewed widget removal did not preserve the separate pane and embedded component")
+        }
+        try snapshot("component-activity")
+        print("PASS · widgets and plug-ins → exact location approval → search/filter → protected host extension → confirmed standalone Trash and Activity")
+    }
+
     private func waitForSmartDelete(_ description: String, condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
@@ -725,6 +847,17 @@ extension AppDelegate {
                 context: nil, characters: string, charactersIgnoringModifiers: string,
                 isARepeat: false, keyCode: keyCode) else { throw TestFailure(message: "Cannot create key event") }
             NSApp.sendEvent(event)
+        }
+    }
+
+    private func click(_ point: NSPoint, target: NSWindow) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
+                throw TestFailure(message: "Cannot create mouse event")
+            }
+            NSApp.postEvent(event, atStart: false)
         }
     }
 

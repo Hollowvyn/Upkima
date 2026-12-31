@@ -21,8 +21,12 @@ func canonicalMetadataURL(_ url: URL) -> URL? {
 /// A bounded, uncached read of bundle or receipt metadata. Never open a leaf
 /// symlink, directory or special file, or deliberately traverse a redirected path.
 func readSmallMetadata(_ url: URL) -> Data? {
-    guard let url = canonicalMetadataURL(url) else { return nil }
-    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard let url = canonicalMetadataURL(url),
+          let components = ApplicationDataIdentity.physicalComponents(of: url) else { return nil }
+    // The approved macOS /var spelling is normalized to its root-owned
+    // physical directory. No arbitrary ancestor or leaf symlink may redirect
+    // a metadata read between the path check and open.
+    let descriptor = open("/" + components.joined(separator: "/"), O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
     guard descriptor >= 0 else { return nil }
     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     defer { try? handle.close() }

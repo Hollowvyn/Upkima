@@ -44,6 +44,12 @@ private actor CleanerFixtureState {
     }
 }
 
+private actor ComponentReceiptFixtureState {
+    private var status: ComponentReceiptStatus = .unclaimed
+    func current() -> ComponentReceiptStatus { status }
+    func update(_ value: ComponentReceiptStatus) { status = value }
+}
+
 private final class CleanerFixture {
     let root: URL
     var applications: URL { root.appendingPathComponent("Applications", isDirectory: true) }
@@ -57,7 +63,7 @@ private final class CleanerFixture {
     let journal: ApplicationCleanupJournal
     let service: ApplicationCleanerService
 
-    init() throws {
+    init(componentReceiptCheck: @escaping InstalledAppsService.ComponentReceiptCheck = { _ in .unclaimed }) throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         self.root = root
         for url in [root.appendingPathComponent("Applications"), root.appendingPathComponent("Library"), root.appendingPathComponent(".Trash")] {
@@ -70,7 +76,8 @@ private final class CleanerFixture {
         self.memory = memory
         self.registry = registry
         let inventory = InstalledAppsService(roots: [root.appendingPathComponent("Applications")], supportHome: root,
-                                              runningApplications: { await state.processes() })
+                                              runningApplications: { await state.processes() },
+                                              componentReceiptCheck: componentReceiptCheck)
         self.inventory = inventory
         let journal = ApplicationCleanupJournal(read: { memory.read() }, write: { try memory.write(expected: $0, replacement: $1) })
         self.journal = journal
@@ -118,6 +125,54 @@ private final class CleanerFixture {
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: url)
         return url
+    }
+
+    func installWidget(_ name: String, id: String) throws -> URL {
+        let url = library.appendingPathComponent("Widgets", isDirectory: true).appendingPathComponent(name + ".wdgt", isDirectory: true)
+        try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": id, "CFBundleDisplayName": name, "CFBundleShortVersionString": "1.0",
+                    "CFBundleVersion": "1", "MainHTML": "Widget.html"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: url.appendingPathComponent("Info.plist"))
+        try Data("<html>fixture</html>".utf8).write(to: url.appendingPathComponent("Widget.html"))
+        return url
+    }
+
+    func installPreferencePane(_ name: String, id: String) throws -> URL {
+        let url = library.appendingPathComponent("PreferencePanes", isDirectory: true).appendingPathComponent(name + ".prefPane", isDirectory: true)
+        let contents = url.appendingPathComponent("Contents", isDirectory: true)
+        let executable = contents.appendingPathComponent("MacOS/SamplePane")
+        try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": id, "CFBundleDisplayName": name, "CFBundleShortVersionString": "1.0",
+                    "CFBundleVersion": "1", "CFBundleExecutable": "SamplePane", "NSPrincipalClass": "SamplePane"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+        guard chmod(executable.path, 0o700) == 0 else { throw CleanerFixtureError.writeFailed }
+        return url
+    }
+
+    func installEmbeddedWidget(host: URL, id: String) throws -> URL {
+        let url = host.appendingPathComponent("Contents/PlugIns/Embedded Widget.appex", isDirectory: true)
+        let contents = url.appendingPathComponent("Contents", isDirectory: true)
+        let executable = contents.appendingPathComponent("MacOS/Widget")
+        try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleDisplayName": "Embedded Widget",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "CFBundleExecutable": "Widget",
+            "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"]]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+        guard chmod(executable.path, 0o700) == 0 else { throw CleanerFixtureError.writeFailed }
+        return url
+    }
+
+    func approveComponents(_ roots: [URL]) async throws {
+        var preferences = try await journal.record().preferences
+        preferences.approvedComponentRoots = roots
+        try await journal.updatePreferences(preferences)
+    }
+
+    func componentFact(_ url: URL) async throws -> InstalledComponent {
+        let snapshot = try await service.refreshComponents()
+        return try #require(snapshot.components.first { $0.url.path == url.path })
     }
 
     func approveSmartDelete(enabled: Bool = true, roots: [URL]? = nil) async throws {
@@ -584,6 +639,203 @@ private final class CleanerFixture {
         }
         #expect(f.exists(preference) && f.exists(proposal.trash.url))
         #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func standaloneWidgetRemovalAndUndoJournalAnExactComponentWithoutAssociatedData() async throws {
+        let f = try CleanerFixture()
+        let url = try f.installWidget("Widget", id: "test.example.widget")
+        let preference = try f.file("Preferences", "test.example.widget.plist")
+        let expected = try #require(ApplicationFileIdentity.read(at: url))
+        let beforeApproval = try await f.service.refreshComponents()
+        #expect(!beforeApproval.components.contains(where: { $0.url.path == url.path }))
+        try await f.approveComponents([url.deletingLastPathComponent()])
+        let component = try await f.componentFact(url)
+        #expect(component.kind == .widget && component.location == .userStandalone)
+        let review = try await f.service.reviewComponent(component)
+        #expect(review.canRemove && review.target.ownershipChecked && review.candidate.category == .componentBundle)
+        #expect(review.candidate.evidence == [.exactComponentCopy, .standaloneOwnershipVerified])
+        let result = try await f.service.executeComponent(review)
+        #expect(result.kind == .componentRemoval && result.status == .completed)
+        #expect(result.target.component?.format == .legacyWidget)
+        #expect(result.items.count == 1 && result.items.first?.canRestore == true)
+        #expect(!f.exists(url) && f.exists(preference))
+        let receipt = try #require(result.items.first?.receipt)
+        #expect(ApplicationFileIdentity.read(at: receipt.trashURL) == expected)
+        let restored = try await f.service.undo(activityID: result.id, candidateID: url.path)
+        #expect(restored.kind == .restore && restored.status == .completed)
+        #expect(restored.target.component?.format == .legacyWidget)
+        #expect(ApplicationFileIdentity.read(at: url) == expected)
+        #expect(try Data(contentsOf: preference) == Data([4, 2]))
+    }
+
+    @Test func embeddedWidgetCannotBeRemovedFromItsHostApplication() async throws {
+        let f = try CleanerFixture()
+        let host = try f.install("Host", id: "test.example.host")
+        let url = try f.installEmbeddedWidget(host: host, id: "test.example.host.widget")
+        let component = try await f.componentFact(url)
+        #expect(component.kind == .widget && component.location == .embedded)
+        #expect(component.host?.url.path == host.path && !component.canReviewRemoval)
+        let review = try await f.service.reviewComponent(component)
+        #expect(!review.canRemove && review.candidate.availability == .protected)
+        #expect(review.candidate.relatedCopyPaths == [host])
+        await #expect(throws: ApplicationDataProtectionError.self) { try await f.service.executeComponent(review) }
+        #expect(f.exists(host) && f.exists(url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func preferencePaneHostLaunchAfterReviewStopsRemoval() async throws {
+        let f = try CleanerFixture()
+        let url = try f.installPreferencePane("Pane", id: "test.example.pane")
+        try await f.approveComponents([url.deletingLastPathComponent()])
+        let component = try await f.componentFact(url)
+        let review = try await f.service.reviewComponent(component)
+        #expect(review.canRemove)
+        await f.state.updateRunning([RunningApplicationFact(processID: 123, bundleID: "com.apple.systempreferences")])
+        await #expect(throws: ApplicationDataProtectionError.self) { try await f.service.executeComponent(review) }
+        #expect(f.exists(url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func managedReceiptAndPersonalProtectionPreventStandaloneComponentRemoval() async throws {
+        let managed = try CleanerFixture(componentReceiptCheck: { _ in .claimed })
+        let widget = try managed.installWidget("Managed", id: "test.example.managed")
+        try await managed.approveComponents([widget.deletingLastPathComponent()])
+        let listed = try await managed.componentFact(widget)
+        let managedReview = try await managed.service.reviewComponent(listed)
+        #expect(!managedReview.canRemove)
+        await #expect(throws: ApplicationDataProtectionError.self) { try await managed.service.executeComponent(managedReview) }
+        #expect(managed.exists(widget))
+
+        let f = try CleanerFixture()
+        let url = try f.installWidget("Locked", id: "test.example.locked")
+        try await f.approveComponents([url.deletingLastPathComponent()])
+        let component = try await f.componentFact(url)
+        let review = try await f.service.reviewComponent(component)
+        #expect(review.canRemove)
+        await f.state.updateProtection(.init(lockedBundleIDs: [component.bundleID]))
+        await #expect(throws: ApplicationDataProtectionError.self) { try await f.service.executeComponent(review) }
+        #expect(f.exists(url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func revokedAndReplacedComponentRootCannotInheritRemovalApproval() async throws {
+        let f = try CleanerFixture()
+        let url = try f.installWidget("Widget", id: "test.example.widget")
+        let root = url.deletingLastPathComponent()
+        try await f.approveComponents([root])
+        let component = try await f.componentFact(url)
+        let review = try await f.service.reviewComponent(component)
+        try await f.approveComponents([])
+        await #expect(throws: ApplicationDataProtectionError.self) { try await f.service.executeComponent(review) }
+        try await f.approveComponents([root])
+        let oldRoot = f.root.appendingPathComponent("Old Widgets", isDirectory: true)
+        try FileManager.default.moveItem(at: root, to: oldRoot)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        try FileManager.default.moveItem(at: oldRoot.appendingPathComponent(url.lastPathComponent), to: url)
+        #expect(ApplicationFileIdentity.read(at: url) == component.identity?.file)
+        await #expect(throws: ApplicationDataProtectionError.self) { try await f.service.executeComponent(review) }
+        #expect(f.exists(url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func interruptedComponentMoveRecoversItsExactReceiptAndDoesNotOverwriteReplacementOnUndo() async throws {
+        let f = try CleanerFixture()
+        let url = try f.installWidget("Widget", id: "test.example.widget")
+        try await f.approveComponents([url.deletingLastPathComponent()])
+        let component = try await f.componentFact(url)
+        let review = try await f.service.reviewComponent(component)
+        f.memory.failAfterNextWrites(3)
+        await #expect(throws: (any Error).self) { try await f.service.executeComponent(review) }
+        #expect(!f.exists(url))
+        let pending = try #require(try await f.service.record().pending)
+        #expect(pending.kind == .componentRemoval && pending.target.component?.format == .legacyWidget)
+        #expect(pending.items.first?.status == .prepared)
+        f.memory.allowWrites()
+        let recovered = try #require(try await f.service.recover())
+        #expect(recovered.status == .completed && recovered.id == pending.id)
+        let receipt = try #require(recovered.items.first?.receipt)
+        let replacement = try f.installWidget("Widget", id: component.bundleID)
+        let replacementID = try #require(ApplicationFileIdentity.read(at: replacement))
+        #expect(replacementID != component.identity?.file)
+        await #expect(throws: (any Error).self) { try await f.service.undo(activityID: recovered.id, candidateID: url.path) }
+        #expect(ApplicationFileIdentity.read(at: replacement) == replacementID)
+        #expect(ApplicationFileIdentity.read(at: receipt.trashURL) == component.identity?.file)
+    }
+
+    @Test func pendingComponentEffectHonorsRevocationBeforePinnedRename() async throws {
+        let f = try CleanerFixture()
+        let url = try f.installWidget("Widget", id: "test.example.widget")
+        try await f.approveComponents([url.deletingLastPathComponent()])
+        let component = try await f.componentFact(url)
+        let review = try await f.service.reviewComponent(component)
+        let batch = try await f.journal.beginComponent(target: review.target, candidate: review.candidate)
+        var prefs = try await f.journal.record().preferences
+        prefs.approvedComponentRoots = []
+        let revoked = prefs
+        let trash = f.trash
+        let journal = f.journal
+        await #expect(throws: ApplicationCleanupJournalError.componentApprovalRevoked) {
+            try await journal.move(candidate: review.candidate, batchID: batch,
+                                   mutation: ApplicationTrashMutation(trashDirectory: { _ in trash }),
+                                   validate: { try await journal.updatePreferences(revoked) })
+        }
+        let result = try await journal.finish(batchID: batch)
+        #expect(result.status == .failed && f.exists(url))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: f.trash.path).isEmpty)
+    }
+
+    @Test func previousPreferenceAndActivityPayloadsDecodeWithoutComponentFields() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let app = try await f.fact(url)
+        var preferences = ApplicationCleanerPreferences()
+        preferences.smartDeleteEnabled = true
+        preferences.protectedBundleIDs = [app.bundleID]
+        let preferenceData = try JSONEncoder().encode(preferences)
+        let previousPreferenceJSON = try JSONSerialization.jsonObject(with: preferenceData)
+        var previousPreferences = try #require(previousPreferenceJSON as? [String: Any])
+        previousPreferences.removeValue(forKey: "approvedComponentRoots")
+        let decoded = try JSONDecoder().decode(ApplicationCleanerPreferences.self,
+                                                from: JSONSerialization.data(withJSONObject: previousPreferences))
+        #expect(decoded.approvedComponentRoots == nil)
+        #expect(decoded.smartDeleteEnabled && decoded.protectedBundleIDs == [app.bundleID])
+        let target = ApplicationCleanupTarget(app)
+        let targetData = try JSONEncoder().encode(target)
+        let targetJSON = try JSONSerialization.jsonObject(with: targetData)
+        var oldTarget = try #require(targetJSON as? [String: Any])
+        oldTarget.removeValue(forKey: "component")
+        let restored = try JSONDecoder().decode(ApplicationCleanupTarget.self,
+                                                 from: JSONSerialization.data(withJSONObject: oldTarget))
+        #expect(restored.component == nil && restored.identity == app.identity && restored.bundleID == app.bundleID)
+    }
+
+    @Test func changedTrashedComponentMetadataOrNewManagedClaimBlocksUndo() async throws {
+        let receiptState = ComponentReceiptFixtureState()
+        let f = try CleanerFixture(componentReceiptCheck: { _ in await receiptState.current() })
+        let url = try f.installWidget("Widget", id: "test.example.widget")
+        try await f.approveComponents([url.deletingLastPathComponent()])
+        let component = try await f.componentFact(url)
+        let review = try await f.service.reviewComponent(component)
+        let removal = try await f.service.executeComponent(review)
+        let receipt = try #require(removal.items.first?.receipt)
+        await receiptState.update(.claimed)
+        await #expect(throws: ApplicationDataProtectionError.self) {
+            try await f.service.undo(activityID: removal.id, candidateID: url.path)
+        }
+        #expect(!f.exists(url) && f.exists(receipt.trashURL))
+        await receiptState.update(.unclaimed)
+        let info = receipt.trashURL.appendingPathComponent("Info.plist")
+        let infoData = try Data(contentsOf: info)
+        let infoPlist = try PropertyListSerialization.propertyList(from: infoData, format: nil)
+        var values = try #require(infoPlist as? [String: Any])
+        values["CFBundleVersion"] = "changed"
+        // A changed nested metadata file can leave the enclosing component
+        // directory inode intact. The portable fingerprint must block Undo.
+        try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: info)
+        await #expect(throws: ApplicationDataProtectionError.self) {
+            try await f.service.undo(activityID: removal.id, candidateID: url.path)
+        }
+        #expect(!f.exists(url) && ApplicationFileIdentity.read(at: receipt.trashURL) == component.identity?.file)
     }
 
 }

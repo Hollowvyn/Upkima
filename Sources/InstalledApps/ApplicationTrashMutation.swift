@@ -58,10 +58,11 @@ package struct ApplicationTrashMutation: Sendable {
     package func prepare(_ candidate: ApplicationDataCandidate, userProtectedDirectories: [String] = []) throws -> ApplicationTrashReceipt {
         guard candidate.canSelect, candidate.reversible, let identity = candidate.identity,
               candidate.category == .applicationBundle ? identity.isDirectory : identity.owner == geteuid(),
-              candidate.category == .applicationBundle || !identity.isDirectory || candidate.directoryFingerprint != nil else {
+              Self.opaqueBundle(candidate.category) || !identity.isDirectory || candidate.directoryFingerprint != nil else {
             throw ApplicationTrashError.unauthorized
         }
         guard identity.file.device == identity.parent.device else { throw ApplicationTrashError.differentVolume }
+        if Self.opaqueBundle(candidate.category), !identity.isDirectory { throw ApplicationTrashError.unauthorized }
         try Self.checkOriginalLocation(candidate.url, category: candidate.category, userProtectedDirectories: userProtectedDirectories)
         let original = try Endpoint(candidate.url)
         guard try original.read() == identity else { throw ApplicationTrashError.changed }
@@ -83,7 +84,8 @@ package struct ApplicationTrashMutation: Sendable {
             let suffix = candidate.url.pathExtension
             let stem = candidate.url.deletingPathExtension().lastPathComponent
             let alternative = stem + " (Upkima \(UUID().uuidString))" + (suffix.isEmpty ? "" : "." + suffix)
-            target = Self.validName(alternative) ? alternative : "Upkima-\(UUID().uuidString)" + (candidate.category == .applicationBundle ? ".app" : "")
+            let finalSuffix = Self.opaqueBundle(candidate.category) && !suffix.isEmpty ? "." + suffix : ""
+            target = Self.validName(alternative) ? alternative : "Upkima-\(UUID().uuidString)" + finalSuffix
             guard try trash.vacant(target) else { throw ApplicationTrashError.conflict }
         }
         let destination = directory.appendingPathComponent(target, isDirectory: identity.isDirectory)
@@ -214,7 +216,27 @@ package struct ApplicationTrashMutation: Sendable {
 
     private static func checkOriginalLocation(_ url: URL, category: ApplicationDataCategory, userProtectedDirectories: [String]) throws {
         guard url.isFileURL, !insideTrash(url) else { throw ApplicationTrashError.unauthorized }
-        let allowed: ApplicationPathProtection.Kind = category == .applicationBundle ? .applicationBundle : .applicationData
+        let allowed: ApplicationPathProtection.Kind
+        switch category {
+        case .applicationBundle:
+            allowed = .applicationBundle
+            let parentKind = ApplicationPathProtection.kind(of: url.deletingLastPathComponent().path)
+            guard parentKind == nil else { throw ApplicationTrashError.unauthorized }
+        case .componentBundle:
+            allowed = .applicationComponent
+            let parent = url.deletingLastPathComponent()
+            let expected: String
+            switch url.pathExtension.lowercased() {
+            case "wdgt": expected = "widgets"
+            case "prefpane": expected = "preferencepanes"
+            default: throw ApplicationTrashError.unauthorized
+            }
+            guard parent.lastPathComponent.lowercased() == expected,
+                  parent.deletingLastPathComponent().lastPathComponent.lowercased() == "library" else {
+                throw ApplicationTrashError.unauthorized
+            }
+        default: allowed = .applicationData
+        }
         guard ApplicationPathProtection.kind(of: url.path) == allowed else { throw ApplicationTrashError.unauthorized }
         if let reason = ApplicationPathProtection.repositoryReason(in: url.deletingLastPathComponent().path) {
             throw ApplicationTrashError.protected(reason)
@@ -226,6 +248,10 @@ package struct ApplicationTrashMutation: Sendable {
         if ApplicationPathProtection.overlapsUserProtectedDirectory(url.path, protectedDirectories: userProtectedDirectories) {
             throw ApplicationTrashError.protected("This item is inside or contains a user-designated protected directory.")
         }
+    }
+
+    private static func opaqueBundle(_ category: ApplicationDataCategory) -> Bool {
+        category == .applicationBundle || category == .componentBundle
     }
 
     fileprivate static func validName(_ name: String) -> Bool {

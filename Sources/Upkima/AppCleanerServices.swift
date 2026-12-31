@@ -105,6 +105,11 @@ extension AppSession {
         case .reviewLeftovers(let proposal): beginSmartDeleteReview(proposal)
         case .ignoreLeftovers(let id): ignoreSmartDeleteProposal(id)
         case .refreshLeftovers: refreshSmartDelete()
+        case .refreshComponents: refreshComponents()
+        case .selectComponent(let component): appCleaner.selectComponent(component)
+        case .reviewComponent(let component): beginComponentReview(component)
+        case .setComponentRoots(let roots): setComponentRoots(roots)
+        case .setComponentProtection(let component, let value): setComponentProtection(component, value: value)
         case .reveal(let url):
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             else { NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()]) }
@@ -114,8 +119,10 @@ extension AppSession {
             appCleaner.cancelReview()
             appCleaner.finishDroppedCopy(path)
             if let next = appCleaner.selectedApp { beginCleanerReview(next) }
-        case .prepareRemoval: prepareCleanerRemoval()
-        case .confirmRemoval(let confirmation): performCleanerRemoval(confirmation)
+        case .prepareRemoval:
+            if appCleaner.mode == .components { prepareComponentRemoval() } else { prepareCleanerRemoval() }
+        case .confirmRemoval(let confirmation):
+            if appCleaner.componentReview != nil { performComponentRemoval(confirmation) } else { performCleanerRemoval(confirmation) }
         case .cancelConfirmation:
             appCleaner.dismissConfirmation()
             if !appCleaner.isMutating { cleanerManagedReview = nil }
@@ -297,6 +304,7 @@ extension AppSession {
                 let result = try await service.undo(activityID: activityID, candidateID: candidateID)
                 try await loadCleanerRecord(service)
                 if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
+                if result.target.component != nil { await reloadComponents(service) }
                 appCleaner.end(message: result.reason ?? "Restore finished. See Activity.")
                 appUpdateRuntime.inventoryDidChange()
             } catch { try? await loadCleanerRecord(service); appCleaner.end(message: error.localizedDescription) }
@@ -321,6 +329,7 @@ extension AppSession {
 
     func saveCleanerPreferences(_ preferences: ApplicationCleanerPreferences) {
         guard let journal = cleanerJournal, appCleaner.begin(.reviewing) else { return }
+        let previous = appCleaner.preferences
         cleanerTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -328,8 +337,16 @@ extension AppSession {
                 let current = try await journal.record()
                 guard cleanerJournal === journal else { return }
                 appCleaner.loadRecord(current, protectedDirectories: config.protectedDirectoryPaths)
-                await configureSmartDelete(current.preferences)
+                let next = current.preferences
+                let changedProtection = previous.protectedBundleIDs != next.protectedBundleIDs ||
+                    previous.protectedPaths != next.protectedPaths || previous.protectRunningApps != next.protectRunningApps
+                if previous.smartDeleteEnabled != next.smartDeleteEnabled || previous.approvedTrashRoots != next.approvedTrashRoots || changedProtection {
+                    await configureSmartDelete(next)
+                }
                 appCleaner.end()
+                if appCleaner.mode == .components, previous.approvedComponentRoots != next.approvedComponentRoots || changedProtection {
+                    refreshComponents()
+                }
             } catch { appCleaner.end(message: error.localizedDescription); tell(error.localizedDescription, error: true) }
         }
     }
@@ -347,7 +364,7 @@ extension AppSession {
         saveCleanerPreferences(next)
     }
 
-    private func loadCleanerRecord(_ service: ApplicationCleanerService) async throws {
+    func loadCleanerRecord(_ service: ApplicationCleanerService) async throws {
         let record = try await service.record()
         guard cleanerService === service else { return }
         appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)

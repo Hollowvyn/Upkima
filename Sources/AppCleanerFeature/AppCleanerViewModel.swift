@@ -6,7 +6,14 @@ package enum AppCleanerMode: String, CaseIterable, Hashable, Sendable {
     case applications = "Applications"
     case dropZone = "Drop Zone"
     case leftovers = "Leftovers"
+    case components = "Widgets & Plug-ins"
     case activity = "Activity"
+}
+
+package enum ComponentFilter: String, CaseIterable, Hashable, Sendable {
+    case all = "All"
+    case widgets = "Widgets"
+    case plugIns = "Plug-ins"
 }
 
 package enum AppCleanerWork: Equatable, Sendable {
@@ -36,11 +43,20 @@ package struct AppCleanerConfirmation: Identifiable, Equatable, Sendable {
 package final class AppCleanerViewModel {
     package var mode: AppCleanerMode = .applications
     package var search = ""
+    package var componentSearch = ""
+    package var componentFilter: ComponentFilter = .all
     package private(set) var apps: [InstalledApplication] = []
     package private(set) var selectedPath: String?
     package private(set) var droppedPaths: [String] = []
     package private(set) var dropWarnings: [String] = []
     package private(set) var review: ApplicationDataReview?
+    package private(set) var components: [InstalledComponent] = []
+    package private(set) var componentDirectories: [InstalledComponentDirectory] = []
+    package private(set) var componentReview: ComponentCleanupReview?
+    package private(set) var selectedComponentPath: String?
+    package private(set) var componentUnreadableRoots: [URL] = []
+    package private(set) var componentWarning: String?
+    package private(set) var hasScannedComponents = false
     package private(set) var reviewID: UUID?
     package private(set) var selectedIDs: Set<String> = []
     package private(set) var confirmation: AppCleanerConfirmation?
@@ -64,6 +80,70 @@ package final class AppCleanerViewModel {
     package var isBusy: Bool { work != nil }
     package var isMutating: Bool { work?.isMutation == true }
     package var selectedApp: InstalledApplication? { apps.first { $0.id == selectedPath } }
+    package var selectedComponent: InstalledComponent? { components.first { $0.id == selectedComponentPath } }
+
+    package func componentProtectionReason(_ component: InstalledComponent) -> String? {
+        if preferences.protectedPaths.contains(component.id) || preferences.protectedBundleIDs.contains(where: {
+            $0.caseInsensitiveCompare(component.bundleID) == .orderedSame
+        }) { return "Personally protected" }
+        return component.protectionReason
+    }
+
+    package var visibleComponents: [InstalledComponent] {
+        let query = componentSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return components.filter { component in
+            let matchesKind = componentFilter == .all || (componentFilter == .widgets && component.kind == .widget) ||
+                (componentFilter == .plugIns && component.kind == .plugIn)
+            return matchesKind && (preferences.showProtectedApps || componentProtectionReason(component) == nil) &&
+                (query.isEmpty || component.name.localizedCaseInsensitiveContains(query) ||
+                    component.id.localizedCaseInsensitiveContains(query) || component.bundleID.localizedCaseInsensitiveContains(query) ||
+                    component.host?.name.localizedCaseInsensitiveContains(query) == true)
+        }
+    }
+
+    package func setComponentDirectories(_ directories: [InstalledComponentDirectory]) { componentDirectories = directories }
+
+    package func replaceComponents(_ snapshot: InstalledComponentsSnapshot, directories: [InstalledComponentDirectory]) {
+        hasScannedComponents = true
+        componentDirectories = directories
+        components = snapshot.components.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+        componentUnreadableRoots = snapshot.unreadableRoots
+        componentWarning = snapshot.incomplete ? "Some widget or plug-in locations could not be read. Scan again before removing a component." : nil
+        if let selectedComponentPath, !components.contains(where: { $0.id == selectedComponentPath }) { self.selectedComponentPath = nil }
+        if let review = componentReview, !snapshot.components.contains(where: { review.target.matchesReviewedCopy($0) }) || snapshot.incomplete {
+            cancelReview()
+            message = "The reviewed component or its inventory changed. Review it again."
+        }
+    }
+
+    package func selectComponent(_ component: InstalledComponent) {
+        guard !isBusy, components.contains(where: { $0.id == component.id }) else { return }
+        selectedComponentPath = component.id
+    }
+
+    package func setComponentReview(_ value: ComponentCleanupReview) {
+        let keepSelection = componentReview.map { $0.target.matchesReviewedCopy(value.target) && $0.candidate == value.candidate } == true
+        let selected = keepSelection ? selectedIDs.contains(value.candidate.id) : value.canRemove
+        cancelReview()
+        componentReview = value
+        selectedComponentPath = value.target.id
+        mode = .components
+        reviewID = UUID()
+        if value.canRemove && selected { selectedIDs = [value.candidate.id] }
+        message = nil
+    }
+
+    package func clearComponentInventory() {
+        components = []
+        selectedComponentPath = nil
+        componentWarning = nil
+        componentUnreadableRoots = []
+        hasScannedComponents = false
+        if componentReview != nil { cancelReview() }
+    }
 
     package func protectionReason(for app: InstalledApplication) -> String? {
         ApplicationCleanerProtection(userProtectedDirectories: protectedDirectories,
@@ -135,9 +215,11 @@ package final class AppCleanerViewModel {
         let protectionChanged = self.protectedDirectories != protectedDirectories ||
             preferences.protectedBundleIDs != next.protectedBundleIDs || preferences.protectedPaths != next.protectedPaths ||
             preferences.protectRunningApps != next.protectRunningApps
+        let componentRootsChanged = preferences.approvedComponentRoots != next.approvedComponentRoots
         let monitoringChanged = preferences.smartDeleteEnabled != next.smartDeleteEnabled ||
             preferences.approvedTrashRoots != next.approvedTrashRoots
         preferences = next
+        if componentRootsChanged { clearComponentInventory() }
         if monitoringChanged {
             replaceSmartDeleteProposals([], monitoring: false, warning: nil)
         }
@@ -146,7 +228,7 @@ package final class AppCleanerViewModel {
             didLoadPreferences = true
             mode = next.startupMode == .dropZone ? .dropZone : .applications
         }
-        if protectionChanged, review != nil {
+        if protectionChanged, review != nil || componentReview != nil {
             cancelReview()
             message = "Application protection changed. Review the selected copy again."
         }
@@ -183,6 +265,7 @@ package final class AppCleanerViewModel {
         let previousByID = Dictionary(uniqueKeysWithValues: (previous?.candidates ?? []).map { ($0.id, $0) })
         let sameTarget = previous.map { $0.target.matchesReviewedCopy(value.target) } == true && smartDeleteReview == proposal
         review = value
+        componentReview = nil
         smartDeleteReview = proposal
         mode = proposal == nil ? .applications : .leftovers
         reviewID = UUID()
@@ -200,6 +283,7 @@ package final class AppCleanerViewModel {
 
     package func cancelReview() {
         review = nil
+        componentReview = nil
         smartDeleteReview = nil
         reviewID = nil
         selectedIDs.removeAll()
@@ -207,7 +291,7 @@ package final class AppCleanerViewModel {
     }
 
     package func setSelected(_ candidate: ApplicationDataCandidate, _ selected: Bool) {
-        guard !isBusy, candidate.canSelect, review?.candidates.contains(candidate) == true else { return }
+        guard !isBusy, candidate.canSelect, review?.candidates.contains(candidate) == true || componentReview?.candidate == candidate else { return }
         if selected { selectedIDs.insert(candidate.id) } else { selectedIDs.remove(candidate.id) }
         confirmation = nil
     }
@@ -219,6 +303,9 @@ package final class AppCleanerViewModel {
     }
 
     package var selectedCandidates: [ApplicationDataCandidate] {
+        if let review = componentReview {
+            return review.canRemove && selectedIDs.contains(review.candidate.id) ? [review.candidate] : []
+        }
         let candidates = review?.candidates.filter { selectedIDs.contains($0.id) && $0.canSelect } ?? []
         return candidates.filter { item in
             !candidates.contains { parent in
@@ -241,7 +328,9 @@ package final class AppCleanerViewModel {
     }
 
     package var canSubmit: Bool {
-        guard !isBusy, pending == nil, warning == nil, let review else { return false }
+        guard !isBusy, pending == nil else { return false }
+        if let component = componentReview { return componentWarning == nil && component.canRemove && selectedIDs == [component.candidate.id] }
+        guard warning == nil, let review else { return false }
         switch review.intent {
         case .leftovers:
             guard let proposal = smartDeleteReview, smartDeleteProposals.contains(proposal) else { return false }

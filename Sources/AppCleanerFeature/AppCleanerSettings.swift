@@ -27,7 +27,7 @@ package struct AppCleanerSettings: View {
                     Text("Drop Zone").tag(ApplicationCleanerPreferences.StartupMode.dropZone)
                 }.labelsHidden().frame(width: 170)
             }
-            Toggle("Show protected applications", isOn: Binding(get: { model.preferences.showProtectedApps }, set: { value in
+            Toggle("Show protected applications and components", isOn: Binding(get: { model.preferences.showProtectedApps }, set: { value in
                 update { $0.showProtectedApps = value }
             })).toggleStyle(.switch).controlSize(.small)
             Toggle("Protect running applications", isOn: Binding(get: { model.preferences.protectRunningApps }, set: { value in

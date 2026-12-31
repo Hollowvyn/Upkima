@@ -22,7 +22,10 @@ import Testing
 
     @Test(arguments: ["Library/Application Support/Example", "Library/Preferences", "Library/Containers/Example/Data",
                       "Library/Group Containers/Shared", "Library/Keychains", "Library/Application Support/MobileSync/Backup",
-                      "Example.app/Contents/Resources", "Backups.backupdb/2026", "Library/Backups/Upkima"])
+                      "Example.app/Contents/Resources", "Backups.backupdb/2026", "Library/Backups/Upkima",
+                      "Library/Widgets/Example.wdgt/Contents", "Library/PreferencePanes/Example.prefPane/Contents",
+                      "Library/Audio/Plug-Ins/Components/Example.component/Contents", "Library/QuickLook",
+                      "Example.app/Contents/PlugIns/Helper.appex/Contents", "Library/Spotlight/Example.mdimporter"])
     func protectedRootNeverReturnsAMoveOrLooksUpTrash(_ relativePath: String) throws {
         try withRoot { root in
             let url = root.appending(path: relativePath)
@@ -47,21 +50,29 @@ import Testing
         }
     }
 
-    @Test func ordinaryFolderReportsProtectedBundleAndKeychainWithoutBlockingOtherFiles() throws {
+    @Test func ordinaryFolderReportsProtectedBundlesComponentsAndKeychainWithoutBlockingOtherFiles() throws {
         try withRoot { root in
             let inbox = root.appending(component: "Inbox")
-            let watched = try folder(at: inbox, rules: [Rule(name: "All files", extensions: ["app", "txt", "keychain-db"], destination: "Filed")])
+            let watched = try folder(at: inbox, rules: [Rule(name: "All files", extensions: ["app", "wdgt", "prefpane", "txt", "keychain-db"], destination: "Filed")])
             let bundle = inbox.appending(path: "Example.app/Contents")
             try files.createDirectory(at: bundle, withIntermediateDirectories: true)
             try Data([1]).write(to: bundle.appending(component: "Info.plist"))
             let keychain = inbox.appending(component: "backup.keychain-db")
             try Data([2]).write(to: keychain)
+            let widget = inbox.appending(path: "Example.wdgt/Contents")
+            let pane = inbox.appending(path: "Example.prefPane/Contents")
+            try files.createDirectory(at: widget, withIntermediateDirectories: true)
+            try files.createDirectory(at: pane, withIntermediateDirectories: true)
+            try Data([4]).write(to: widget.appending(component: "Info.plist"))
+            try Data([5]).write(to: pane.appending(component: "Info.plist"))
             let note = inbox.appending(component: "Example.app-notes.txt")
             try Data([3]).write(to: note)
             let report = try Engine.review(watched)
             let reasons = Dictionary(uniqueKeysWithValues: report.unmatched.map { ($0.name, $0.reason) })
             #expect(reasons["Example.app"]?.contains("Protected application bundle") == true)
             #expect(reasons["backup.keychain-db"]?.contains("Protected credentials") == true)
+            #expect(reasons["Example.wdgt"]?.contains("Protected application component") == true)
+            #expect(reasons["Example.prefPane"]?.contains("Protected application component") == true)
             let move = try #require(report.plans.first)
             #expect(report.plans.map(\.source) == [note])
             #expect(move.blockedReason == nil)
@@ -69,6 +80,8 @@ import Testing
             #expect(try Data(contentsOf: move.destination) == Data([3]))
             #expect(try Data(contentsOf: bundle.appending(component: "Info.plist")) == Data([1]))
             #expect(try Data(contentsOf: keychain) == Data([2]))
+            #expect(try Data(contentsOf: widget.appending(component: "Info.plist")) == Data([4]))
+            #expect(try Data(contentsOf: pane.appending(component: "Info.plist")) == Data([5]))
         }
     }
 
@@ -82,6 +95,12 @@ import Testing
             #expect(blocked.blockedReason?.contains("Protected application bundle") == true)
             #expect(throws: RuleError.self) { try Engine.prepare(blocked) }
             #expect(!files.fileExists(atPath: inbox.appending(component: "Made.app").path))
+
+            watched.rules[0].destination = "Made.prefPane"
+            let component = try #require(Engine.preview(watched).first)
+            #expect(component.blockedReason?.contains("Protected application component") == true)
+            #expect(throws: RuleError.self) { try Engine.prepare(component) }
+            #expect(!files.fileExists(atPath: inbox.appending(component: "Made.prefPane").path))
 
             let support = root.appending(path: "Library/Application Support/Example")
             try files.createDirectory(at: support, withIntermediateDirectories: true)
@@ -135,9 +154,63 @@ import Testing
             for relative in ["LiBrArY/Preferences/Example", "Old.APP/Contents", "Library/Application Support/MobileSync/Backup/Device"] {
                 #expect(ruleLocationProtectionReason(root.appending(path: relative).path) != nil)
             }
-            for relative in ["Library Exports/Preferences", "Old.app-notes/Contents", "Library/CloudStorage/Ordinary Documents"] {
+            for relative in ["Library Exports/Preferences", "Old.app-notes/Contents", "Library/CloudStorage/Ordinary Documents",
+                             "Library/Widgets Export/Notes", "Library/Audio/Samples", "Widget.wdgt.zip", "PreferencePane.prefPane Notes"] {
                 #expect(ruleLocationProtectionReason(root.appending(path: relative).path) == nil)
             }
+        }
+    }
+
+    @Test func outerComponentBoundaryAndSystemLocationHavePriorityOverEmbeddedHelpers() throws {
+        try withRoot { root in
+            let embedded = root.appending(path: "Editor.app/Contents/PlugIns/Widget.appex/Contents")
+            #expect(ruleLocationProtectionReason(embedded.path)?.contains("Protected application bundle") == true)
+            let helper = root.appending(path: "LiBrArY/PreferencePanes/Legacy.PREFpane/Contents/Helper.app/Contents")
+            #expect(ruleLocationProtectionReason(helper.path)?.contains("Protected application component") == true)
+            let plugin = root.appending(path: "Library/Audio/Plug-Ins/VST3/Synth.vst3/Contents")
+            #expect(ruleLocationProtectionReason(plugin.path)?.contains("Protected application component") == true)
+        }
+        #expect(ruleLocationProtectionReason("/Library/PreferencePanes/System.prefPane/Contents")?.contains("Protected system-managed") == true)
+    }
+
+    @Test func legacyPlanAndReceiptCannotMoveOrUndoInsideAComponentPackage() throws {
+        try withRoot { root in
+            let location = root.appending(path: "Library/Widgets/Clock.wdgt/Contents")
+            let filed = location.appending(component: "Filed", directoryHint: .isDirectory)
+            try files.createDirectory(at: filed, withIntermediateDirectories: true)
+            let source = location.appending(component: "Settings.txt")
+            let destination = filed.appending(component: source.lastPathComponent)
+            let bytes = Data("widget settings".utf8)
+            try bytes.write(to: source)
+            let originalDirectory = try Directory(location.path)
+            let destinationDirectory = try Directory(parent: originalDirectory, child: "Filed")
+            let observedSource = try originalDirectory.readyFile(source.lastPathComponent)
+            let original = try #require(observedSource)
+            // Model an old plan/receipt created before component protections
+            // existed. The normal planner would never produce either today.
+            let stalePlan = Plan(folderID: UUID(), ruleID: UUID(), ruleName: "Old rule", source: source,
+                                 destination: destination, trash: false, externalDestination: nil,
+                                 root: originalDirectory.identity, original: original)
+            let prepared = MoveReceipt(rootPath: location.path, source: source.lastPathComponent, folder: "Filed",
+                                       target: destination.lastPathComponent, isExternal: false, original: original,
+                                       rootID: originalDirectory.identity, destinationID: destinationDirectory.identity,
+                                       rootStamp: originalDirectory.stamp, destinationStamp: destinationDirectory.stamp,
+                                       retainedCount: nil, retained: [:])
+            #expect(throws: RuleError.self) { try Engine.prepare(stalePlan) }
+            #expect(throws: RuleError.self) { try Engine.perform(prepared) }
+            #expect(try Data(contentsOf: source) == bytes)
+            #expect(!files.fileExists(atPath: destination.path))
+
+            // Simulate a committed move performed by the older app. Recovery
+            // may observe it, but must never replay it or allow Undo to modify
+            // files inside a component now recognized as protected.
+            try files.moveItem(at: source, to: destination)
+            let recoveredMove = try Engine.recover(prepared)
+            let recovered = try #require(recoveredMove)
+            #expect(recovered.canUndo)
+            #expect(throws: RuleError.self) { try Engine.undo(recovered) }
+            #expect(!files.fileExists(atPath: source.path))
+            #expect(try Data(contentsOf: destination) == bytes)
         }
     }
 

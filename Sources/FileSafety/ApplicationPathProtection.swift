@@ -7,6 +7,7 @@ import Foundation
 package enum ApplicationPathProtection {
     package enum Kind: Equatable, Sendable {
         case applicationBundle
+        case applicationComponent
         case applicationData
         case sharedApplicationData
         case credentials
@@ -18,6 +19,7 @@ package enum ApplicationPathProtection {
         var reason: String {
             switch self {
             case .applicationBundle: "Protected application bundle. Use application management to review it."
+            case .applicationComponent: "Protected application component. Folder rules leave widgets, plug-ins and preference panes in place."
             case .applicationData: "Protected application data. Folder rules leave settings and support files in place."
             case .sharedApplicationData: "Protected shared application data. Other apps may rely on these files."
             case .credentials: "Protected credentials or Keychain data."
@@ -34,6 +36,18 @@ package enum ApplicationPathProtection {
         "containers", "launchagents", "launchdaemons", "httpstorages", "webkit",
         "application scripts", "preferences archives"
     ]
+    private static let componentDirectories: Set<String> = [
+        "widgets", "preferencepanes", "screen savers", "quicklook", "spotlight",
+        "internet plug-ins", "contextual menu items", "colorpickers", "input methods",
+        "extensions", "systemextensions", "frameworks", "components", "plug-ins", "plugins",
+        "services", "automator", "scriptingadditions"
+    ]
+    private static let componentSuffixes: Set<String> = [
+        "wdgt", "prefpane", "saver", "qlgenerator", "mdimporter", "plugin", "bundle",
+        "component", "audiocomp", "vst", "vst3", "aaxplugin", "appex", "xpc", "framework",
+        "kext", "systemextension", "dext", "driver", "service", "webplugin", "safariextension"
+    ]
+    private static let audioComponentDirectories: Set<String> = ["plug-ins", "midi drivers", "presets"]
     private static let credentialDirectories: Set<String> = ["keychains", ".ssh", ".gnupg"]
     private static let repositoryMarkers = [".git", ".hg", ".svn"]
 
@@ -67,7 +81,23 @@ package enum ApplicationPathProtection {
         }
         if containsPair("library", "backups", in: components) { return .applicationBackup }
         if containsPair("library", "group containers", in: components) { return .sharedApplicationData }
-        if componentKinds.contains(.applicationBundle) { return .applicationBundle }
+        // The outermost package boundary determines which object owns an
+        // embedded component or helper. An app inside a preference pane, or
+        // an independent extension inside an app, must not be treated as a
+        // standalone installation at its nested path.
+        for (index, component) in components.enumerated() {
+            if let kind = componentKind(component), kind == .applicationBundle || kind == .applicationComponent {
+                return kind
+            }
+            if component == "library", index + 1 < components.count {
+                let directory = components[index + 1]
+                if componentDirectories.contains(directory) { return .applicationComponent }
+                if directory == "audio", index + 2 < components.count,
+                   audioComponentDirectories.contains(components[index + 2]) { return .applicationComponent }
+                if directory == "safari", index + 2 < components.count,
+                   ["extensions", "plug-ins"].contains(components[index + 2]) { return .applicationComponent }
+            }
+        }
         for (parent, child) in zip(components, components.dropFirst()) where parent == "library" {
             if applicationDirectories.contains(child) { return .applicationData }
         }
@@ -82,6 +112,9 @@ package enum ApplicationPathProtection {
         if repositoryMarkers.contains(component) { return .repository }
         if ["backups.backupdb", ".mobilebackups", ".timemachine"].contains(component) { return .deviceBackup }
         if component.hasSuffix(".app") { return .applicationBundle }
+        if let dot = component.lastIndex(of: "."), componentSuffixes.contains(String(component[component.index(after: dot)...])) {
+            return .applicationComponent
+        }
         return nil
     }
 

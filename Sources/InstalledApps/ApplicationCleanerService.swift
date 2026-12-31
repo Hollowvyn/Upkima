@@ -21,6 +21,18 @@ package struct ApplicationDropResolution: Sendable {
     package let snapshot: InstalledAppsSnapshot?
 }
 
+/// The review deliberately covers one exact component package only. Its
+/// host, preferences, support data and other components are never selected.
+package struct ComponentCleanupReview: Equatable, Sendable {
+    package let target: InstalledComponent
+    package let candidate: ApplicationDataCandidate
+    package let approvedRoots: [URL]
+    package let userProtectedDirectories: [String]
+
+    package var canRemove: Bool { candidate.canSelect }
+    package var warnings: [String] { [candidate.protectionReason, candidate.warning].compactMap { $0 } }
+}
+
 /// A Homebrew plan is retained from its own review. Viewing a Cleaner row is
 /// not approval of this irreversible package-manager action.
 package struct ApplicationCleanerManagedReview: Sendable {
@@ -148,6 +160,135 @@ package actor ApplicationCleanerService {
             throw ApplicationDataProtectionError.protected(result.rejected.first?.reason ?? "The application could not be verified.")
         }
         return app
+    }
+
+    package func refreshComponents() async throws -> InstalledComponentsSnapshot {
+        let roots = try await journal.record().preferences.approvedComponentRoots ?? []
+        return try await inventory.refreshComponents(approvedRoots: roots)
+    }
+
+    package func reviewComponent(_ component: InstalledComponent) async throws -> ComponentCleanupReview {
+        try await makeComponentReview(component, ticket: nil)
+    }
+
+    @discardableResult
+    package func executeComponent(_ review: ComponentCleanupReview,
+                                  progress: @escaping Progress = { _ in }) async throws -> ApplicationCleanupActivity {
+        guard review.canRemove, review.target.ownershipChecked, review.candidate.category == .componentBundle else {
+            throw ApplicationDataProtectionError.protected(review.candidate.protectionReason ?? "This component cannot be removed.")
+        }
+        guard let ticket = await registry.reserve(kind: .removal, url: review.target.url, bundleID: review.target.bundleID,
+                                                  copyIdentity: review.target.identity?.file.token) else {
+            throw ApplicationCleanerError.busy
+        }
+        do {
+            let directories = try await validateComponent(review, ticket: ticket)
+            try Task.checkCancellation()
+            let batch = try await journal.beginComponent(target: review.target, candidate: review.candidate)
+            await progress(ApplicationCleanerProgress(batchID: batch, completed: 0, total: 1, current: review.candidate.url))
+            var stopped: String?
+            do {
+                _ = try await journal.move(candidate: review.candidate, batchID: batch, mutation: trash,
+                                           userProtectedDirectories: directories, validate: {
+                    _ = try await self.validateComponent(review, ticket: ticket)
+                })
+            } catch {
+                let reason = error is CancellationError ? "Cancelled before moving the component." : error.localizedDescription
+                try await recordSafeFailure(review.candidate, batchID: batch, reason: reason)
+                stopped = reason
+            }
+            let result = try await journal.finish(batchID: batch, reason: stopped)
+            await progress(ApplicationCleanerProgress(batchID: batch, completed: 1, total: 1, current: nil))
+            await registry.release(ticket)
+            await refreshAfterMutation()
+            return result
+        } catch {
+            await registry.release(ticket)
+            await refreshAfterMutation()
+            throw error
+        }
+    }
+
+    private func makeComponentReview(_ listed: InstalledComponent, ticket: UUID?) async throws -> ComponentCleanupReview {
+        let approved = try await journal.record().preferences.approvedComponentRoots ?? []
+        let current: InstalledComponent
+        var openPaths = Set<URL>()
+        if listed.canReviewRemoval {
+            // Only this explicit review inspects running processes for open
+            // paths within this selected component. A missing match grants
+            // no ownership by itself. The exact bundle/receipt is re-read
+            // after the potentially slow inspection.
+            let running = await inventory.currentRunningApplications()
+            let opened = try await inspectOpenFiles(Set(running.map(\.processID)), [listed.url])
+            openPaths = opened.paths
+            guard let exact = try await inventory.revalidateComponent(listed, approvedRoots: approved),
+                  listed.matchesExactCopy(exact) else { throw ApplicationDataProtectionError.reviewChanged }
+            current = exact
+        } else {
+            // Embedded, managed and unsupported formats can be inspected for
+            // guidance, but have no independently executable Trash action.
+            let snapshot = try await inventory.refreshComponents(approvedRoots: approved)
+            guard let exact = snapshot.components.first(where: { listed.matchesExactCopy($0) }) else {
+                throw ApplicationDataProtectionError.reviewChanged
+            }
+            current = exact
+        }
+        let settings = try await readProtection()
+        let latestApprovals = try await journal.record().preferences.approvedComponentRoots ?? []
+        guard Set(latestApprovals) == Set(approved) else { throw ApplicationDataProtectionError.reviewChanged }
+        let running = await inventory.currentRunningApplications()
+        let runningFacts = InstalledAppsSnapshot(applications: [], runningApplications: running)
+        let active = await registry.active()
+        let reason: String?
+        if let protection = settings.personalReason(bundleID: current.bundleID, url: current.url) {
+            reason = protection
+        } else if let unavailable = current.protectionReason {
+            reason = unavailable
+        } else if current.location != .userStandalone || current.host != nil ||
+                    !Self.supportedStandaloneComponent(current.format) || !current.canReviewRemoval ||
+                    !current.ownershipChecked || current.managedClaim || current.identity?.isDirectory != true ||
+                    current.metadataFingerprint == nil {
+            reason = "This component is embedded, managed, or its standalone ownership cannot be verified. Review it in its host or installer."
+        } else if let active, active.id != ticket {
+            reason = "Another application operation is in progress. Review this component again when it finishes."
+        } else if !current.relatedProcessIDs(in: runningFacts).isEmpty || !openPaths.isEmpty {
+            reason = "A host or process may be using this component. Close it safely and review again."
+        } else if ApplicationDataIdentity.read(at: current.url) != current.identity {
+            reason = "The reviewed component identity changed. Scan again."
+        } else {
+            reason = nil
+        }
+        var evidence: Set<ApplicationDataEvidence> = [.exactComponentCopy]
+        if current.ownershipChecked && !current.managedClaim && current.location == .userStandalone {
+            evidence.insert(.standaloneOwnershipVerified)
+        }
+        let candidate = ApplicationDataCandidate(url: current.url, category: .componentBundle, size: nil,
+            evidence: evidence, relatedCopyPaths: current.host.map { [$0.url] } ?? [],
+            availability: reason == nil ? .trash : .protected, protectionReason: reason,
+            recommendedSelection: reason == nil, reversible: reason == nil,
+            warning: reason == nil ? "Only this exact standalone component package will move to Trash." : nil,
+            identity: current.identity, directoryFingerprint: nil)
+        return ComponentCleanupReview(target: current, candidate: candidate, approvedRoots: approved,
+                                      userProtectedDirectories: settings.userProtectedDirectories)
+    }
+
+    private func validateComponent(_ review: ComponentCleanupReview, ticket: UUID) async throws -> [String] {
+        let current = try await makeComponentReview(review.target, ticket: ticket)
+        guard current.canRemove else {
+            throw ApplicationDataProtectionError.protected(current.candidate.protectionReason ?? "This component is no longer eligible for removal.")
+        }
+        guard review.target.matchesReviewedCopy(current.target), current.candidate.identity == review.candidate.identity,
+              current.candidate.evidence == review.candidate.evidence,
+              Set(current.approvedRoots) == Set(review.approvedRoots),
+              Set(current.userProtectedDirectories) == Set(review.userProtectedDirectories) else {
+            throw ApplicationDataProtectionError.reviewChanged
+        }
+        try Task.checkCancellation()
+        return current.userProtectedDirectories
+    }
+
+    private nonisolated static func supportedStandaloneComponent(_ format: InstalledComponentFormat) -> Bool {
+        format == .legacyWidget || format == .preferencePane
     }
 
     package func review(_ app: InstalledApplication, authorizedLibrary: URL? = nil,
@@ -603,6 +744,9 @@ package actor ApplicationCleanerService {
     }
 
     private func validateRestore(_ target: ApplicationCleanupTarget, item: ApplicationCleanupItem) async throws -> [String] {
+        if let component = target.component {
+            return try await validateComponentRestore(target, component: component, item: item)
+        }
         try Task.checkCancellation()
         let snapshot = try await inventory.freshSnapshot()
         let settings = try await readProtection()
@@ -642,6 +786,58 @@ package actor ApplicationCleanerService {
         }
         try Task.checkCancellation()
         return latest.userProtectedDirectories
+    }
+
+    private func validateComponentRestore(_ target: ApplicationCleanupTarget, component: ApplicationCleanupComponent,
+                                          item: ApplicationCleanupItem) async throws -> [String] {
+        try Task.checkCancellation()
+        guard Self.supportedStandaloneComponent(component.format), item.candidate.category == .componentBundle,
+              let receipt = item.receipt, item.canRestore, receipt.originalURL.path == target.url.path,
+              receipt.originalIdentity.file == target.identity else { throw ApplicationDataProtectionError.reviewChanged }
+        let approved = try await journal.record().preferences.approvedComponentRoots ?? []
+        guard let root = await inventory.authorizedComponentRoot(component.root, format: component.format, approvedRoots: approved),
+              component.rootIdentity.matchesDirectoryLocation(root) else {
+            throw ApplicationDataProtectionError.protected("The original component folder changed or is no longer approved. Review the restoration manually.")
+        }
+        let snapshot = try await inventory.refreshComponents(approvedRoots: approved)
+        guard !snapshot.incomplete else { throw ApplicationDataProtectionError.reviewChanged }
+        if snapshot.components.contains(where: { other in
+            other.format == component.format && other.bundleID.caseInsensitiveCompare(target.bundleID) == .orderedSame &&
+                other.identity?.file != target.identity && other.location == .userStandalone
+        }) {
+            throw ApplicationDataProtectionError.protected("Another standalone component with this identifier is installed. Review restoration manually first.")
+        }
+        let paths = [receipt.originalURL, receipt.trashURL]
+        let running = await inventory.currentRunningApplications()
+        let opened = try await inspectOpenFiles(Set(running.map(\.processID)), paths)
+        let latestRunning = await inventory.currentRunningApplications()
+        guard InstalledComponent.relatedProcessIDs(format: component.format, urls: paths, bundleID: target.bundleID, running: running).isEmpty,
+              InstalledComponent.relatedProcessIDs(format: component.format, urls: paths, bundleID: target.bundleID, running: latestRunning).isEmpty,
+              opened.paths.isEmpty else {
+            throw ApplicationDataProtectionError.protected("Close the component's host and affected processes before restoring it.")
+        }
+        // Verify that the trashed package's critical metadata still matches
+        // its review and no installer now claims the original vacant path.
+        guard try await inventory.componentRestoreOwnership(trashURL: receipt.trashURL, originalURL: receipt.originalURL,
+            format: component.format, approvedRoots: approved, expectedMetadataFingerprint: component.metadataFingerprint) == .unclaimed else {
+            throw ApplicationDataProtectionError.protected("The trashed component changed or its original location is now managed. Review restoration manually.")
+        }
+        let finalRunning = await inventory.currentRunningApplications()
+        guard InstalledComponent.relatedProcessIDs(format: component.format, urls: paths, bundleID: target.bundleID,
+                                                   running: finalRunning).isEmpty else {
+            throw ApplicationDataProtectionError.protected("The component's host opened again. Close it before restoring.")
+        }
+        let settings = try await readProtection()
+        let latestApprovals = try await journal.record().preferences.approvedComponentRoots ?? []
+        guard Set(latestApprovals) == Set(approved), settings.personalReason(bundleID: target.bundleID, url: target.url) == nil,
+              !ApplicationPathProtection.overlapsUserProtectedDirectory(receipt.originalURL.path, protectedDirectories: settings.userProtectedDirectories),
+              !ApplicationPathProtection.overlapsUserProtectedDirectory(receipt.trashURL.path, protectedDirectories: settings.userProtectedDirectories),
+              let currentRoot = await inventory.authorizedComponentRoot(component.root, format: component.format, approvedRoots: latestApprovals),
+              root.matchesDirectoryLocation(currentRoot) else {
+            throw ApplicationDataProtectionError.protected("Component approval or protection changed. Review restoration again.")
+        }
+        try Task.checkCancellation()
+        return settings.userProtectedDirectories
     }
 
     private nonisolated static func samePath(_ lhs: URL, _ rhs: URL) -> Bool {

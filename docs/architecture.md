@@ -13,14 +13,14 @@ The table lists every direct dependency between production targets in the Swift 
 | RuleApplication | Rule service, repository contracts, folder repository, edit holds, file coordinator and automation runtime | RuleCore |
 | MacFileSystem | FSEvents, stable file inventory, folder access, live plan construction, move and Undo effects | RuleApplication, RuleCore, FileSafety |
 | AppUpdates | Offers, scan cadence, approved batches, executor, outcomes and restart policy | None |
-| InstalledApps | Local application discovery, evidence-based protection, Cleaner service, scoped SmartDelete monitoring, application-operation reservation and recovery journal | HomebrewUpdate, FileSafety |
+| InstalledApps | Local application discovery, evidence-based protection, Cleaner service, component inventory, scoped SmartDelete monitoring, application-operation reservation and recovery journal | HomebrewUpdate, FileSafety |
 | MacAppUpdates | Update classification, version inspection and catalog access | AppUpdates, HomebrewUpdate, InstalledApps |
 | HomebrewUpdate | Cask verification, commands and app launch lock | None |
 | LocalStore | SwiftData, the legacy SQLite importer, encryption, Keychain and store ownership | RuleApplication, RuleCore, AppUpdates |
 | SharedUI | Reusable visual controls and styles | None |
 | FolderFeatures | Folder screens, editor draft, preview choices, activity filter and import review | SharedUI, RuleCore |
 | AppUpdatesFeature | Updates screen, offer selections, running-app sheet and settings controls | SharedUI, AppUpdates |
-| AppCleanerFeature | Applications list, Drop Zone, Leftovers, cleanup selection, confirmation, preferences and application Activity | SharedUI, InstalledApps |
+| AppCleanerFeature | Applications list, Drop Zone, Leftovers, Widgets & Plug-ins, cleanup selection, confirmation, preferences and application Activity | SharedUI, InstalledApps |
 | Upkima | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All feature and adapter libraries |
 | UpkimaExecutable | Entry point shared by the SwiftPM executable and the native Xcode app | Upkima |
 | UpkimaUpdater | Wait for exit, upgrade Upkima, verify and reopen | HomebrewUpdate |
@@ -70,6 +70,8 @@ An application update reserves the application operation slot before quitting or
 App Cleaner uses the same copy facts without consulting the release catalog. When the user authorizes related Library paths, the policy attaches exact file and parent identities, ownership and usage evidence, and recommended selections. A managed uninstall receives a separately reviewed Homebrew plan. For an ordinary removal the service reserves the application-operation slot, writes an authenticated cleanup intent, moves the reviewed bundle to the same volume’s Trash, and verifies its identity before any selected support-file move. Every remaining candidate is reassessed immediately before its own effect. The updater invalidates offers when the local inventory changes.
 
 SmartDelete is an opt-in, session-owned observer. Filesystem events from application roots and separately approved volume Trash locations wake a debounced inventory reconciliation. The tracker requires the exact previously installed identity and two complete, consistent observations, and suppresses ambiguous, related, managed and Upkima-originated removals. The observer reads only matched bundle metadata and emits proposals without opening a window. A user-initiated leftovers review uses the same cleanup service with fresh proof, root approval and Library authorization. Revoking a monitoring approval or restoring a copy invalidates the active review.
+
+Component discovery uses the shared host inventory to read protected embedded extension metadata. Standalone enumeration is restricted to explicitly approved known component directories, and an exact component review verifies local package/managed ownership and host state. Verified user-owned legacy widgets and preference panes use the same application-operation reservation, durable journal and exclusive Trash rename, with a distinct component target and candidate category. Component receipts can be restored only after the original root, identity, current protection and destination vacancy are verified.
 
 The application cleanup journal uses a separate encrypted local record with a durable pending operation and completed Activity. An interrupted rename is reconciled by observing the two endpoints. A managed command whose outcome cannot be verified remains uncertain. An explicit close preserves that outcome in history without replaying any effects. Folder move recovery and its retention limit stay independent.
 

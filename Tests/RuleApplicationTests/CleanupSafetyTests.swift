@@ -66,10 +66,13 @@ import Testing
         #expect(try Data(contentsOf: f.source) == f.bytes)
     }
 
-    @Test @MainActor func automaticAgeCleanupWillNotStartInsideApplicationData() async throws {
+    @Test(arguments: ["Library/Application Support/Synthetic App", "Library/Widgets/Clock.wdgt/Contents",
+                      "Library/PreferencePanes/Example.prefPane/Contents", "Library/Audio/Plug-Ins/VST3/Synth.vst3"])
+    @MainActor func automaticAgeCleanupWillNotStartInsideApplicationData(_ relative: String) async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
-        let support = root.appending(path: "Library/Application Support/Synthetic App")
+        let support = root.appending(path: relative)
+        let protectedReason = relative.contains("Application Support") ? "Protected application data" : "Protected application component"
         try files.createDirectory(at: support, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
         let database = support.appending(component: "History.db")
@@ -87,13 +90,13 @@ import Testing
         folder.watching = true
         folder.includeExisting = true
         let watcher = ArrivalWatcher(onArrival: { _, _ in Issue.record("An application file reached automatic cleanup") },
-                                     onIssue: { _, reason in #expect(reason.contains("Protected application data")) })
+                                     onIssue: { _, reason in #expect(reason.contains(protectedReason)) })
         defer { watcher.stop(folder.id) }
         do {
             try await watcher.start(folder, includingExisting: true)
             Issue.record("A protected folder watch started")
         } catch {
-            #expect(error.localizedDescription.contains("Protected application data"))
+            #expect(error.localizedDescription.contains(protectedReason))
         }
         #expect(try Engine.preview(folder).isEmpty)
         #expect(try Data(contentsOf: database) == bytes)

@@ -21,12 +21,15 @@ private struct ApprovedDrop: Equatable, Sendable {
 package actor InstalledAppsService {
     package typealias RunningApplications = @Sendable () async -> [RunningApplicationFact]
     package typealias VerifyOwnership = @Sendable (URL, String, URL, String) -> Bool
+    package typealias ComponentReceiptCheck = @Sendable ([URL]) async throws -> ComponentReceiptStatus
 
     private let roots: [DiscoveryRoot]
     private let prefixes: [URL]
     private let supportHome: URL
     private let runningApplications: RunningApplications
     private let owns: VerifyOwnership
+    private let includeSystemComponentRoots: Bool
+    private let componentReceiptCheck: ComponentReceiptCheck
     private var additionalRoots: [DiscoveryRoot] = []
     private var approvedDrops: [String: ApprovedDrop] = [:]
     private var generation = 0
@@ -50,18 +53,133 @@ package actor InstalledAppsService {
         supportHome = URL.homeDirectory
         runningApplications = Self.liveRunningApplications
         owns = CaskTarget.owns
+        includeSystemComponentRoots = true
+        componentReceiptCheck = ComponentPackageReceiptInspector.check
     }
 
     /// Explicit roots and process facts let tests and the isolated debug app
     /// exercise inventory without scanning the user's applications or Library.
     package init(roots: [URL], prefixes: [URL] = [], supportHome: URL = URL.homeDirectory,
                  runningApplications: @escaping RunningApplications = { [] },
-                 owns: @escaping VerifyOwnership = CaskTarget.owns) {
+                 owns: @escaping VerifyOwnership = CaskTarget.owns,
+                 componentReceiptCheck: @escaping ComponentReceiptCheck = ComponentPackageReceiptInspector.check) {
         self.roots = roots.map { DiscoveryRoot(url: $0, location: .applicationRoot) }
         self.prefixes = prefixes
         self.supportHome = supportHome
         self.runningApplications = runningApplications
         self.owns = owns
+        includeSystemComponentRoots = false
+        self.componentReceiptCheck = componentReceiptCheck
+    }
+
+    package func componentDirectories() -> [InstalledComponentDirectory] {
+        ComponentDirectories.allowed(home: supportHome, includeSystem: includeSystemComponentRoots)
+    }
+
+    /// Verify the configured user Library and exact approved component root.
+    /// Shared/system roots can be inspected but never gain this mutation grant.
+    package func authorizedComponentRoot(_ url: URL, format: InstalledComponentFormat,
+                                         approvedRoots: [URL]) -> ApplicationDataIdentity? {
+        let allowed = componentDirectories()
+        guard let directory = ComponentDirectories.matching(url, in: allowed),
+              directory.location == .userStandalone, directory.formats.contains(format),
+              format.supportsStandaloneRemoval,
+              approvedRoots.contains(where: { ComponentDirectories.matching($0, in: allowed)?.id == directory.id }),
+              authorizedSupportLibrary(supportHome.appendingPathComponent("Library")) != nil else { return nil }
+        return ComponentInventoryScanner.directoryIdentity(directory, home: canonicalMetadataURL(supportHome) ?? supportHome)
+    }
+
+    package func refreshComponents(approvedRoots: [URL]) async throws -> InstalledComponentsSnapshot {
+        let apps = try await freshSnapshot()
+        let scanner = ComponentInventoryScanner(apps: apps, home: canonicalMetadataURL(supportHome) ?? supportHome,
+                                                allowed: componentDirectories())
+        let task = Task.detached(priority: .utility) { try scanner.scan(approvedRoots: approvedRoots) }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Revalidate only the selected standalone entry, its approved directory,
+    /// current app/host inventory and targeted package receipt evidence.
+    /// No other component directory is enumerated at this boundary.
+    package func revalidateComponent(_ reviewed: InstalledComponent, approvedRoots: [URL]) async throws -> InstalledComponent? {
+        let allowed = componentDirectories()
+        let home = canonicalMetadataURL(supportHome) ?? supportHome
+        guard let descriptor = ComponentDirectories.matching(reviewed.root, in: allowed),
+              let approved = authorizedComponentRoot(reviewed.root, format: reviewed.format, approvedRoots: approvedRoots),
+              reviewed.rootIdentity?.matchesDirectoryLocation(approved) == true,
+              reviewed.url.deletingLastPathComponent().path == descriptor.url.path else { return nil }
+        let initial = try await freshSnapshot()
+        let scanner = ComponentInventoryScanner(apps: initial, home: home, allowed: allowed)
+        guard let first = scanner.inspect(reviewed.url, directory: descriptor, rootIdentity: approved),
+              reviewed.matchesExactCopy(first.component) else { return nil }
+        guard first.component.canReviewRemoval else { return first.component }
+        let status: ComponentReceiptStatus
+        do { status = try await componentReceiptCheck(first.receiptPaths) }
+        catch is CancellationError { throw CancellationError() }
+        catch { status = .unavailable }
+        try Task.checkCancellation()
+
+        // A package lookup or external updater can take time. Re-read the
+        // shared inventory and exact component/root before exposing approval.
+        let latest = try await freshSnapshot()
+        guard let currentRoot = authorizedComponentRoot(reviewed.root, format: reviewed.format, approvedRoots: approvedRoots),
+              approved.matchesDirectoryLocation(currentRoot) else { return nil }
+        let fresh = ComponentInventoryScanner(apps: latest, home: home, allowed: allowed)
+        guard let current = fresh.inspect(reviewed.url, directory: descriptor, rootIdentity: currentRoot),
+              first.component.matchesExactCopy(current.component), first.receiptPaths == current.receiptPaths else { return nil }
+        return current.component.checkingReceipt(status)
+    }
+
+    /// Before a reviewed component restoration, verify its critical metadata
+    /// in Trash and check whether the original addresses have since acquired a
+    /// managed installation claim. Restoration never overwrites a destination.
+    package func componentRestoreOwnership(
+        trashURL: URL, originalURL: URL, format: InstalledComponentFormat, approvedRoots: [URL],
+        expectedMetadataFingerprint: String
+    ) async throws -> ComponentReceiptStatus {
+        let parent = originalURL.deletingLastPathComponent()
+        guard format.supportsStandaloneRemoval, originalURL.pathExtension.lowercased() == format.fileExtension,
+              canonicalMetadataURL(originalURL)?.path == originalURL.path,
+              let approved = authorizedComponentRoot(parent, format: format, approvedRoots: approvedRoots),
+              let trash = canonicalMetadataURL(trashURL), trash.pathExtension.lowercased() == format.fileExtension,
+              trash.pathComponents.contains(where: { [".trash", ".trashes"].contains($0.lowercased()) }),
+              let trashIdentity = ApplicationDataIdentity.read(at: trash), trashIdentity.isDirectory else { return .unavailable }
+        let metadata = ComponentBundleFacts(url: trash, format: format)
+        guard metadata.complete, metadata.fingerprint == expectedMetadataFingerprint else { return .unavailable }
+
+        var addresses = [URL]()
+        for path in metadata.receiptPaths {
+            if path.path == trash.path {
+                addresses.append(originalURL)
+            } else {
+                guard path.path.hasPrefix(trash.path + "/") else { return .unavailable }
+                addresses.append(originalURL.appendingPathComponent(String(path.path.dropFirst(trash.path.count + 1))))
+            }
+        }
+        let allowed = componentDirectories()
+        let home = canonicalMetadataURL(supportHome) ?? supportHome
+        let first = try await freshSnapshot()
+        guard !first.incomplete, first.componentClaimsComplete else { return .unavailable }
+        let before = ComponentInventoryScanner(apps: first, home: home, allowed: allowed)
+        if before.hasManagedClaim(originalURL) { return .claimed }
+        let status: ComponentReceiptStatus
+        do { status = try await componentReceiptCheck(addresses) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return .unavailable }
+        try Task.checkCancellation()
+        guard status == .unclaimed else { return status }
+
+        let latest = try await freshSnapshot()
+        guard !latest.incomplete, latest.componentClaimsComplete,
+              let current = authorizedComponentRoot(parent, format: format, approvedRoots: approvedRoots),
+              approved.matchesDirectoryLocation(current),
+              ApplicationDataIdentity.read(at: trash) == trashIdentity,
+              ComponentBundleFacts(url: trash, format: format).fingerprint == expectedMetadataFingerprint else { return .unavailable }
+        let after = ComponentInventoryScanner(apps: latest, home: home, allowed: allowed)
+        return after.hasManagedClaim(originalURL) ? .claimed : .unclaimed
     }
 
     /// An app inventory establishes usage in its configured home only. An
@@ -365,7 +483,8 @@ private struct InventoryScanner: Sendable {
             applications: applications.sorted { $0.url.path < $1.url.path },
             runningApplications: running, incomplete: !unreadable.isEmpty || links.incomplete,
             discoveredAt: started, unreadableRoots: unreadable.sorted { $0.path < $1.path },
-            caskLinks: links.values
+            caskLinks: links.values, componentClaims: links.componentValues,
+            componentClaimsComplete: links.componentClaimsComplete
         )
     }
 

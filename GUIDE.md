@@ -192,6 +192,14 @@ Choose **Review…** to inspect remaining files, then authorize your current Lib
 
 Monitoring continues while the window is closed. Disabling SmartDelete or quitting Upkima stops monitoring. New sessions establish a fresh baseline and do not create offers from historical Trash contents.
 
+### Widgets & Plug-ins
+
+Open **App Cleaner → Widgets & Plug-ins**. Search by component name, identifier or host, and filter Widgets or Plug-ins. Upkima lists embedded extensions from identified application hosts and only inspects standalone component directories you explicitly select in **Choose Locations…**. The list shows the exact path, format, host or location, and protection reason. Right-click a row to reveal that component in Finder.
+
+Verified user-owned legacy Dashboard widgets and standalone preference panes can be reviewed for a reversible move to Trash. A preference pane requires an inactive settings host and verified standalone ownership. Embedded, system, shared, managed and other host-loaded or uncertain component formats—including audio and Quick Look plug-ins—remain protected. The reviewed move is for the exact component bundle. Related application preferences and data stay in place. Review results and safe restore actions appear in Cleaner Activity.
+
+You can reopen **Choose Locations…** to remove an approval. The selected known locations persist locally. Folder rules also protect application component bundles and recognized component directories.
+
 ## App Updates
 
 Open **App Updates** above Settings or from the menu bar. **All Apps** lists the apps in Applications and your personal Applications folder. **Updates** shows verified offers and any action needed. Use the available shortcut to check apps managed by the App Store or a vendor.

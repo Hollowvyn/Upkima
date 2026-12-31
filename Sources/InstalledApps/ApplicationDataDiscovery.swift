@@ -2,6 +2,7 @@ import Foundation
 
 package enum ApplicationDataCategory: String, Codable, CaseIterable, Sendable {
     case applicationBundle = "Application"
+    case componentBundle = "Widget or plug-in"
     case preferences = "Preferences"
     case applicationSupport = "Application support"
     case cache = "Caches"
@@ -18,6 +19,8 @@ package enum ApplicationDataCategory: String, Codable, CaseIterable, Sendable {
 
 package enum ApplicationDataEvidence: String, Codable, Hashable, Sendable {
     case exactApplicationCopy = "Exact reviewed application copy"
+    case exactComponentCopy = "Exact reviewed component copy"
+    case standaloneOwnershipVerified = "Verified standalone component without a managed installation claim"
     case exactBundleIdentifier = "Exact bundle identifier in the expected data location"
     case helperBundleIdentifier = "Exact identifier of an embedded helper"
     case declaredSupportLocation = "Location indicated by application metadata"

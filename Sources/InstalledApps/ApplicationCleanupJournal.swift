@@ -12,12 +12,14 @@ package struct ApplicationCleanerPreferences: Codable, Equatable, Sendable {
     package var additionalDiscoveryRoots: [URL] = []
     package var smartDeleteEnabled = false
     package var approvedTrashRoots: [URL] = []
+    // Optional so existing authenticated preference payloads decode without a migration.
+    package var approvedComponentRoots: [URL]? = nil
 
     package init() {}
 }
 
 package enum ApplicationCleanupKind: String, Codable, Equatable, Sendable {
-    case uninstall, duplicate, leftovers, restore
+    case uninstall, duplicate, leftovers, componentRemoval, restore
 }
 
 package enum ApplicationCleanupItemStatus: String, Codable, Equatable, Sendable {
@@ -26,6 +28,16 @@ package enum ApplicationCleanupItemStatus: String, Codable, Equatable, Sendable 
 
 package enum ApplicationCleanupStatus: String, Equatable, Sendable {
     case inProgress, completed, partial, failed, needsReview
+}
+
+/// Standalone component metadata is preserved alongside the common Activity
+/// fields. Existing application activities decode this optional field as nil.
+package struct ApplicationCleanupComponent: Codable, Equatable, Sendable {
+    package let kind: InstalledComponentKind
+    package let format: InstalledComponentFormat
+    package let root: URL
+    package let rootIdentity: ApplicationDataIdentity
+    package let metadataFingerprint: String
 }
 
 package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
@@ -38,6 +50,7 @@ package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
     package let source: InstallationSource
     package let helperBundleIDs: Set<String>
     package let signingTeam: String?
+    package let component: ApplicationCleanupComponent?
 
     init(_ target: InstalledApplication) {
         url = target.url
@@ -49,6 +62,25 @@ package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
         source = target.source
         helperBundleIDs = target.helperBundleIDs
         signingTeam = target.signingTeam
+        component = nil
+    }
+
+    fileprivate init(_ target: InstalledComponent) throws {
+        guard let identity = target.identity, let rootIdentity = target.rootIdentity,
+              let fingerprint = target.metadataFingerprint, !fingerprint.isEmpty else {
+            throw ApplicationCleanupJournalError.invalidSelection
+        }
+        url = target.url
+        bundleID = target.bundleID
+        name = target.name
+        version = target.version
+        build = target.build
+        self.identity = identity.file
+        source = .manual
+        helperBundleIDs = []
+        signingTeam = nil
+        component = ApplicationCleanupComponent(kind: target.kind, format: target.format,
+                                                root: target.root, rootIdentity: rootIdentity, metadataFingerprint: fingerprint)
     }
 }
 
@@ -128,7 +160,7 @@ package struct ApplicationManagementRecord: Codable, Equatable, Sendable {
 }
 
 package enum ApplicationCleanupJournalError: LocalizedError, Equatable, Sendable {
-    case busy, changed, invalidSelection, invalidRecord, needsReview, smartDeleteRevoked
+    case busy, changed, invalidSelection, invalidRecord, needsReview, smartDeleteRevoked, componentApprovalRevoked
 
     package var errorDescription: String? {
         switch self {
@@ -138,6 +170,7 @@ package enum ApplicationCleanupJournalError: LocalizedError, Equatable, Sendable
         case .invalidRecord: "The saved application-management record could not be verified. Keep the existing record for recovery."
         case .needsReview: "An interrupted application operation needs review before another removal can start."
         case .smartDeleteRevoked: "SmartDelete or its approved Trash location is no longer enabled. No further items were moved."
+        case .componentApprovalRevoked: "The component's original directory is no longer approved. Review again before moving it."
         }
     }
 }
@@ -174,6 +207,9 @@ package actor ApplicationCleanupJournal {
                 if Set(preferences.approvedTrashRoots).isSubset(of: Set(available.approvedTrashRoots)) {
                     available.approvedTrashRoots = preferences.approvedTrashRoots
                 }
+                if Set(preferences.approvedComponentRoots ?? []).isSubset(of: Set(available.approvedComponentRoots ?? [])) {
+                    available.approvedComponentRoots = preferences.approvedComponentRoots
+                }
                 guard available == preferences else { throw ApplicationCleanupJournalError.busy }
             }
             record.preferences = preferences
@@ -183,8 +219,27 @@ package actor ApplicationCleanupJournal {
     @discardableResult
     package func begin(target: InstalledApplication, kind: ApplicationCleanupKind,
                        candidates: [ApplicationDataCandidate]) throws -> UUID {
+        guard kind != .componentRemoval else { throw ApplicationCleanupJournalError.invalidSelection }
+        return try begin(target: ApplicationCleanupTarget(target), kind: kind, candidates: candidates)
+    }
+
+    @discardableResult
+    package func beginComponent(target: InstalledComponent, candidate: ApplicationDataCandidate) throws -> UUID {
+        guard target.location == .userStandalone, target.ownershipChecked, !target.managedClaim,
+              target.canReviewRemoval, candidate.canSelect, candidate.category == .componentBundle,
+              candidate.evidence.contains(.exactComponentCopy), candidate.evidence.contains(.standaloneOwnershipVerified),
+              candidate.url.path == target.url.path,
+              candidate.identity == target.identity else { throw ApplicationCleanupJournalError.invalidSelection }
+        return try begin(target: ApplicationCleanupTarget(target), kind: .componentRemoval, candidates: [candidate])
+    }
+
+    private func begin(target: ApplicationCleanupTarget, kind: ApplicationCleanupKind,
+                       candidates: [ApplicationDataCandidate]) throws -> UUID {
         guard !awaitingEffect else { throw ApplicationCleanupJournalError.busy }
-        guard kind != .restore, !candidates.isEmpty, candidates.count <= 1_000,
+        guard kind != .restore, (kind == .componentRemoval) == (target.component != nil),
+              !candidates.isEmpty, candidates.count <= 1_000,
+              (kind == .componentRemoval ? candidates.count == 1 && candidates[0].category == .componentBundle
+                  : candidates.allSatisfy { $0.category != .componentBundle }),
               Set(candidates.map(\.id)).count == candidates.count,
               Set(candidates.compactMap { $0.identity?.file }).count == candidates.count,
               candidates.allSatisfy({ $0.canSelect || ($0.category == .applicationBundle && $0.availability == .managedRemoval) }),
@@ -198,7 +253,7 @@ package actor ApplicationCleanupJournal {
         }
         return try change { record in
             guard record.pending == nil else { throw ApplicationCleanupJournalError.needsReview }
-            let batch = ApplicationCleanupActivity(target: ApplicationCleanupTarget(target), kind: kind, candidates: candidates)
+            let batch = ApplicationCleanupActivity(target: target, kind: kind, candidates: candidates)
             record.pending = batch
             return batch.id
         }
@@ -218,6 +273,7 @@ package actor ApplicationCleanupJournal {
         do {
             try await validate()
             if kind == .leftovers { try verifySmartDeleteApproval(batchID: batchID, root: smartDeleteTrashRoot) }
+            if kind == .componentRemoval { try verifyComponentApproval(batchID: batchID) }
         } catch {
             try finishPrepared(candidateID: candidate.id, batchID: batchID, status: .failed, reason: error.localizedDescription)
             throw error
@@ -256,6 +312,15 @@ package actor ApplicationCleanupJournal {
                   ApplicationPathProtection.userProtectionReason(for: root.path, userProtectedDirectories: [approved.path]) != nil &&
                       ApplicationPathProtection.userProtectionReason(for: approved.path, userProtectedDirectories: [root.path]) != nil
               }) else { throw ApplicationCleanupJournalError.smartDeleteRevoked }
+    }
+
+    private func verifyComponentApproval(batchID: UUID) throws {
+        let state = try record()
+        guard let batch = state.pending, batch.id == batchID, let component = batch.target.component,
+              (state.preferences.approvedComponentRoots ?? []).contains(where: { approved in
+                  ApplicationPathProtection.userProtectionReason(for: component.root.path, userProtectedDirectories: [approved.path]) != nil &&
+                      ApplicationPathProtection.userProtectionReason(for: approved.path, userProtectedDirectories: [component.root.path]) != nil
+              }) else { throw ApplicationCleanupJournalError.componentApprovalRevoked }
     }
 
     package func beginManaged(candidate: ApplicationDataCandidate, batchID: UUID) throws {
@@ -352,8 +417,10 @@ package actor ApplicationCleanupJournal {
         let receipt = try requireReceipt(batch.items[0])
         awaitingEffect = true
         defer { awaitingEffect = false }
-        do { try await validate() }
-        catch {
+        do {
+            try await validate()
+            if batch.target.component != nil { try verifyComponentApproval(batchID: batch.id) }
+        } catch {
             try finishPrepared(candidateID: candidateID, batchID: batch.id, status: .failed, reason: error.localizedDescription)
             _ = try finishAfterEffect(batchID: batch.id, reason: error.localizedDescription)
             throw error
@@ -530,10 +597,21 @@ package actor ApplicationCleanupJournal {
             throw ApplicationCleanupJournalError.invalidRecord
         }
         let activities = record.history + (record.pending.map { [$0] } ?? [])
-        guard activities.allSatisfy({ !$0.items.isEmpty && Set($0.items.map(\.id)).count == $0.items.count }) else {
+        guard activities.allSatisfy({ !$0.items.isEmpty && Set($0.items.map(\.id)).count == $0.items.count && Self.validSubject($0) }) else {
             throw ApplicationCleanupJournalError.invalidRecord
         }
         return (data, record)
+    }
+
+    private static func validSubject(_ activity: ApplicationCleanupActivity) -> Bool {
+        if let component = activity.target.component {
+            guard activity.kind == .componentRemoval || activity.kind == .restore,
+                  !component.metadataFingerprint.isEmpty, component.format.supportsStandaloneRemoval,
+                  activity.items.count == 1, let candidate = activity.items.first?.candidate else { return false }
+            return candidate.category == .componentBundle && candidate.url.path == activity.target.url.path &&
+                candidate.identity?.file == activity.target.identity
+        }
+        return activity.kind != .componentRemoval && activity.items.allSatisfy { $0.candidate.category != .componentBundle }
     }
 
     private static func validArchivedActivity(_ activity: ApplicationCleanupActivity) -> Bool {

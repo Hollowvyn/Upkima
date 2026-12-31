@@ -33,6 +33,26 @@ import Testing
         try config.validateProtectedLocations(replacing: Configuration())
     }
 
+    @Test func componentRootsAndBundleDestinationsRejectNewRoutesWithoutBlockingOrdinaryFolders() throws {
+        var folder = WatchedFolder(path: "/Users/fixture/Library/PreferencePanes/Pane.prefPane/Contents")
+        folder.rules = [Rule(name: "Sort", extensions: ["txt"], destination: "Filed")]
+        var config = Configuration()
+        config.folders = [folder]
+        #expect(throws: RuleError.self) { try config.validateProtectedLocations(replacing: Configuration()) }
+
+        folder.path = "/Users/fixture/Downloads"
+        folder.rules[0].destination = "Clock.WDGT"
+        config.folders = [folder]
+        #expect(throws: RuleError.self) { try config.validateProtectedLocations(replacing: Configuration()) }
+        config.folders[0].rules[0].destination = "Clock.wdgt Exports"
+        try config.validateProtectedLocations(replacing: Configuration())
+
+        folder.path = "/Users/fixture/Library/Audio/Samples"
+        folder.rules[0].destination = "Filed"
+        config.folders = [folder]
+        try config.validateProtectedLocations(replacing: Configuration())
+    }
+
     @Test func userProtectionSurvivesEncodingAndBlocksNewRulesWithoutRevokingExistingSettings() throws {
         let old = try JSONDecoder().decode(Configuration.self, from: Data("{\"folders\":[],\"checkUpdates\":false}".utf8))
         #expect(old.protectedDirectoryPaths.isEmpty)

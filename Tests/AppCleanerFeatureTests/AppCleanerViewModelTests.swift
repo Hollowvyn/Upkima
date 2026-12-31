@@ -107,6 +107,45 @@ struct AppCleanerViewModelTests {
         #expect(!model.canSubmit)
     }
 
+    @Test func componentFiltersAreIndependentAndRevokingLocationsClearsSelections() throws {
+        let fixture = try CleanerFixture()
+        let model = AppCleanerViewModel()
+        let widgetRoot = fixture.library.appending(component: "Widgets")
+        let paneRoot = fixture.library.appending(component: "PreferencePanes")
+        let widgetURL = widgetRoot.appending(component: "Legacy Clock.wdgt")
+        let paneURL = paneRoot.appending(component: "Fixture.prefPane")
+        let files = FileManager.default
+        try files.createDirectory(at: widgetURL, withIntermediateDirectories: true)
+        try files.createDirectory(at: paneURL, withIntermediateDirectories: true)
+        let widget = InstalledComponent(url: widgetURL, identity: ApplicationDataIdentity.read(at: widgetURL),
+            bundleID: "org.fixture.clock", name: "Legacy Clock", version: "1", build: "1", format: .legacyWidget,
+            location: .userStandalone, root: widgetRoot, rootIdentity: ApplicationDataIdentity.read(at: widgetRoot))
+        let pane = InstalledComponent(url: paneURL, identity: ApplicationDataIdentity.read(at: paneURL),
+            bundleID: "org.fixture.pane", name: "Fixture", version: "1", build: "1", format: .preferencePane,
+            location: .userStandalone, root: paneRoot, rootIdentity: ApplicationDataIdentity.read(at: paneRoot))
+        var preferences = ApplicationCleanerPreferences()
+        preferences.approvedComponentRoots = [widgetRoot, paneRoot]
+        model.applyPreferences(preferences, protectedDirectories: [])
+        model.replaceComponents(InstalledComponentsSnapshot(components: [widget, pane]), directories: [])
+        model.search = "different application search"
+        model.componentFilter = .widgets
+        #expect(model.visibleComponents.map(\.id) == [widget.id])
+        model.componentFilter = .plugIns
+        #expect(model.visibleComponents.map(\.id) == [pane.id])
+        model.componentSearch = "legacy"
+        #expect(model.visibleComponents.isEmpty)
+        model.componentFilter = .all
+        #expect(model.visibleComponents.map(\.id) == [widget.id])
+        model.selectComponent(widget)
+        #expect(model.selectedComponent?.id == widget.id)
+        preferences.approvedComponentRoots = [paneRoot]
+        model.applyPreferences(preferences, protectedDirectories: [])
+        #expect(model.components.isEmpty)
+        #expect(model.selectedComponent == nil)
+        #expect(!model.hasScannedComponents)
+        #expect(model.search == "different application search")
+    }
+
     @Test func droppedCopiesAreQueuedOnceAndStartupModeIsIndependentOfSearch() throws {
         let fixture = try CleanerFixture()
         let model = AppCleanerViewModel()

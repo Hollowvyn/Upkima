@@ -8,6 +8,8 @@ package enum AppCleanerAction {
     case refresh, select(InstalledApplication), review(InstalledApplication), chooseRelatedFiles, quitAndReview
     case drop([URL]), chooseApplications, reveal(URL), setProtection(InstalledApplication, Bool)
     case reviewLeftovers(SmartDeleteProposal), ignoreLeftovers(UUID), refreshLeftovers
+    case refreshComponents, selectComponent(InstalledComponent), reviewComponent(InstalledComponent)
+    case setComponentRoots([URL]), setComponentProtection(InstalledComponent, Bool)
     case cancelReview, skipDropped(String), prepareRemoval, confirmRemoval(AppCleanerConfirmation), cancelConfirmation, stopOperation
     case restore(UUID, String), checkRecovery, archiveUnresolved(UUID), showSettings
 }
@@ -32,7 +34,7 @@ package struct AppCleanerView: View {
             header
             tabs
             Divider()
-            if let warning = model.warning {
+            if let warning = model.warning, model.mode != .components {
                 Banner(notice: Notice(text: warning, error: true))
             }
             if let message = model.message {
@@ -71,6 +73,9 @@ package struct AppCleanerView: View {
                 } else {
                     SmartDeleteView(model: model, send: send)
                 }
+            case .components:
+                if let review = model.componentReview { ComponentReviewView(model: model, review: review, send: send) }
+                else { ComponentsView(model: model, icon: icon, send: send) }
             case .activity: CleanerActivityView(model: model, send: send)
             }
             if model.isBusy {
@@ -91,7 +96,8 @@ package struct AppCleanerView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("App Cleaner").font(.system(size: 23, weight: .semibold))
-                Text(model.hasScanned ? "\(model.apps.count) copies found · Local inventory" : "Review apps and related files on this Mac")
+                Text(model.mode == .components ? (model.hasScannedComponents ? "\(model.components.count) components found" : "Review widgets and plug-ins on this Mac") :
+                     (model.hasScanned ? "\(model.apps.count) copies found · Local inventory" : "Review apps and related files on this Mac"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -100,6 +106,8 @@ package struct AppCleanerView: View {
                 Button("Check Again") { send(.refreshLeftovers) }
                     .disabled(model.isBusy || !model.preferences.smartDeleteEnabled || model.preferences.approvedTrashRoots.isEmpty)
                     .help("Check pending removals (⌘R)")
+            } else if model.mode == .components {
+                Button("Scan Again") { send(.refreshComponents) }.disabled(model.isBusy).help("Scan authorized component locations (⌘R)")
             } else {
                 Button("Scan Again") { send(.refresh) }.disabled(model.isBusy).help("Scan installed applications (⌘R)")
             }
@@ -107,30 +115,61 @@ package struct AppCleanerView: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: 19) {
-            ForEach(AppCleanerMode.allCases, id: \.self) { mode in
-                Button { model.mode = mode } label: {
-                    Text(mode == .leftovers && !model.smartDeleteProposals.isEmpty ? "Leftovers (\(model.smartDeleteProposals.count))" : mode.rawValue).fontWeight(.medium)
-                        .foregroundStyle(model.mode == mode ? Color.pine : .secondary)
-                        .frame(height: 32).contentShape(.rect)
-                        .overlay(alignment: .bottom) {
-                            if model.mode == mode { Capsule().fill(Color.pine).frame(height: 2) }
-                        }
-                }.buttonStyle(.plain).accessibilityAddTraits(model.mode == mode ? .isSelected : [])
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 19) {
+                    ForEach(AppCleanerMode.allCases, id: \.self) { mode in
+                        Button { activate(mode) } label: {
+                            Text(title(for: mode)).fontWeight(.medium)
+                                .foregroundStyle(model.mode == mode ? Color.pine : .secondary)
+                                .frame(height: 32).contentShape(.rect)
+                                .overlay(alignment: .bottom) {
+                                    if model.mode == mode { Capsule().fill(Color.pine).frame(height: 2) }
+                                }
+                        }.buttonStyle(.plain).accessibilityAddTraits(model.mode == mode ? .isSelected : [])
+                            .disabled(mode == .components && model.isBusy && !model.hasScannedComponents)
+                    }
+                }.fixedSize(horizontal: true, vertical: false)
+                Picker("App Cleaner section", selection: Binding(get: { model.mode }, set: activate)) {
+                    ForEach(AppCleanerMode.allCases, id: \.self) { mode in Text(title(for: mode)).tag(mode) }
+                }.labelsHidden().pickerStyle(.menu)
             }
-            Spacer()
-            if model.mode == .applications, model.review == nil || model.smartDeleteReview != nil {
-                HStack(spacing: 6) {
-                    Button { searching = true } label: {
-                        Label("Search applications", systemImage: "magnifyingglass").labelStyle(.iconOnly)
-                    }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
-                    TextField("Search apps", text: Binding(get: { model.search }, set: { model.search = $0 }))
-                        .textFieldStyle(.plain).focused($searching)
-                        .onExitCommand { model.search = ""; searching = false }
-                }.padding(6).frame(maxWidth: 200)
-                    .background(Color.rail, in: .rect(cornerRadius: 7))
+            let componentSearch = model.mode == .components && model.componentReview == nil
+            let appSearch = model.mode == .applications && (model.review == nil || model.smartDeleteReview != nil)
+            if appSearch || componentSearch {
+                HStack {
+                    if componentSearch {
+                        Picker("Component type", selection: Binding(get: { model.componentFilter }, set: { model.componentFilter = $0 })) {
+                            ForEach(ComponentFilter.allCases, id: \.self) { filter in Text(filter.rawValue).tag(filter) }
+                        }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 240)
+                    }
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Button { searching = true } label: {
+                            Label(componentSearch ? "Search components" : "Search applications", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                        }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
+                        TextField(componentSearch ? "Search components" : "Search apps", text: Binding(
+                            get: { componentSearch ? model.componentSearch : model.search },
+                            set: { if componentSearch { model.componentSearch = $0 } else { model.search = $0 } }))
+                            .textFieldStyle(.plain).focused($searching)
+                            .onExitCommand {
+                                if componentSearch { model.componentSearch = "" } else { model.search = "" }
+                                searching = false
+                            }
+                    }.padding(6).frame(maxWidth: 220)
+                        .background(Color.rail, in: .rect(cornerRadius: 7))
+                }
             }
-        }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func title(for mode: AppCleanerMode) -> String {
+        mode == .leftovers && !model.smartDeleteProposals.isEmpty ? "Leftovers (\(model.smartDeleteProposals.count))" : mode.rawValue
+    }
+
+    private func activate(_ mode: AppCleanerMode) {
+        model.mode = mode
+        if mode == .components, model.componentReview == nil, !model.isBusy { send(.refreshComponents) }
     }
 
     @ViewBuilder private var applicationList: some View {
@@ -430,7 +469,10 @@ private struct CleanerActivityView: View {
                                 Spacer()
                                 Text(statusName(operation.status)).font(.callout).foregroundStyle(.secondary)
                             }
-                            Text(operation.startedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                if operation.kind == .componentRemoval { Text("Widget or plug-in removal ·") }
+                                Text(operation.startedAt.formatted(date: .abbreviated, time: .shortened))
+                            }.font(.caption).foregroundStyle(.secondary)
                             if let reason = operation.reason { Text(reason).font(.callout).foregroundStyle(.secondary) }
                             ForEach(operation.items, id: \.candidate.id) { item in
                                 HStack(alignment: .top, spacing: 9) {

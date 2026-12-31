@@ -32,6 +32,8 @@ package struct CaskLink: Equatable, Sendable {
 /// alone never grants ownership or makes an update or cleanup eligible.
 struct CaskLinks {
     let values: [String: [CaskLink]]
+    let componentValues: [String: [CaskLink]]
+    let componentClaimsComplete: Bool
     let incomplete: Bool
 
     init(prefixes: [URL]) throws {
@@ -66,6 +68,8 @@ struct CaskLinks {
             return values.isDirectory == true
         }
         var result: [String: [CaskLink]] = [:]
+        var componentResult: [String: [CaskLink]] = [:]
+        var componentReceiptMissing = false
         for prefix in prefixes {
             let caskroom = prefix.appendingPathComponent("Caskroom")
             for candidate in children(caskroom, optional: true) where directory(candidate) {
@@ -83,6 +87,7 @@ struct CaskLinks {
                 let installed = source?["version"] as? String
                 let standardReceipt = source?["tap"] as? String == "homebrew/cask"
                 var represented = Set<String>()
+                var representedComponents = Set<String>()
                 let brew = prefix.appendingPathComponent("bin/brew")
                 for candidate in children(room) where directory(candidate) {
                     guard let version = canonicalMetadataURL(candidate),
@@ -90,15 +95,24 @@ struct CaskLinks {
                         readFailed = true
                         continue
                     }
-                    for link in children(version) where link.pathExtension.lowercased() == "app" {
+                    if installed == nil || receipt?["uninstall_artifacts"] as? [[String: Any]] == nil {
+                        componentReceiptMissing = true
+                    }
+                    for link in children(version) {
+                        let ext = link.pathExtension.lowercased()
+                        guard ext == "app" || InstalledComponentFormat.knownExtensions.contains(ext) else { continue }
                         let hasReceipt = standardReceipt && installed == version.lastPathComponent
-                        if hasReceipt { represented.insert(link.lastPathComponent) }
                         let isLink = (try? link.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
-                        result[link.lastPathComponent, default: []].append(CaskLink(
-                            brew: brew, token: room.lastPathComponent,
-                            installed: version.lastPathComponent, path: link.resolvingSymlinksInPath().path,
-                            hasReceipt: hasReceipt, isSymbolicLink: isLink
-                        ))
+                        let claim = CaskLink(brew: brew, token: room.lastPathComponent,
+                                             installed: version.lastPathComponent, path: link.resolvingSymlinksInPath().path,
+                                             hasReceipt: hasReceipt, isSymbolicLink: isLink)
+                        if ext == "app" {
+                            if hasReceipt { represented.insert(link.lastPathComponent) }
+                            result[link.lastPathComponent, default: []].append(claim)
+                        } else {
+                            if installed == version.lastPathComponent { representedComponents.insert(link.lastPathComponent) }
+                            componentResult[link.lastPathComponent, default: []].append(claim)
+                        }
                     }
                 }
                 // An external upgrade can remove the installed-version
@@ -117,9 +131,43 @@ struct CaskLinks {
                         }
                     }
                 }
+                // Non-application casks may install a widget or plug-in.
+                // Preserve even receipt-only artifact claims as protective
+                // ambiguity; they never authorize an automatic uninstall.
+                if let installed {
+                    for artifact in receipt?["uninstall_artifacts"] as? [[String: Any]] ?? [] {
+                        for component in Self.componentArtifacts(in: artifact) where !representedComponents.contains(component.name) {
+                            representedComponents.insert(component.name)
+                            componentResult[component.name, default: []].append(CaskLink(
+                                brew: brew, token: room.lastPathComponent, installed: installed, path: component.path,
+                                hasReceipt: receipt != nil, isSymbolicLink: false
+                            ))
+                        }
+                    }
+                }
             }
         }
         values = result.mapValues { $0.sorted { ($0.brew.path, $0.token, $0.installed, $0.path) < ($1.brew.path, $1.token, $1.installed, $1.path) } }
+        componentValues = componentResult.mapValues {
+            $0.sorted { ($0.brew.path, $0.token, $0.installed, $0.path) < ($1.brew.path, $1.token, $1.installed, $1.path) }
+        }
+        componentClaimsComplete = !readFailed && !componentReceiptMissing
         incomplete = readFailed
+    }
+
+    private static func componentArtifacts(in artifact: [String: Any]) -> [(name: String, path: String)] {
+        let keys = ["widget", "prefpane", "screen_saver", "qlplugin", "mdimporter", "internet_plugin",
+                    "audio_unit_plugin", "vst_plugin", "vst3_plugin", "artifact", "plugin"]
+        var paths: [String] = []
+        for key in keys {
+            paths += (artifact[key] as? [Any] ?? []).compactMap { $0 as? String }
+        }
+        if !paths.isEmpty, let target = artifact["target"] as? String { paths.append(target) }
+        return paths.compactMap { value in
+            let url = URL(fileURLWithPath: value)
+            guard InstalledComponentFormat.knownExtensions.contains(url.pathExtension.lowercased()),
+                  ApplicationBundleMetadata.safeComponent(url.lastPathComponent) else { return nil }
+            return (url.lastPathComponent, value.hasPrefix("/") ? value : "")
+        }
     }
 }

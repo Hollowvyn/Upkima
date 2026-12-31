@@ -44,6 +44,7 @@ final class AppSession {
         didSet {
             activityModel.show(folder)
             appCleaner.updateProtectedDirectories(config.protectedDirectoryPaths)
+            if oldValue.protectedDirectoryPaths != config.protectedDirectoryPaths { refreshSmartDelete() }
         }
     }
     var runtime: AutomationRuntime?
@@ -66,7 +67,8 @@ final class AppSession {
         let fixture = testing || AppBuild.isDebug ? directory.appending(component: "CleanerFixture") : nil
         cleanerFixtureRoot = fixture
         let inventory = fixture.map {
-            InstalledAppsService(roots: [$0.appending(component: "Applications")], supportHome: $0.appending(component: "Home"))
+            InstalledAppsService(roots: [$0.appending(component: "Applications")], supportHome: $0.appending(component: "Home"),
+                                 componentReceiptCheck: { _ in .unclaimed })
         } ?? InstalledAppsService()
         let registry = ApplicationOperationRegistry()
         let protection = ApplicationProtectionSource()

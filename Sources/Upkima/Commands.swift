@@ -85,6 +85,7 @@ extension AppSession {
             Command("Add folder", "folder.badge.plus", "⌘O") { self.chooseFolder() },
             Command("App Updates", "arrow.triangle.2.circlepath") { self.showAppUpdates() },
             Command("App Cleaner", "sparkles.rectangle.stack") { self.showAppCleaner() },
+            Command("Widgets & Plug-ins", "puzzlepiece.extension") { self.showAppComponents() },
             Command("Settings", "gearshape", "⌘,") { self.showSettings() },
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
@@ -159,13 +160,21 @@ extension AppSession {
         case "r" where destination == .appUpdates:
             if !appUpdates.isBusy { appUpdates.send(.checkNow) }
         case "r" where destination == .appCleaner:
-            if appCleaner.mode == .leftovers { refreshSmartDelete() } else { refreshAppCleaner() }
+            if appCleaner.mode == .leftovers { refreshSmartDelete() }
+            else if appCleaner.mode == .components { refreshComponents() }
+            else { refreshAppCleaner() }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
             switch destination {
             case .appCleaner:
                 guard !appCleaner.isBusy else { return true }
-                if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil) ||
+                if appCleaner.mode == .components {
+                    if appCleaner.componentReview != nil {
+                        if appCleaner.canSubmit { prepareComponentRemoval() }
+                    } else if let component = appCleaner.selectedComponent, appCleaner.visibleComponents.contains(where: { $0.id == component.id }) {
+                        beginComponentReview(component)
+                    }
+                } else if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil) ||
                     (appCleaner.mode == .leftovers && appCleaner.smartDeleteReview != nil)) {
                     if appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
                 } else if appCleaner.mode == .applications, let app = appCleaner.selectedApp, appCleaner.visibleApps.contains(where: { $0.id == app.id }) {

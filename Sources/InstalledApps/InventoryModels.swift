@@ -149,11 +149,14 @@ package struct InstalledAppsSnapshot: Sendable {
     package let discoveredAt: Date
     package let unreadableRoots: [URL]
     package let caskLinks: [String: [CaskLink]]
+    package let componentClaims: [String: [CaskLink]]
+    package let componentClaimsComplete: Bool
 
     package init(
         applications: [InstalledApplication], runningApplications: [RunningApplicationFact] = [],
         incomplete: Bool = false, discoveredAt: Date = Date(), unreadableRoots: [URL] = [],
-        caskLinks: [String: [CaskLink]] = [:]
+        caskLinks: [String: [CaskLink]] = [:], componentClaims: [String: [CaskLink]] = [:],
+        componentClaimsComplete: Bool = true
     ) {
         self.applications = applications
         self.runningApplications = runningApplications
@@ -161,5 +164,7 @@ package struct InstalledAppsSnapshot: Sendable {
         self.discoveredAt = discoveredAt
         self.unreadableRoots = unreadableRoots
         self.caskLinks = caskLinks
+        self.componentClaims = componentClaims
+        self.componentClaimsComplete = componentClaimsComplete
     }
 }
