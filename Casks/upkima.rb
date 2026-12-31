@@ -1,6 +1,6 @@
 cask "upkima" do
-  version "2.5.0"
-  sha256 "253befda46f460b3530d76ce84f3dcfd2ca0dc8366bf1b1c1dd468b05c705c67"
+  version "2.5.1"
+  sha256 "d1a6d2f502be6e251359585ecfbd1e96b548442d0b6f37e777cdfa99e70c0d6a"
 
   url "file://#{__dir__}/../Releases/Upkima-#{version}-arm64.dmg"
   name "Upkima"
