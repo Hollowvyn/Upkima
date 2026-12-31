@@ -83,10 +83,10 @@ On the [latest release page](https://github.com/Hollowvyn/Upkima/releases/latest
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.8.0, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.8.1, run
 
 ```sh
-shasum -a 256 -c Upkima-2.8.0-arm64.dmg.sha256
+shasum -a 256 -c Upkima-2.8.1-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
