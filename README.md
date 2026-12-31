@@ -34,7 +34,7 @@ Open **App Updates** in the sidebar to review the other apps on your Mac. It che
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
-[Download the 2.1.2 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.1.2/Upkima-2.1.2-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew)
+[Download the 2.2.0 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.2.0/Upkima-2.2.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew)
 
 ## Architecture
 
