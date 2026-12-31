@@ -68,6 +68,43 @@ extension AppSession {
         if let url = NSOpenPanel.chooseDirectory(prompt: "Add Folder", message: message) { add(url) }
     }
 
+    func chooseProtectedDirectory() {
+        guard canChangeProtectedDirectories else { return }
+        let message = "Folder rules and application cleanup cannot move or remove files in protected directories."
+        if let url = NSOpenPanel.chooseDirectory(prompt: "Protect Folder", message: message) {
+            addProtectedDirectory(url)
+        }
+    }
+
+    @discardableResult
+    func addProtectedDirectory(_ url: URL) -> Bool {
+        guard canChangeProtectedDirectories else { return false }
+        do {
+            let path = try url.resolvedDirectoryPath()
+            // Only the chosen directory is stored; this does not grant any
+            // additional permission to scan or read its files.
+            guard !config.protectedDirectoryPaths.contains(path) else { return true }
+            var next = config
+            next.protectedDirectoryPaths = (next.protectedDirectoryPaths + [path]).sorted()
+            guard save(next) else { return false }
+            review = nil
+            tell("Protected \(URL(fileURLWithPath: path).lastPathComponent).")
+            return true
+        } catch { fail(error); return false }
+    }
+
+    func removeProtectedDirectory(_ path: String) {
+        guard canChangeProtectedDirectories, config.protectedDirectoryPaths.contains(path),
+              confirm("Remove folder protection?",
+                      "Enabled rules and application cleanup may be able to move files in this folder again.", "Remove Protection") else { return }
+        var next = config
+        next.protectedDirectoryPaths.removeAll { $0 == path }
+        if save(next) {
+            review = nil
+            tell("Folder protection removed. Review any rules targeting this location.")
+        }
+    }
+
     func requestFileSettings() {
         guard confirm("Review file access?", "If macOS denied access, allow Upkima to list and move files in the selected folder under Privacy & Security → Files & Folders. Then try again. Full Disk Access isn’t required.", "Open System Settings") else { return }
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"),

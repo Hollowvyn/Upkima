@@ -41,10 +41,10 @@ package struct CaskTarget: Sendable {
         try await preflight(root: URL(fileURLWithPath: "/"))
     }
 
-    package func upgrade() async throws {
-        try await upgrade(root: URL(fileURLWithPath: "/")) {
+    package func upgrade(validateCopy: @escaping @Sendable () async throws -> Bool = { true }) async throws {
+        try await upgrade(root: URL(fileURLWithPath: "/"), isRunning: {
             !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
-        }
+        }, validateCopy: validateCopy)
     }
 
     // A synthetic root lets tests use a fake Caskroom and command without touching Homebrew.
@@ -70,9 +70,14 @@ package struct CaskTarget: Sendable {
         guard matches(root: root, receipt: installed, version: current) else { throw Problem.changed }
     }
 
-    func upgrade(root: URL, isRunning: () -> Bool) async throws {
+    func upgrade(root: URL, isRunning: () -> Bool, validateCopy: () async throws -> Bool = { true }) async throws {
         try await preflight(root: root)
         guard !isRunning() else { throw Problem.running }
+        // The network-backed preflight may have taken time. Refresh relevant
+        // app evidence, then recheck the receipt and running state before brew.
+        guard try await validateCopy(), matches(root: root, receipt: installed, version: current) else { throw Problem.changed }
+        guard !isRunning() else { throw Problem.running }
+        try Task.checkCancellation()
         do {
             let command = BrewCommand.caskUpgrade(token, directory: app.deletingLastPathComponent().path)
             _ = try await command.run(brew: brew)

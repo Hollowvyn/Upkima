@@ -1,4 +1,5 @@
 import Foundation
+import InstalledApps
 import MacAppUpdates
 import Testing
 @testable import AppUpdates
@@ -32,6 +33,34 @@ struct UpdateWorkflowTests {
         #expect(model.updateCount == 0)
     }
 
+    @Test func conflictingRemovalBlocksUpdateBeforeQuittingOrInstalling() async throws {
+        let scene = try UpdateScenario()
+        let (_, model) = scene.model()
+        model.send(.checkNow)
+        try await eventually { !model.isBusy && model.updateCount == 4 }
+        let alpha = try #require(model.apps.first { $0.name == "Alpha" })
+        let ticket = try #require(await scene.registry.reserve(kind: .removal, url: alpha.url, bundleID: alpha.bundleID))
+
+        model.send(.install([alpha]))
+        try await eventually { model.quitApproval != nil }
+        let prompt = try #require(model.quitApproval)
+        model.send(.confirmQuit(prompt.id, [alpha.id]))
+        try await eventually { !model.isBusy }
+        #expect(scene.closed.isEmpty)
+        #expect(scene.upgraded.isEmpty)
+        #expect(model.results[alpha.id] == .skipped("Another application operation is in progress. Try again when it finishes."))
+        #expect(await scene.registry.active()?.id == ticket)
+
+        await scene.registry.release(ticket)
+        model.send(.install([alpha]))
+        try await eventually { model.quitApproval != nil }
+        let secondPrompt = try #require(model.quitApproval)
+        model.send(.confirmQuit(secondPrompt.id, [alpha.id]))
+        try await eventually { !model.isBusy }
+        #expect(scene.upgraded == ["Alpha"])
+        #expect(await scene.registry.active() == nil)
+    }
+
     @Test func wakeCatchesUpOnceAndPersistentNotificationsStayQuiet() async throws {
         let scene = try UpdateScenario()
         let (firstRuntime, first) = scene.model()
@@ -53,6 +82,23 @@ struct UpdateWorkflowTests {
         reopened.send(.checkNow)
         try await eventually { !reopened.isBusy && scene.scans == 3 }
         #expect(scene.notifications.count == 1)
+    }
+
+    @Test func legacySavedOfferWithoutCopyIdentityRequiresFreshReview() async throws {
+        let scene = try UpdateScenario()
+        let (_, first) = scene.model()
+        first.send(.checkNow)
+        try await eventually { !first.isBusy && first.updateCount == 4 }
+        let old = try #require(first.apps.first)
+        let encoded = try JSONEncoder().encode(old)
+        #expect(try JSONDecoder().decode(InstalledApp.self, from: encoded).copyIdentity == nil)
+
+        let (runtime, reopened) = scene.model(requiresCopyIdentity: true)
+        #expect(reopened.warning?.contains("verify the installed application copies") == true)
+        #expect(!runtime.canUpdate(old))
+        reopened.send(.install([old]))
+        #expect(!reopened.isInstalling)
+        #expect(scene.upgraded.isEmpty)
     }
 
     @Test func failedScanKeepsRowsVisibleAndPreventsApproval() async throws {
@@ -247,6 +293,7 @@ private final class UpdateScenario {
     var upgraded: [String] = []
     var notifications: [[String]] = []
     var changedOffers: Set<String> = []
+    let registry = ApplicationOperationRegistry()
     var replacement: InstalledApp?
     var failStartSave = false
     var failFinishSave = false
@@ -278,7 +325,7 @@ private final class UpdateScenario {
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    func model() -> (UpdateRuntime, AppUpdatesViewModel) {
+    func model(requiresCopyIdentity: Bool = false) -> (UpdateRuntime, AppUpdatesViewModel) {
         let operations = AppUpdateOperations(
             scan: { await self.scan() },
             inspect: { inspectInstalledCopy($0) },
@@ -293,9 +340,13 @@ private final class UpdateScenario {
             reopen: { self.running.insert($0.name); self.reopened.append($0.name); return true },
             open: { _ in },
             notify: { self.notifications.append($0); return true },
-            requestNotifications: { true }
+            requestNotifications: { true },
+            reserveMutation: { app in
+                await self.registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID)
+            },
+            releaseMutation: { await self.registry.release($0) }
         )
-        let runtime = UpdateRuntime(operations: operations, now: { self.now })
+        let runtime = UpdateRuntime(operations: operations, requiresCopyIdentity: requiresCopyIdentity, now: { self.now })
         let model = AppUpdatesViewModel(runtime: runtime)
         runtime.start(load: load, save: save, automatic: false)
         return (runtime, model)

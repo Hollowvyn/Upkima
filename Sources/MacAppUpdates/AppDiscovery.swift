@@ -1,91 +1,89 @@
 import AppUpdates
 import Foundation
 import HomebrewUpdate
+import InstalledApps
 
 package struct AppDiscovery: Sendable {
-    let roots: [URL]
-    let prefixes: [URL]
+    private let inventory: InstalledAppsService
     let catalog: CaskCatalog
-    let owns: @Sendable (URL, String, URL, String) -> Bool
 
-    package init() {
-        self.init(
-            roots: [URL(fileURLWithPath: "/Applications"), URL.homeDirectory.appendingPathComponent("Applications")],
-            prefixes: [URL(fileURLWithPath: "/opt/homebrew"), URL(fileURLWithPath: "/usr/local")],
-            catalog: .live(), owns: CaskTarget.owns
-        )
+    package init(inventory: InstalledAppsService = InstalledAppsService()) {
+        self.inventory = inventory
+        catalog = .live()
     }
 
     init(roots: [URL], prefixes: [URL], catalog: CaskCatalog,
          owns: @escaping @Sendable (URL, String, URL, String) -> Bool) {
-        self.roots = roots
-        self.prefixes = prefixes
+        inventory = InstalledAppsService(roots: roots, prefixes: prefixes, owns: owns)
         self.catalog = catalog
-        self.owns = owns
     }
 
     package func scan() async throws -> ScanResult {
         try Task.checkCancellation()
-        let links = try CaskLink.find(in: prefixes)
+        let local = try await inventory.refresh()
         var warning: String?
         var releases: [String: CaskRelease] = [:]
         do {
-            let tokens = Set(links.values.joined().filter(\.hasReceipt).map(\.token))
+            let tokens = Set(local.caskLinks.values.joined().filter(\.hasReceipt).map(\.token))
             releases = try await catalog.fetch(tokens: tokens)
         } catch {
             try Task.checkCancellation()
             warning = "Couldn’t refresh Homebrew’s catalog. Check again before updating."
         }
-        let inventory = try AppInventory(roots: roots)
-        if inventory.incomplete {
-            warning = "Some application folders couldn’t be read. Check access and try again."
+        if local.incomplete {
+            warning = "Some application or Homebrew locations couldn’t be read. Check access and try again."
         }
-        let groups = Dictionary(grouping: inventory.bundles, by: \.id)
-        let rows = try inventory.bundles.map { app in
+        let groups = Dictionary(grouping: local.applications) { $0.bundleID.lowercased() }
+        // App Updates retains its original scope and feature-specific policy.
+        // Other copies can still make a replacement ambiguous.
+        let rows = try local.applications.filter { $0.location == .applicationRoot }.map { app in
             try Task.checkCancellation()
-            return classify(
-                app, duplicate: groups[app.id]?.count != 1, links: links[app.url.lastPathComponent] ?? [],
-                releases: releases
-            )
+            return classify(app, duplicate: groups[app.bundleID.lowercased()]?.count != 1, links: app.homebrewLinks,
+                            releases: releases, incomplete: local.incomplete)
         }
         return ScanResult(apps: rows, warning: warning)
     }
 
     private func classify(
-        _ app: AppBundle, duplicate: Bool, links: [CaskLink], releases: [String: CaskRelease]
+        _ app: InstalledApplication, duplicate: Bool, links: [CaskLink], releases: [String: CaskRelease], incomplete: Bool
     ) -> InstalledApp {
-        if app.id == "local.FolderRules.app" {
+        if app.bundleID == "local.FolderRules.app" {
             return app.row(.selfUpdate, "Use Check for Updates in Upkima.")
         }
-        guard !app.id.isEmpty else { return app.row(.unknown, "The app identifier couldn’t be read.") }
+        guard !app.bundleID.isEmpty else { return app.row(.unknown, "The app identifier couldn’t be read.") }
         guard !duplicate else { return app.row(.review, "More than one copy has this app identifier.") }
         if app.fromStore {
             return links.isEmpty ? app.row(.appStore, "Check the App Store for updates.")
                 : app.row(.review, "Both Homebrew and the App Store have records for this app.")
         }
-        if app.id.hasPrefix("com.native-instruments."), app.id != "com.native-instruments.nativeaccess2" {
+        if app.bundleID.hasPrefix("com.native-instruments."), app.bundleID != "com.native-instruments.nativeaccess2" {
             return app.row(.nativeAccess, "Check this edition in Native Access.")
         }
         guard let link = links.first else {
             if app.hasUpdater || ["com.google.Chrome", "com.spotify.client", "com.native-instruments.nativeaccess2",
-                                    "com.runningwithcrayons.Alfred", "com.valvesoftware.steam"].contains(app.id) {
+                                    "com.runningwithcrayons.Alfred", "com.valvesoftware.steam"].contains(app.bundleID) {
                 return app.row(.openApp, "Check for updates in the app.")
             }
             return app.row(.unknown, "No verified update source.")
         }
-        guard links.count == 1, link.path == app.url.path, link.hasReceipt else {
+        guard links.count == 1, link.path == app.url.path, link.hasReceipt, link.isSymbolicLink else {
             return app.row(.review, "Homebrew’s records don’t identify this exact copy.")
         }
         guard let entry = releases[link.token], entry.appName == app.url.lastPathComponent else {
             return app.row(.unknown, "No compatible Homebrew release could be verified.")
         }
-        guard entry.identifiers.isEmpty || entry.identifiers.contains(app.id) else {
+        guard entry.identifiers.isEmpty || entry.identifiers.contains(app.bundleID) else {
             return app.row(.review, "The app identifier differs from Homebrew’s record.")
         }
-        return compare(app, link: link, entry: entry)
+        let candidate = compare(app, link: link, entry: entry)
+        if incomplete, case .homebrew = candidate.route {
+            return app.row(.review, "The installed application inventory is incomplete.",
+                           available: candidate.available, major: candidate.isMajor)
+        }
+        return candidate
     }
 
-    private func compare(_ app: AppBundle, link: CaskLink, entry: CaskRelease) -> InstalledApp {
+    private func compare(_ app: InstalledApplication, link: CaskLink, entry: CaskRelease) -> InstalledApp {
         guard let installed = AppVersion(app.version), installed.number == app.version,
               let receipt = AppVersion(link.installed),
               let target = AppVersion(entry.release) else {
@@ -115,7 +113,7 @@ package struct AppDiscovery: Sendable {
             return app.row(.review, reason, available: target.number, major: major)
         }
         guard app.hasExecutable, !app.build.isEmpty,
-              owns(link.brew, link.token, app.url, link.installed) else {
+              link.verified else {
             return app.row(.review, "Check Homebrew’s installation record, permissions and pins.",
                            available: target.number, major: major)
         }

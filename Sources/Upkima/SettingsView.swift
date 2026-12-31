@@ -18,6 +18,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     GeneralSettings(model: model)
                     Divider()
+                    ProtectedDirectorySettings(model: model)
+                    Divider()
                     AppUpdateSettings(model: model.appUpdates)
                     Divider()
                     UpdateSettings(model: model)
@@ -54,6 +56,35 @@ private struct GeneralSettings: View {
                 Button("Review login permission…", action: model.requestLoginSettings)
             }
             Button("Review file access…", action: model.requestFileSettings)
+        }
+    }
+}
+
+private struct ProtectedDirectorySettings: View {
+    let model: AppSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Protected folders").font(.headline)
+                Spacer()
+                Button("Protect Folder…", action: model.chooseProtectedDirectory).disabled(!model.canChangeProtectedDirectories)
+            }
+            Text("Upkima keeps files in these locations in place, even when they match a rule.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.config.protectedDirectoryPaths.isEmpty {
+                Text("No additional protected folders.").foregroundStyle(.secondary)
+            }
+            ForEach(model.config.protectedDirectoryPaths, id: \.self) { path in
+                HStack(spacing: 12) {
+                    Label(path, systemImage: "folder.badge.gearshape")
+                        .font(.callout).lineLimit(2).truncationMode(.middle).help(path)
+                    Spacer()
+                    Button("Remove", role: .destructive) { model.removeProtectedDirectory(path) }
+                        .accessibilityLabel("Remove protection for \(path)")
+                        .disabled(!model.canChangeProtectedDirectories)
+                }
+            }
         }
     }
 }

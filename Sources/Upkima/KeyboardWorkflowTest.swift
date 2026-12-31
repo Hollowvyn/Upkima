@@ -35,6 +35,7 @@ extension AppDelegate {
             defer { try? files.removeItem(at: folder) }
             if ProcessInfo.processInfo.environment["TEST_CLEANUP_ONLY"] == "1" {
                 try await checkCleanup(in: folder)
+                try await checkProtectedApplication(in: folder)
                 status = 0
                 return
             }
@@ -246,6 +247,7 @@ extension AppDelegate {
             try await searchAndRun(pauseKeys)
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
             try await checkCleanup(in: folder)
+            try await checkProtectedApplication(in: folder)
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -412,6 +414,67 @@ extension AppDelegate {
             throw TestFailure(message: "Unapproved automatic Trash should stay off")
         }
         print("PASS · template search → protect → archive older than 30 days → start → undo → deny automatic Trash")
+    }
+
+    private func checkProtectedApplication(in root: URL) async throws {
+        let files = FileManager.default
+        let inbox = root.appending(component: "Mixed Inbox")
+        let bundle = inbox.appending(path: "Example.app/Contents")
+        try files.createDirectory(at: bundle, withIntermediateDirectories: true)
+        let marker = bundle.appending(component: "Info.plist")
+        let bytes = Data("synthetic app metadata".utf8)
+        try bytes.write(to: marker)
+        let document = inbox.appending(component: "Draft.txt")
+        try bytes.write(to: document)
+        model.add(inbox)
+        try await settle()
+        guard model.changeRules({ $0 = [Rule(name: "Archive files", extensions: ["app", "txt"], destination: "Archive")] }) else {
+            throw TestFailure(message: "Could not save a rule for an ordinary mixed folder")
+        }
+        try await searchAndRun([("p", 35), ("r", 15), ("e", 14), ("v", 9)])
+        guard let review = model.review, model.page == .preview, review.selectedCount == 1,
+              review.unmatched.contains(where: { $0.name == "Example.app" && $0.reason.contains("Protected application bundle") }) else {
+            throw TestFailure(message: "Preview did not explain why the app bundle was protected")
+        }
+        review.displayUnmatched(true)
+        try await settle()
+        try snapshot("protected-app-preview")
+        review.displayUnmatched(false)
+        try key("\r", 36, .command)
+        try await settle()
+        guard model.page == .activity, try Data(contentsOf: marker) == bytes,
+              !files.fileExists(atPath: inbox.appending(path: "Archive/Example.app").path),
+              try Data(contentsOf: inbox.appending(path: "Archive/Draft.txt")) == bytes else {
+            throw TestFailure(message: "The ordinary move did not preserve the protected application")
+        }
+        print("PASS · protected application explained during preview and skipped while ordinary file moved")
+
+        let designated = root.appending(component: "Designated")
+        try files.createDirectory(at: designated, withIntermediateDirectories: false)
+        let retained = designated.appending(component: "Keep.txt")
+        try bytes.write(to: retained)
+        model.add(designated)
+        try await settle()
+        guard model.changeRules({ $0 = [Rule(name: "Archive files", extensions: ["txt"], destination: "Archive")] }),
+              model.addProtectedDirectory(designated) else {
+            throw TestFailure(message: "Could not protect a user-selected folder with an existing rule")
+        }
+        try key(",", 43, .command)
+        try await settle()
+        guard model.destination == .settings,
+              model.config.protectedDirectoryPaths.contains(try designated.resolvedDirectoryPath()) else {
+            throw TestFailure(message: "Protected folder settings did not retain the selection")
+        }
+        try snapshot("protected-folder-settings")
+        model.closeSettings()
+        try await settle()
+        try await searchAndRun([("p", 35), ("r", 15), ("e", 14), ("v", 9)])
+        guard let protectedReview = model.review, protectedReview.selectedCount == 0,
+              protectedReview.unmatched.contains(where: { $0.name == "Keep.txt" }),
+              try Data(contentsOf: retained) == bytes else {
+            throw TestFailure(message: "The user-protected folder did not block an existing rule")
+        }
+        print("PASS · protected folder setting prevents an existing rule from selecting its files")
     }
 
     private func searchAndRun(_ keys: [(String, UInt16)]) async throws {

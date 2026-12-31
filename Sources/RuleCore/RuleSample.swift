@@ -29,15 +29,18 @@ public struct DraftPreview: Equatable, Sendable {
     public let total: Int
     public let protectedCount: Int
     public let matches: [Match]
+    public let protectionReason: String?
 
     public static let scanLimit = 500
     public static let displayLimit = 6
 
-    package init(checked: Int, isComplete: Bool, total: Int, protectedCount: Int, matches: [Match]) {
+    package init(checked: Int, isComplete: Bool, total: Int, protectedCount: Int, matches: [Match],
+                 protectionReason: String? = nil) {
         self.checked = checked
         self.isComplete = isComplete
         self.total = total
         self.protectedCount = protectedCount
         self.matches = matches
+        self.protectionReason = protectionReason
     }
 }

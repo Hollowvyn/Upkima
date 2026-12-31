@@ -32,6 +32,7 @@ package final class UpdateRuntime {
     @ObservationIgnored private let operations: AppUpdateOperations
     @ObservationIgnored private let executor: UpdateExecutor
     @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private let requiresCopyIdentity: Bool
     @ObservationIgnored private var record = AppUpdateRecord()
     @ObservationIgnored private var loadRecord: (() throws -> AppUpdateRecord)?
     @ObservationIgnored private var saveRecord: ((AppUpdateRecord) throws -> Void)?
@@ -50,11 +51,12 @@ package final class UpdateRuntime {
     @ObservationIgnored private var announcing = false
 
     package init(operations: AppUpdateOperations, notificationOption: Bool = true,
-                 now: @escaping @MainActor () -> Date = { Date() }) {
+                 requiresCopyIdentity: Bool = false, now: @escaping @MainActor () -> Date = { Date() }) {
         self.operations = operations
         self.executor = UpdateExecutor(operations: operations)
         self.canRequestNotifications = notificationOption
         self.now = now
+        self.requiresCopyIdentity = requiresCopyIdentity
     }
 
     package func observeOffers(
@@ -114,8 +116,12 @@ package final class UpdateRuntime {
         lastChecked = record.lastChecked
         lastFailure = record.lastFailure
         publish(record.apps, authoritative: true)
-        isStale = record.scanWarning != nil
-        warning = record.scanWarning
+        let legacyOffers = requiresCopyIdentity && record.apps.contains { app in
+            if case .homebrew = app.route { return app.copyIdentity == nil }
+            return false
+        }
+        isStale = record.scanWarning != nil || legacyOffers
+        warning = record.scanWarning ?? (legacyOffers ? "Check for updates again to verify the installed application copies." : nil)
         if let interrupted = record.inProgress {
             isStale = true
             warning = "An update for \(interrupted.name) was interrupted. Check the installed version before retrying."
@@ -177,7 +183,8 @@ package final class UpdateRuntime {
 
     package func canUpdate(_ app: InstalledApp) -> Bool {
         guard started, pendingStorage == nil, !isStale, !storageBlocked, app.available != nil,
-              case .homebrew = app.route, currentApps[app.id] == app else { return false }
+              case .homebrew = app.route, currentApps[app.id] == app,
+              !requiresCopyIdentity || app.copyIdentity != nil else { return false }
         return true
     }
 

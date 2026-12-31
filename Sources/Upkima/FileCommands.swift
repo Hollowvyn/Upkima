@@ -14,11 +14,13 @@ extension AppSession {
         notice = nil
         work = "Checking file names…"
         let request = router.version
+        let protected = config.protectedDirectoryPaths
         Task {
             defer { completed() }
             do {
-                let result = await PreviewSelection.prepare(try await readPreview(folder))
-                guard request == router.version, self.folder == folder else { return }
+                let result = await PreviewSelection.prepare(try await readPreview(folder, protectedDirectories: protected))
+                guard request == router.version, self.folder == folder,
+                      config.protectedDirectoryPaths == protected else { return }
                 review = result
             } catch { fail(error) }
         }
@@ -61,8 +63,8 @@ extension AppSession {
         }
     }
 
-    private nonisolated func readPreview(_ folder: WatchedFolder) async throws -> PreviewReport {
-        try Engine.review(folder)
+    private nonisolated func readPreview(_ folder: WatchedFolder, protectedDirectories: [String]) async throws -> PreviewReport {
+        try Engine.review(folder, userProtectedDirectories: protectedDirectories)
     }
 
     func undoLast() {

@@ -144,6 +144,12 @@ Select the folder where the file started and click **Activity**. Find the file a
 
 Activity and undo cover the latest **500 attempts across all folders**. Older entries rotate out, including early entries in a larger batch. A batch can succeed partially and only the retained, reversible entries are offered. The button shows how many are available. Check individual errors in Activity. Clearing activity removes undo history. Entries from the first app version, removed folders and moves without verified result metadata cannot be undone. Keep independent backups of important files.
 
+## Protect application data and folders
+
+Upkima protects application bundles, application settings and support locations, shared containers, credentials, source repositories and system-managed files during folder-rule preview, moves and Undo. Protected matches include a reason and stay in place.
+
+Choose **Settings → Protected folders → Protect Folder…** to protect another directory and its contents. Existing rules respect this setting at the next check. Removing a protection requires confirmation. Review any existing automatic rules before changing that protection.
+
 ## Permissions and local storage
 
 | Access | Purpose and control |
@@ -161,8 +167,8 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 ## Backup and restore
 
-1. Choose **Settings → Export Configuration**. Save the JSON file somewhere private outside watched folders. It includes paths, folder identity metadata, enabled states, update preference and ordered rules. It excludes history, credentials, macOS permissions and file contents. Back up the files themselves separately.
-2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB. Configurations using Protect, keep-newest limits or Trash use backup format 2. Simpler backups remain compatible with format 1.
+1. Choose **Settings → Export Configuration**. Save the JSON file somewhere private outside watched folders. It includes paths, folder identity metadata, enabled states, update preference, protected folder paths and ordered rules. It excludes history, credentials, macOS permissions and file contents. Back up the files themselves separately.
+2. To restore rules, add or select the destination folder, choose **Import Rules**, pick a JSON backup and select a group. Review and import. Imports append disabled rules with fresh IDs. Folder paths from the backup are labels only. Reselect each external destination or choose a local subfolder before enabling those rules. Re-enable rules, preview, and restore watching and preferences explicitly. Repeat per folder. Imports validate the full document and accept up to 8 MB. Configurations with protected folders use backup format 3. Configurations using Protect, keep-newest limits or Trash use format 2. Simpler backups remain compatible with format 1. Rules-only imports keep your current protected-folder settings. Add any additional protections in Settings before enabling imported rules.
 3. To preserve history as well, quit and back up the entire application support directory with the original login Keychain using an encrypted Mac backup. Restore both together while the app is closed. A copied database alone cannot be opened without the original key. If the key is lost, preserve the old database separately before starting fresh and importing a JSON backup.
 
 ## App Updates

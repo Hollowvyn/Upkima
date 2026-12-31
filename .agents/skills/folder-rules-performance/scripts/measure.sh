@@ -12,7 +12,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/FolderRulesPerf.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 # Link the same optimized modules as the app without adding a product.
-build=(-c release --scratch-path "$scratch/build" --manifest-cache local)
+build=(--jobs 2 -c release --scratch-path "$scratch/build" --manifest-cache local)
 export CLANG_MODULE_CACHE_PATH="$scratch/module-cache"
 swift build "${build[@]}" --target MacFileSystem >&2
 bin="$(swift build "${build[@]}" --show-bin-path)"
@@ -21,7 +21,7 @@ bin="$(swift build "${build[@]}" --show-bin-path)"
 # system used by earlier toolchains keeps the objects in each build folder.
 modules="$bin"
 objects=()
-for module in RuleCore RuleApplication MacFileSystem; do
+for module in FileSafety RuleCore RuleApplication MacFileSystem; do
     if [[ -f "$bin/$module.o" ]]; then
         files=("$bin/$module.o")
     else

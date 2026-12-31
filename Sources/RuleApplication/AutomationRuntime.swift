@@ -36,6 +36,7 @@ package final class RuleService {
 
     package func commit(_ proposal: Configuration, replacing previous: Configuration) throws {
         try proposal.validateRoutes(protectedPath: protectedPath)
+        try proposal.validateProtectedLocations(replacing: previous)
         try repository.commit(proposal, replacing: previous)
     }
 

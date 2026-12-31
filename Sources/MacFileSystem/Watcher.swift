@@ -311,17 +311,20 @@ public final class ArrivalWatcher {
     private var alarm: Task<Void, Never>?
     private let clock: @MainActor @Sendable () -> Date
     private let reconciliationInterval: Duration
+    private let userProtectedDirectories: @Sendable () throws -> [String]
     private let onArrival: @MainActor @Sendable (UUID, Set<String>) -> Void
     private let onInvalidation: @MainActor @Sendable (UUID, Set<String>) -> Void
     private let onIssue: @MainActor @Sendable (UUID, String) -> Void
 
     public init(now: @escaping @MainActor @Sendable () -> Date = { Date() },
                 reconciliationInterval: Duration = .seconds(60),
+                userProtectedDirectories: @escaping @Sendable () throws -> [String] = { [] },
                 onInvalidation: @escaping @MainActor @Sendable (UUID, Set<String>) -> Void = { _, _ in },
                 onArrival: @escaping @MainActor @Sendable (UUID, Set<String>) -> Void,
                 onIssue: @escaping @MainActor @Sendable (UUID, String) -> Void) {
         clock = now
         self.reconciliationInterval = max(reconciliationInterval, .milliseconds(50))
+        self.userProtectedDirectories = userProtectedDirectories
         self.onArrival = onArrival
         self.onInvalidation = onInvalidation
         self.onIssue = onIssue
@@ -336,7 +339,7 @@ public final class ArrivalWatcher {
         starting[id] = token
         defer { if starting[id] == token { starting[id] = nil } }
 
-        let root = try WatchRoot(folder: folder)
+        let root = try WatchRoot(folder: folder, userProtectedDirectories: userProtectedDirectories)
         let source = try FileWatcher(path: folder.path)
         let baselineOnly = !includingExisting && excluding.isEmpty && restoring == nil && resuming.isEmpty
             && !TimeEvaluation(folder.rules).ranking

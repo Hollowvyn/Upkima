@@ -7,6 +7,21 @@ import Testing
 
 @MainActor
 struct AppSessionRulesTests {
+    @Test func protectingInsideAnApplicationBlocksReplacingItsBundle() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appending(path: "Applications/Example.app")
+        let data = app.appending(component: "Contents")
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let model = AppSession(directory: root.appending(component: "Store"), testing: true)
+        await model.open()
+        #expect(try model.applicationProtection.allowsReplacement(at: app.path))
+        try #require(model.addProtectedDirectory(data))
+        #expect(try !model.applicationProtection.allowsReplacement(at: app.path))
+        #expect(try model.applicationProtection.allowsReplacement(at: root.appending(path: "Applications/Other.app").path))
+        #expect(try model.repository?.load().protectedDirectoryPaths == model.config.protectedDirectoryPaths)
+    }
+
     @Test func rowActionsRespectFolderPositionAndDestination() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

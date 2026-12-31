@@ -71,6 +71,21 @@ struct UpdatesTests {
         #expect(!model.updates.newer)
     }
 
+    @Test func selfUpdateHonorsTheCommittedProtectedFolderList() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = AppSession(directory: root, testing: true)
+        await model.open()
+        var protected = model.config
+        protected.protectedDirectoryPaths = [Bundle.main.bundleURL.path]
+        try #require(model.save(protected))
+        model.updates.offer = .homebrew("1.3.0")
+        await model.requestUpdate(prepare: { _ in Issue.record("Prepared an update inside a protected folder") },
+                                  quit: { Issue.record("Quit for an update inside a protected folder") })
+        #expect(model.pendingUpdate == nil)
+        #expect(model.notice?.text.contains("protected folder") == true)
+    }
+
     @Test func approvedAppBatchBlocksRestartButLeavesFolderWorkAvailable() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

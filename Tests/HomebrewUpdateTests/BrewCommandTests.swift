@@ -18,6 +18,7 @@ struct BrewCommandTests {
         test "$HOMEBREW_NO_AUTO_UPDATE" = 1
         test "$HOMEBREW_NO_UPGRADE_QUIT_CASKS" = 1
         test "$HOMEBREW_NO_INSTALL_CLEANUP" = 1
+        test "$HOMEBREW_NO_AUTOREMOVE" = 1
         test "$HOMEBREW_NO_ANALYTICS" = 1
         test "$GIT_TERMINAL_PROMPT" = 0
         if read -r line; then exit 1; fi

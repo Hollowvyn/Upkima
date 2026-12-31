@@ -76,8 +76,14 @@ private struct SampleResults: View {
     let protecting: Bool
 
     var body: some View {
+        if let reason = sample.protectionReason {
+            Label(reason, systemImage: "shield")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         if sample.checked == 0 {
-            Text("This folder is empty.").foregroundStyle(.secondary)
+            if sample.protectionReason == nil {
+                Text("This folder is empty.").foregroundStyle(.secondary)
+            }
         } else {
             let count = sample.total
             HStack(alignment: .firstTextBaseline, spacing: 5) {

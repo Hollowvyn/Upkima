@@ -1,8 +1,24 @@
 import AppKit
 import AppUpdates
+import FileSafety
 import HomebrewUpdate
+import InstalledApps
+import LocalStore
 import MacAppUpdates
 import UserNotifications
+
+/// Reads the currently committed protection list without capturing an incompletely
+/// initialized AppSession or keeping a failed local store alive.
+@MainActor
+final class ApplicationProtectionSource {
+    weak var store: Store?
+
+    func allowsReplacement(at path: String) throws -> Bool {
+        guard let store else { throw CocoaError(.fileReadUnknown) }
+        let protected = try store.read().configuration.protectedDirectoryPaths
+        return !ApplicationPathProtection.overlapsUserProtectedDirectory(path, protectedDirectories: protected)
+    }
+}
 
 /// System adapters and persistence wiring for the App Updates feature.
 @MainActor
@@ -10,25 +26,52 @@ enum AppUpdateServices {
     private static let notifications = AppUpdateNotifications()
     private static var wakeObserver: NSObjectProtocol?
 
-    static func makeRuntime(testing: Bool) -> UpdateRuntime {
+    static func makeRuntime(testing: Bool, inventory: InstalledAppsService,
+                            registry: ApplicationOperationRegistry, protection: ApplicationProtectionSource) -> UpdateRuntime {
         if testing || AppBuild.isDebug {
-            return UpdateRuntime(operations: AppUpdateDemo().operations, notificationOption: false)
+            return UpdateRuntime(operations: AppUpdateDemo(registry: registry).operations, notificationOption: false)
         }
-        let discovery = AppDiscovery()
+        let discovery = AppDiscovery(inventory: inventory)
         return UpdateRuntime(
             operations: AppUpdateOperations(
                 scan: { try await discovery.scan() },
                 inspect: { inspectInstalledCopy($0) },
-                preflight: { try await target(for: $0).preflight() },
-                upgrade: { try await target(for: $0).upgrade() },
+                preflight: { app in
+                    guard hasReviewedCopy(app) else { throw ServiceError.staleCopy }
+                    guard try await protection.allowsReplacement(at: app.id) else { throw ServiceError.protectedLocation }
+                    try await target(for: app).preflight()
+                },
+                upgrade: { app in
+                    try await target(for: app).upgrade(validateCopy: {
+                        // This runs after Homebrew's network preflight. A copy
+                        // installed during that delay must invalidate the review.
+                        let snapshot = try await inventory.freshSnapshot()
+                        guard !snapshot.incomplete,
+                              let copy = snapshot.applications.first(where: { $0.url.path == app.id }),
+                              copy.identity?.token == app.copyIdentity, copy.source == .homebrew,
+                              snapshot.applications.count(where: {
+                                  $0.bundleID.caseInsensitiveCompare(app.bundleID) == .orderedSame
+                              }) == 1 else { throw ServiceError.staleCopy }
+                        let running = await inventory.currentRunningApplications()
+                        guard !copy.running, !hasRunningProcess(copy, in: running),
+                              !helpersRunning(copy.helperBundleIDs) else { throw ServiceError.activeHelper }
+                        guard try await protection.allowsReplacement(at: app.id) else { throw ServiceError.protectedLocation }
+                        return hasReviewedCopy(app)
+                    })
+                },
                 running: { !runningCopies(of: $0).isEmpty },
                 quit: { await quit($0) },
                 reopen: { await reopen($0) },
                 open: { open($0) },
                 notify: { await notifications.deliver($0) },
-                requestNotifications: { await notifications.authorize() }
+                requestNotifications: { await notifications.authorize() },
+                reserveMutation: { app in
+                    await registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID)
+                },
+                releaseMutation: { await registry.release($0) }
             ),
-            notificationOption: AppUpdateNotifications.available
+            notificationOption: AppUpdateNotifications.available,
+            requiresCopyIdentity: true
         )
     }
 
@@ -60,6 +103,26 @@ enum AppUpdateServices {
     static func prepareNotifications() {
         if !AppBuild.isDebug && AppUpdateNotifications.available {
             UNUserNotificationCenter.current().delegate = notifications
+        }
+    }
+
+    nonisolated private static func hasReviewedCopy(_ app: InstalledApp) -> Bool {
+        guard let identity = app.copyIdentity else { return false }
+        return ApplicationFileIdentity.read(at: app.url)?.token == identity && inspectInstalledCopy(app) == .original
+    }
+
+    nonisolated private static func hasRunningProcess(_ copy: InstalledApplication, in running: [RunningApplicationFact]) -> Bool {
+        let path = copy.url.path
+        return running.contains { process in
+            if let id = process.bundleID, copy.helperBundleIDs.contains(id) { return true }
+            return process.url?.path == path || process.url?.path.hasPrefix(path + "/") == true
+                || process.executableURL?.path.hasPrefix(path + "/") == true
+        }
+    }
+
+    nonisolated private static func helpersRunning(_ bundleIDs: Set<String>) -> Bool {
+        bundleIDs.contains { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
         }
     }
 
@@ -127,12 +190,15 @@ enum AppUpdateServices {
     }
 
     private enum ServiceError: LocalizedError {
-        case storageUnavailable, noOffer
+        case storageUnavailable, noOffer, staleCopy, activeHelper, protectedLocation
 
         var errorDescription: String? {
             switch self {
             case .storageUnavailable: "Local storage is unavailable."
             case .noOffer: "Homebrew hasn’t confirmed an update for this copy."
+            case .staleCopy: "The reviewed application inventory changed or couldn’t be verified. Check for updates again before installing."
+            case .activeHelper: "The application or a helper is still running. Quit it before updating."
+            case .protectedLocation: "This application is inside a protected folder. Review protected folders in Settings before updating."
             }
         }
     }
@@ -187,6 +253,10 @@ private final class AppUpdateNotifications: NSObject, UNUserNotificationCenterDe
 /// A self-contained UI fixture. It cannot invoke Homebrew, scan installed apps or touch Launch Services.
 @MainActor
 private final class AppUpdateDemo {
+    private let registry: ApplicationOperationRegistry
+
+    init(registry: ApplicationOperationRegistry) { self.registry = registry }
+
     private let initial: [InstalledApp] = [
         app("Notion", "7.46.1", "7.48.0", token: "notion"),
         app("Postman", "11.9.0", "12.41.3", token: "postman", major: true),
@@ -229,7 +299,11 @@ private final class AppUpdateDemo {
             reopen: { self.running.insert($0.name); return true },
             open: { _ in },
             notify: { _ in false },
-            requestNotifications: { false }
+            requestNotifications: { false },
+            reserveMutation: { app in
+                await self.registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID)
+            },
+            releaseMutation: { await self.registry.release($0) }
         )
     }
 

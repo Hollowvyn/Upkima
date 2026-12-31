@@ -2,12 +2,21 @@ import RuleApplication
 import RuleCore
 
 package struct LiveFileOperations: FileEffects {
-    package init() {}
-    package func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt {
-        try Engine.prepare(plan, in: folder)
+    private let userProtectedDirectories: @Sendable () throws -> [String]
+
+    package init(userProtectedDirectories: @escaping @Sendable () throws -> [String] = { [] }) {
+        self.userProtectedDirectories = userProtectedDirectories
     }
-    package func perform(_ receipt: MoveReceipt) throws -> MoveReceipt { try Engine.perform(receipt) }
-    package func undo(_ receipt: MoveReceipt) throws { try Engine.undo(receipt) }
+
+    package func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt {
+        try Engine.prepare(plan, in: folder, userProtectedDirectories: userProtectedDirectories())
+    }
+    package func perform(_ receipt: MoveReceipt) throws -> MoveReceipt {
+        try Engine.perform(receipt, userProtectedDirectories: userProtectedDirectories())
+    }
+    package func undo(_ receipt: MoveReceipt) throws {
+        try Engine.undo(receipt, userProtectedDirectories: userProtectedDirectories())
+    }
     package func recover(_ receipt: MoveReceipt) throws -> MoveReceipt? { try Engine.recover(receipt) }
     package func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool { try Engine.recoveredUndo(receipt) }
     package func matches(_ original: Snapshot, _ name: String, in folder: WatchedFolder) -> Bool {
@@ -20,7 +29,7 @@ package struct LiveFileOperations: FileEffects {
         try exclusion.isCurrent(in: folder)
     }
     package func preview(_ folder: WatchedFolder, only names: Set<String>) throws -> [Plan] {
-        try Engine.preview(folder, only: names)
+        try Engine.preview(folder, only: names, userProtectedDirectories: userProtectedDirectories())
     }
 }
 

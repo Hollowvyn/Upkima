@@ -1,4 +1,5 @@
 import Darwin
+import FileSafety
 import Foundation
 import RuleCore
 
@@ -49,7 +50,12 @@ private struct Entry {
     let parent: Directory
     let name: String
 
-    func rename(to end: Entry, expecting file: Snapshot) throws -> Snapshot? {
+    func rename(to end: Entry, expecting file: Snapshot, reversing: Bool = false,
+                userProtectedDirectories: [String]) throws -> Snapshot? {
+        // Revalidate both pinned locations immediately before any mutation.
+        // An older receipt or a newly initialized repository grants no exception.
+        try parent.requireRuleEndpoint(name, asWatched: !reversing, userProtectedDirectories: userProtectedDirectories)
+        try end.parent.requireRuleEndpoint(end.name, asWatched: reversing, userProtectedDirectories: userProtectedDirectories)
         let conflict = RuleError("Another item already uses that name. Resolve the conflict and retry.")
         guard try end.parent.vacant(end.name) else { throw conflict }
         guard try parent.readyFile(name) == file else {
@@ -82,22 +88,23 @@ private struct Entry {
 }
 
 extension Engine {
-    package static func prepare(_ plan: Plan, in folder: WatchedFolder) throws -> MoveReceipt {
+    package static func prepare(_ plan: Plan, in folder: WatchedFolder, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
         if plan.timeSensitive, plan.blockedReason == nil {
             // A day boundary can change the winning rule without a write.
-            let refreshed = try preview(folder, only: [plan.source.lastPathComponent]).first
+            let refreshed = try preview(folder, only: [plan.source.lastPathComponent],
+                                        userProtectedDirectories: userProtectedDirectories).first
             guard let refreshed, refreshed.ruleID == plan.ruleID,
                   refreshed.trash == plan.trash, refreshed.destination == plan.destination,
                   refreshed.original == plan.original, refreshed.blockedReason == nil else {
                 throw RuleError("The cleanup conditions changed. Preview again before moving this file.")
             }
         }
-        return try prepare(plan)
+        return try prepare(plan, userProtectedDirectories: userProtectedDirectories)
     }
 }
 
 public extension Engine {
-    static func prepare(_ plan: Plan) throws -> MoveReceipt {
+    static func prepare(_ plan: Plan, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
         if let reason = plan.blockedReason { throw RuleError(reason) }
 
         let rootPath = plan.source.deletingLastPathComponent().path
@@ -109,6 +116,7 @@ public extension Engine {
         guard root.identity == plan.root, try root.readyFile(source) == plan.original else {
             throw RuleError("The source changed or is busy. Preview again.")
         }
+        try root.requireRuleEndpoint(source, asWatched: true, userProtectedDirectories: userProtectedDirectories)
         try root.verifyRetained(plan.retained)
 
         let folder: String
@@ -119,12 +127,20 @@ public extension Engine {
         } else {
             folder = plan.destination.deletingLastPathComponent().lastPathComponent
             guard !plan.trash, safeName(folder) else { throw RuleError("Choose a valid destination.") }
+            let path = try root.currentPath() + "/" + folder
+            if let reason = ruleLocationProtectionReason(path, userProtectedDirectories: userProtectedDirectories) { throw RuleError(reason) }
+            // Check the final filename before creating a missing folder.
+            if let reason = ApplicationPathProtection.reason(for: target)
+                ?? ApplicationPathProtection.userProtectionReason(for: path + "/" + target, userProtectedDirectories: userProtectedDirectories) {
+                throw RuleError(reason)
+            }
             // An earlier file in the same preview may already have created it.
             if plan.destinationFolder == nil, mkdirat(root.fd, folder, 0o700) != 0, errno != EEXIST {
                 throw fileError("Couldn’t create the destination folder")
             }
             output = try Directory(parent: root, child: folder)
         }
+        try output.requireRuleEndpoint(target, userProtectedDirectories: userProtectedDirectories)
         if let previewed = plan.destinationFolder, output.identity != previewed {
             throw RuleError("The destination changed after preview. Check it and preview again.")
         }
@@ -137,19 +153,21 @@ public extension Engine {
                            retained: plan.retained)
     }
 
-    static func perform(_ receipt: MoveReceipt) throws -> MoveReceipt {
+    static func perform(_ receipt: MoveReceipt, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
         guard case .prepared = receipt.state, receipt.retainedCount ?? 0 == receipt.retained.count else {
             throw RuleError("This move needs a new preview.")
         }
         let (from, to) = try receipt.endpoints()
         try from.parent.verifyRetained(receipt.retained)
-        return try receipt.completed(from.rename(to: to, expecting: receipt.original))
+        return try receipt.completed(from.rename(to: to, expecting: receipt.original,
+                                                 userProtectedDirectories: userProtectedDirectories))
     }
 
-    static func undo(_ receipt: MoveReceipt) throws {
+    static func undo(_ receipt: MoveReceipt, userProtectedDirectories: [String] = []) throws {
         guard let expected = receipt.result else { throw RuleError("No verified move is available to undo.") }
         let (from, to) = try receipt.endpoints()
-        guard try to.rename(to: from, expecting: expected) != nil else {
+        guard try to.rename(to: from, expecting: expected, reversing: true,
+                            userProtectedDirectories: userProtectedDirectories) != nil else {
             throw RuleError("The file was returned but couldn’t be verified. Check it in Finder.")
         }
     }

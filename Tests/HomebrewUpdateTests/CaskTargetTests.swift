@@ -20,6 +20,14 @@ struct CaskTargetTests {
         #expect(try f.commands() == ["info"])
     }
 
+    @Test func rechecksReviewedCopyAfterPreflightBeforeInvokingUpgrade() async throws {
+        let f = try CaskFixture()
+        await #expect(throws: CaskTarget.Problem.changed) {
+            try await f.target.upgrade(root: f.root, isRunning: { false }, validateCopy: { false })
+        }
+        #expect(try f.commands() == ["info"])
+    }
+
     @Test func refreshesStaleMetadataForOnlyTheNamedCaskAndRechecksIdentity() async throws {
         let f = try CaskFixture()
         let stale = f.infoJSON.replacingOccurrences(of: "2.0,xyz", with: "1.0")
@@ -197,6 +205,7 @@ private final class CaskFixture {
         test "$HOMEBREW_NO_SUDO" = 1
         test "$HOMEBREW_NO_UPGRADE_QUIT_CASKS" = 1
         test "$HOMEBREW_NO_INSTALL_CLEANUP" = 1
+        test "$HOMEBREW_NO_AUTOREMOVE" = 1
         case "$1" in
           info)
             test "$*" = "info --json=v2 --cask homebrew/cask/sample"

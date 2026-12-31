@@ -1,5 +1,6 @@
 import AppUpdates
 import Foundation
+import InstalledApps
 import Testing
 @testable import MacAppUpdates
 
@@ -27,6 +28,23 @@ struct DiscoveryTests {
         #expect(inspectInstalledCopy(app) == .target(version: "5.1.24", build: "104"))
         try fixture.install("Music Production/Melodics", id: "com.someone.else", version: "5.1.24")
         #expect(inspectInstalledCopy(app) == .changed)
+    }
+
+    @Test func sameVersionReplacementInvalidatesAnUpdateReview() async throws {
+        let fixture = try DiscoveryFixture()
+        let url = try fixture.install("Sample")
+        try fixture.link(url)
+        let result = try await fixture.scan([fixture.entry("Sample")])
+        let reviewed = try #require(result.apps.first)
+        #expect(reviewed.copyIdentity != nil)
+        #expect(inspectInstalledCopy(reviewed) == .original)
+        // Keep the old directory alive so the filesystem cannot reuse its identity.
+        try FileManager.default.moveItem(at: url, to: fixture.prefix.appendingPathComponent("Previous.app"))
+        try fixture.install("Sample")
+        #expect(inspectInstalledCopy(reviewed) == .changed)
+        let current = try #require(try await fixture.scan([fixture.entry("Sample")]).apps.first)
+        #expect(current.copyIdentity == ApplicationFileIdentity.read(at: url)?.token)
+        #expect(current.copyIdentity != reviewed.copyIdentity)
     }
 
     @Test func numericVersionsUseTheInstalledCopyBeforeTheReceipt() async throws {
@@ -62,6 +80,15 @@ struct DiscoveryTests {
         #expect(duplicate.apps.count == 2)
         #expect(duplicate.apps.allSatisfy { $0.route == .review && $0.available == nil })
         #expect(Set(duplicate.apps.map(\.id)).count == 2)
+    }
+
+    @Test func differentlyCasedBundleIdentifiersRemainAmbiguousForUpdates() async throws {
+        let fixture = try DiscoveryFixture()
+        try fixture.link(fixture.install("Sample", id: "test.app"))
+        try fixture.install("Other", id: "TEST.APP")
+        let result = try await fixture.scan([fixture.entry("Sample")])
+        #expect(result.apps.count == 2)
+        #expect(result.apps.allSatisfy { $0.route == .review && $0.available == nil })
     }
 
     @Test func externalRoutesDoNotDependOnHomebrew() async throws {

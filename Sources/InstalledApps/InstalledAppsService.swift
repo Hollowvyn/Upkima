@@ -1,0 +1,328 @@
+import AppKit
+import Darwin
+import Foundation
+import HomebrewUpdate
+
+private struct DiscoveryRoot: Sendable {
+    let url: URL
+    let location: ApplicationLocation
+    var optional = false
+}
+
+/// A single local inventory can be used by different features without sharing
+/// their filters, review selections, schedules or network requests.
+package actor InstalledAppsService {
+    package typealias RunningApplications = @Sendable () async -> [RunningApplicationFact]
+    package typealias VerifyOwnership = @Sendable (URL, String, URL, String) -> Bool
+
+    private let roots: [DiscoveryRoot]
+    private let prefixes: [URL]
+    private let supportHome: URL
+    private let runningApplications: RunningApplications
+    private let owns: VerifyOwnership
+    private var additionalRoots: [DiscoveryRoot] = []
+    private var generation = 0
+    private var last: InstalledAppsSnapshot?
+    private var pending: Pending?
+
+    private struct Pending: Sendable {
+        let id: UUID
+        let generation: Int
+        let task: Task<InstalledAppsSnapshot, any Error>
+        var waiters: Set<UUID>
+    }
+
+    package init() {
+        roots = [
+            DiscoveryRoot(url: URL(fileURLWithPath: "/Applications"), location: .applicationRoot),
+            DiscoveryRoot(url: URL.homeDirectory.appendingPathComponent("Applications"), location: .applicationRoot, optional: true),
+            DiscoveryRoot(url: URL(fileURLWithPath: "/System/Applications"), location: .system)
+        ]
+        prefixes = [URL(fileURLWithPath: "/opt/homebrew"), URL(fileURLWithPath: "/usr/local")]
+        supportHome = URL.homeDirectory
+        runningApplications = Self.liveRunningApplications
+        owns = CaskTarget.owns
+    }
+
+    /// Explicit roots and process facts let tests and the isolated debug app
+    /// exercise inventory without scanning the user's applications or Library.
+    package init(roots: [URL], prefixes: [URL] = [], supportHome: URL = URL.homeDirectory,
+                 runningApplications: @escaping RunningApplications = { [] },
+                 owns: @escaping VerifyOwnership = CaskTarget.owns) {
+        self.roots = roots.map { DiscoveryRoot(url: $0, location: .applicationRoot) }
+        self.prefixes = prefixes
+        self.supportHome = supportHome
+        self.runningApplications = runningApplications
+        self.owns = owns
+    }
+
+    package func cachedSnapshot() -> InstalledAppsSnapshot? { last }
+
+    /// Process facts can change independently of the disk inventory. Obtain
+    /// fresh running evidence again just before a reviewed operation commits.
+    package func currentRunningApplications() async -> [RunningApplicationFact] {
+        await runningApplications()
+    }
+
+    /// Additional discovery locations come from a user action. Invalidate
+    /// snapshots and a pending scan if the approved roots change during discovery.
+    package func setAdditionalRoots(_ urls: [URL]) {
+        var seen = Set(roots.map { $0.url.path })
+        let unique = urls.filter { $0.isFileURL && seen.insert($0.path).inserted }
+        guard unique != additionalRoots.map(\.url) else { return }
+        additionalRoots = unique.map { DiscoveryRoot(url: $0, location: .additional) }
+        generation += 1
+        last = nil
+        pending?.task.cancel()
+        pending = nil
+    }
+
+    /// Concurrent callers share a single scan. A sequential refresh reads
+    /// fresh metadata, and a caller's cancellation cannot cancel its peers.
+    package func refresh() async throws -> InstalledAppsSnapshot {
+        try Task.checkCancellation()
+        let waiter = UUID()
+        let flight: Pending
+        if var pending {
+            pending.waiters.insert(waiter)
+            self.pending = pending
+            flight = pending
+        } else {
+            let scanner = InventoryScanner(roots: roots + additionalRoots, prefixes: prefixes, supportHome: supportHome, owns: owns)
+            let readRunning = runningApplications
+            // Enumeration is synchronous, potentially slow filesystem I/O.
+            // Keep it outside the caller and service actors. The service owns
+            // this shared task until the generation changes or it finishes.
+            let task = Task.detached(priority: .utility) {
+                let running = await readRunning()
+                return try scanner.scan(running: running)
+            }
+            flight = Pending(id: UUID(), generation: generation, task: task, waiters: [waiter])
+            pending = flight
+        }
+        return try await withTaskCancellationHandler {
+            do {
+                let snapshot = try await flight.task.value
+                guard generation == flight.generation else { throw CancellationError() }
+                if pending?.id == flight.id {
+                    last = snapshot
+                    pending = nil
+                }
+                try Task.checkCancellation()
+                return snapshot
+            } catch {
+                if pending?.id == flight.id { pending = nil }
+                throw error
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(waiter, flight: flight.id) }
+        }
+    }
+
+    private func cancelWaiter(_ waiter: UUID, flight: UUID) {
+        guard var pending, pending.id == flight else { return }
+        pending.waiters.remove(waiter)
+        if pending.waiters.isEmpty {
+            pending.task.cancel()
+            self.pending = nil
+        } else {
+            self.pending = pending
+        }
+    }
+
+    /// Start after any flight that was already pending. Mutating workflows
+    /// must use fresh evidence, then separately re-open the candidate path at
+    /// the actual mutation boundary.
+    package func freshSnapshot() async throws -> InstalledAppsSnapshot {
+        if let pending {
+            let result = try? await pending.task.value
+            if self.pending?.id == pending.id {
+                self.pending = nil
+                if generation == pending.generation, let result { last = result }
+            }
+        }
+        try Task.checkCancellation()
+        return try await refresh()
+    }
+
+    package func revalidate(_ reviewed: InstalledApplication) async throws -> InstalledApplication? {
+        let snapshot = try await freshSnapshot()
+        guard !snapshot.incomplete,
+              let copy = snapshot.applications.first(where: { $0.url.path == reviewed.url.path }),
+              reviewed.matchesReviewedCopy(copy),
+              let current = ApplicationBundleMetadata(at: reviewed.url),
+              current.identity == copy.identity, current.bundleID == copy.bundleID,
+              current.version == copy.version, current.build == copy.build else { return nil }
+        return copy
+    }
+
+    private static func liveRunningApplications() async -> [RunningApplicationFact] {
+        await MainActor.run {
+            NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.map {
+                RunningApplicationFact(processID: $0.processIdentifier, bundleID: $0.bundleIdentifier,
+                                       url: $0.bundleURL?.resolvingSymlinksInPath(),
+                                       executableURL: $0.executableURL?.resolvingSymlinksInPath())
+            }
+        }
+    }
+}
+
+private struct InventoryScanner: Sendable {
+    let roots: [DiscoveryRoot]
+    let prefixes: [URL]
+    let supportHome: URL
+    let owns: InstalledAppsService.VerifyOwnership
+
+    func scan(running: [RunningApplicationFact]) throws -> InstalledAppsSnapshot {
+        let started = Date()
+        let links = try CaskLinks(prefixes: prefixes)
+        let byPath = Dictionary(grouping: links.values.values.flatMap { $0 }, by: \.path)
+        var seen = Set<String>()
+        var aliases = [URL]()
+        var unreadable = Set<URL>()
+        var applications = [InstalledApplication]()
+
+        for root in roots {
+            try Task.checkCancellation()
+            var status = stat()
+            if lstat(root.url.path, &status) != 0 {
+                if !(root.optional && errno == ENOENT) { unreadable.insert(root.url) }
+                continue
+            }
+            guard status.st_mode & S_IFMT == S_IFDIR,
+                  let canonicalRoot = canonicalMetadataURL(root.url),
+                  let entries = FileManager.default.enumerator(
+                    at: canonicalRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                    options: .skipsPackageDescendants,
+                    errorHandler: { _, _ in unreadable.insert(root.url); return true }
+                  ) else {
+                unreadable.insert(root.url)
+                continue
+            }
+            for case let url as URL in entries {
+                try Task.checkCancellation()
+                guard url.pathExtension.lowercased() == "app" else { continue }
+                entries.skipDescendants()
+                guard let properties = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+                    unreadable.insert(root.url)
+                    continue
+                }
+                if properties.isSymbolicLink == true {
+                    aliases.append(url.resolvingSymlinksInPath())
+                    continue
+                }
+                guard properties.isDirectory == true else { continue }
+                guard let url = canonicalMetadataURL(url),
+                      url.path.hasPrefix(canonicalRoot.path + "/") else {
+                    unreadable.insert(root.url)
+                    continue
+                }
+                guard seen.insert(url.path).inserted else { continue }
+                guard let app = try application(at: url, location: root.location, started: started,
+                                                running: running, links: links.values, byPath: byPath,
+                                                caskDiscoveryComplete: !links.incomplete) else {
+                    unreadable.insert(root.url)
+                    continue
+                }
+                if !app.metadataComplete { unreadable.insert(root.url) }
+                applications.append(app)
+            }
+            // Replaced/relocated roots invalidate the inventory's completeness.
+            guard ApplicationFileIdentity.read(at: root.url) == ApplicationFileIdentity(metadata: status) else {
+                unreadable.insert(root.url)
+                continue
+            }
+        }
+
+        // A running copy can be outside conventional app roots, including on
+        // external drives or in backups. Inspect that exact bundle, not its
+        // parent directory or unrelated personal locations.
+        for fact in running {
+            try Task.checkCancellation()
+            guard let url = fact.url, url.pathExtension.lowercased() == "app",
+                  !applications.contains(where: { url.path == $0.url.path || url.path.hasPrefix($0.url.path + "/") }),
+                  seen.insert(url.path).inserted else { continue }
+            guard let app = try application(at: url, location: .runningOutsideRoots, started: started,
+                                            running: running, links: links.values, byPath: byPath,
+                                                caskDiscoveryComplete: !links.incomplete) else {
+                unreadable.insert(url)
+                continue
+            }
+            if !app.metadataComplete { unreadable.insert(url) }
+            applications.append(app)
+        }
+
+        // Do not treat a symlink as another copy, but an unresolved alias
+        // might refer to a relevant installation beyond the approved roots.
+        for alias in aliases where !applications.contains(where: { $0.url.path == alias.path }) {
+            unreadable.insert(alias)
+        }
+        try Task.checkCancellation()
+        return InstalledAppsSnapshot(
+            applications: applications.sorted { $0.url.path < $1.url.path },
+            runningApplications: running, incomplete: !unreadable.isEmpty || links.incomplete,
+            discoveredAt: started, unreadableRoots: unreadable.sorted { $0.path < $1.path },
+            caskLinks: links.values
+        )
+    }
+
+    private func application(
+        at url: URL, location: ApplicationLocation, started: Date, running: [RunningApplicationFact],
+        links: [String: [CaskLink]], byPath: [String: [CaskLink]], caskDiscoveryComplete: Bool
+    ) throws -> InstalledApplication? {
+        guard let metadata = ApplicationBundleMetadata(at: url) else { return nil }
+        var claims = links[url.lastPathComponent] ?? []
+        for link in byPath[url.path] ?? [] where !claims.contains(link) { claims.append(link) }
+        // Actual installation claims must identify this exact, canonical bundle
+        // through an installed-version symlink and matching receipt. The existing
+        // adapter also confirms supported Homebrew layout and permissions.
+        claims = claims.map { link in
+            let verified = link.path == url.path && link.hasReceipt && link.isSymbolicLink &&
+                owns(link.brew, link.token, url, link.installed)
+            return link.checking(verified)
+        }
+        claims.sort { ($0.brew.path, $0.token, $0.installed, $0.path) < ($1.brew.path, $1.token, $1.installed, $1.path) }
+        let userControlled = isUserControlled(metadata, location: location)
+        let source: InstallationSource
+        if !claims.isEmpty {
+            source = claims.count == 1 && claims[0].verified && !metadata.fromStore ? .homebrew : .conflicting
+        } else if metadata.fromStore {
+            source = .appStore
+        } else if metadata.hasUpdater {
+            source = .vendorUpdater
+        } else if userControlled, caskDiscoveryComplete, metadata.claimedHelperIDs.isEmpty {
+            // The bundle appears to be under the user's direct control, but
+            // this evidence is never a permission to uninstall without review.
+            source = .manual
+        } else {
+            source = .unknown
+        }
+        let signed = ApplicationSigningEvidence(at: url)
+        var helpers = try metadata.helperBundleIDs()
+        let live = running.filter { fact in
+            fact.url?.path == url.path || fact.url?.path.hasPrefix(url.path + "/") == true ||
+                fact.executableURL?.path.hasPrefix(url.path + "/") == true
+        }
+        for fact in live where fact.url?.path != url.path {
+            if let identifier = fact.bundleID { helpers.insert(identifier) }
+        }
+        guard ApplicationFileIdentity.read(at: url) == metadata.identity else { return nil }
+        return InstalledApplication(
+            url: url, bundleID: metadata.bundleID, name: metadata.name, version: metadata.version, build: metadata.build,
+            identity: metadata.identity, executableURL: metadata.executableURL, fromStore: metadata.fromStore,
+            hasUpdater: metadata.hasUpdater, signingTeam: signed.team, signingIdentifier: signed.identifier,
+            helperBundleIDs: helpers, appGroups: signed.appGroups, knownSupportLocations: metadata.knownSupport(in: supportHome, appGroups: signed.appGroups),
+            homebrewLinks: claims, source: source, isUserControlledCopy: userControlled, running: !live.isEmpty,
+            discoveredAt: started, location: location, metadataComplete: metadata.metadataComplete
+        )
+    }
+
+    private func isUserControlled(_ app: ApplicationBundleMetadata, location: ApplicationLocation) -> Bool {
+        guard location == .applicationRoot, app.metadataComplete, app.hasExecutable else { return false }
+        var status = stat()
+        let files = FileManager.default
+        return lstat(app.url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFDIR &&
+            ApplicationFileIdentity(metadata: status) == app.identity && status.st_uid == geteuid() &&
+            files.isWritableFile(atPath: app.url.path) && files.isWritableFile(atPath: app.url.deletingLastPathComponent().path)
+    }
+}

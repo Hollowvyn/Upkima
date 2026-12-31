@@ -8,12 +8,14 @@ package struct WatchRoot: Sendable {
     let stamp: FolderStamp
     private let path: String
     private let identity: Identity
+    private let userProtectedDirectories: @Sendable () throws -> [String]
 
-    package init(folder: WatchedFolder) throws {
+    package init(folder: WatchedFolder, userProtectedDirectories: @escaping @Sendable () throws -> [String] = { [] }) throws {
         path = folder.path
         let chosen = try Directory(path, expected: folder.selection)
         stamp = chosen.stamp
         identity = chosen.identity
+        self.userProtectedDirectories = userProtectedDirectories
     }
 
     private func open() throws -> Directory {
@@ -50,6 +52,9 @@ package struct WatchRoot: Sendable {
     /// Keep only origins, avoiding a parallel inventory of full snapshots.
     func initialOrigins() throws -> [String: FileOrigin] {
         let dir = try open()
+        if let reason = try dir.ruleProtectionReason(asWatched: true, userProtectedDirectories: userProtectedDirectories()) {
+            throw RuleError(reason)
+        }
         let children = try dir.list()
         var origins = [String: FileOrigin](minimumCapacity: children.count)
         for name in children {
@@ -62,6 +67,9 @@ package struct WatchRoot: Sendable {
 
     func inventory(_ request: ScanRequest = .full, skipping protected: [String: FileOrigin] = [:]) throws -> Inventory {
         let dir = try open()
+        if let reason = try dir.ruleProtectionReason(asWatched: true, userProtectedDirectories: userProtectedDirectories()) {
+            throw RuleError(reason)
+        }
         if case .items(let names) = request {
             var files: [String: Snapshot] = [:]
             var present = Set<String>()

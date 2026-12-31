@@ -8,21 +8,23 @@ The table lists every direct dependency between production targets in the Swift 
 
 | Target | Owns | Imports |
 | --- | --- | --- |
-| RuleCore | Rule validation, matching, ranking, immutable plans, receipts, file identities and time predicates | None |
+| FileSafety | Shared protected-path classification and source repository metadata checks | None |
+| RuleCore | Rule validation, matching, ranking, immutable plans, receipts, file identities and time predicates | FileSafety |
 | RuleApplication | Rule service, repository contracts, folder repository, edit holds, file coordinator and automation runtime | RuleCore |
-| MacFileSystem | FSEvents, stable inventory, folder access, live plan construction, move and Undo effects | RuleApplication, RuleCore |
+| MacFileSystem | FSEvents, stable file inventory, folder access, live plan construction, move and Undo effects | RuleApplication, RuleCore, FileSafety |
 | AppUpdates | Offers, scan cadence, approved batches, executor, outcomes and restart policy | None |
-| MacAppUpdates | Installed app inventory, version inspection, discovery and catalog access | AppUpdates, HomebrewUpdate |
+| InstalledApps | Local application copy identity, installed-app discovery, evidence-based data protection and operation reservation | HomebrewUpdate, FileSafety |
+| MacAppUpdates | Update classification, version inspection and catalog access | AppUpdates, HomebrewUpdate, InstalledApps |
 | HomebrewUpdate | Cask verification, commands and app launch lock | None |
 | LocalStore | SwiftData, the legacy SQLite importer, encryption, Keychain and store ownership | RuleApplication, RuleCore, AppUpdates |
 | SharedUI | Reusable visual controls and styles | None |
 | FolderFeatures | Folder screens, editor draft, preview choices, activity filter and import review | SharedUI, RuleCore |
 | AppUpdatesFeature | Updates screen, offer selections, running-app sheet and settings controls | SharedUI, AppUpdates |
-| Upkima | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All ten libraries |
+| Upkima | Composition, AppKit window, menu, routing, keyboard input, settings and adapter wiring | All feature and adapter libraries |
 | UpkimaExecutable | Entry point shared by the SwiftPM executable and the native Xcode app | Upkima |
 | UpkimaUpdater | Wait for exit, upgrade Upkima, verify and reopen | HomebrewUpdate |
 
-The two feature targets cannot call each other. Only the shell constructs live dependencies. The package manifest and `Scripts/check-architecture.py` enforce target dependencies, flag unused dependencies and check for common shortcuts such as invoking processes directly from a screen.
+The feature targets cannot call each other. Only the shell constructs live dependencies. The package manifest and `Scripts/check-architecture.py` enforce target dependencies, flag unused dependencies and check for common shortcuts such as invoking processes directly from a screen.
 
 `Upkima.xcodeproj` builds the local debug bundle with the `UpkimaApp` library product and the shared entry point. Release packaging builds the `Upkima` and `UpkimaUpdater` executable products with SwiftPM.
 
@@ -57,6 +59,14 @@ Focus, disclosure and draft samples have view lifetimes. The shell keeps the cur
 - Closing the window releases its hosting view. AppDelegate retains one AppSession and its two runtimes.
 - A rule editor holds only its folder. An already reserved move finishes first. Other folders and update checks keep running. Save releases work against the new rules. Cancel releases it against the saved rules. A new watch starts only after saving and a successful activation.
 - Quit freezes new file execution at a safe boundary and saves clean-quit checkpoints. A failed checkpoint cancels a self-update. Cancelling an ordinary quit resumes execution. An independent worker after Quit remains out of scope.
+
+## Installed applications and protected data
+
+The app session owns a single `InstalledAppsService` and `ApplicationOperationRegistry`. App Updates reads local copy facts from the service and applies its own catalog and version rules. An installed copy has a canonical path and filesystem identity in addition to its bundle identifier and version. Missing or unreadable inventory locations are represented explicitly. A new inventory can be requested without fetching the Homebrew catalog, and simultaneous refreshes share the same filesystem enumeration.
+
+An application update reserves the application operation slot before quitting or installing, re-reads the on-disk copy after quit, and checks the Homebrew receipt, target version and active helpers before invoking the exact cask operation. Old saved update offers without a filesystem identity require a new scan before installation. The folder runtime has a separate execution slot and continues processing ordinary files during application operations.
+
+Folder rules and application management share the protected-path policy. The planner explains protected application bundles, data and user-designated directories, and the filesystem adapter enforces path protection again before a move or reversal. A saved change to the custom protection list cannot commit while a folder mutation intent is in progress. This protects existing and imported rules too. Application-data cleanup has additional ownership and use checks against a fresh inventory, so a surviving copy, unclear ownership, inaccessible location or changed identity prevents unsafe selection.
 
 ## What can run after interruption?
 

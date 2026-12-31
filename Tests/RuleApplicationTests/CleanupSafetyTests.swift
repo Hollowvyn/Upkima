@@ -66,6 +66,67 @@ import Testing
         #expect(try Data(contentsOf: f.source) == f.bytes)
     }
 
+    @Test @MainActor func automaticAgeCleanupWillNotStartInsideApplicationData() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        let support = root.appending(path: "Library/Application Support/Synthetic App")
+        try files.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let database = support.appending(component: "History.db")
+        let bytes = Data("synthetic application history".utf8)
+        try bytes.write(to: database)
+        try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -90 * 86_400)], ofItemAtPath: database.path)
+        var folder = try WatchedFolder.selected(path: support.path)
+        var rule = Rule(name: "Remove old DB files", extensions: ["db"], destination: "")
+        rule.trash = true
+        var limits = Conditions()
+        limits.age = .older
+        limits.days = "30"
+        rule.conditions = limits
+        folder.rules = [rule]
+        folder.watching = true
+        folder.includeExisting = true
+        let watcher = ArrivalWatcher(onArrival: { _, _ in Issue.record("An application file reached automatic cleanup") },
+                                     onIssue: { _, reason in #expect(reason.contains("Protected application data")) })
+        defer { watcher.stop(folder.id) }
+        do {
+            try await watcher.start(folder, includingExisting: true)
+            Issue.record("A protected folder watch started")
+        } catch {
+            #expect(error.localizedDescription.contains("Protected application data"))
+        }
+        #expect(try Engine.preview(folder).isEmpty)
+        #expect(try Data(contentsOf: database) == bytes)
+    }
+
+    @Test @MainActor func currentUserProtectionIsRevalidatedAndCannotChangeDuringAJournaledMove() async throws {
+        let fixture = try Fixture()
+        let store = try Store(directory: fixture.root.appending(component: "ProtectionStore"), testing: true)
+        let repository = FolderRepository(store)
+        var configuration = Configuration()
+        configuration.folders = [fixture.folder]
+        try repository.commit(configuration, replacing: Configuration())
+        let coordinator = FileCoordinator(repository: repository, files: LiveFileOperations(userProtectedDirectories: {
+            try repository.load().protectedDirectoryPaths
+        }))
+        let plan = try fixture.plan()
+        let entry = Activity(folderID: fixture.folder.id, ruleName: plan.ruleName, source: fixture.file, destination: plan.displayDestination)
+        try coordinator.stage(entry, source: plan.original, expected: fixture.folder)
+
+        var protected = configuration
+        protected.protectedDirectoryPaths = [fixture.inbox.path]
+        #expect(throws: StorageError.self) { try repository.commit(protected, replacing: configuration) }
+        _ = try coordinator.reconcile()
+        try repository.commit(protected, replacing: configuration)
+
+        let moved = try await coordinator.move(plan, in: fixture.folder, batchID: UUID(), automatic: false)
+        #expect(moved.error?.contains("Protected by your settings") == true)
+        #expect(!moved.canUndo)
+        #expect(try Data(contentsOf: fixture.source) == fixture.bytes)
+        #expect(!fixture.manager.fileExists(atPath: plan.destination.path))
+        #expect(try repository.records.read().intent == nil)
+    }
+
     // Opt in only. Use a single unique, disposable file and return it with
     // the normal undo path. Never list, purge or retry anything in Trash.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_SYSTEM_TRASH"] == "1"))

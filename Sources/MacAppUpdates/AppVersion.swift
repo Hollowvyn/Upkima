@@ -1,5 +1,6 @@
 import AppUpdates
 import Foundation
+import InstalledApps
 
 // A cask can append a build or an opaque download ID after a comma. Neither
 // participates in ordering marketing versions. Never sort prereleases as numbers.
@@ -38,9 +39,12 @@ struct AppVersion: Comparable {
 package func inspectInstalledCopy(_ app: InstalledApp) -> InstallationState {
     guard app.url.isFileURL, app.url.resolvingSymlinksInPath().path == app.id,
           !app.bundleID.isEmpty else { return .changed }
-    let copy = AppBundle(app.url)
-    guard copy.id == app.bundleID, copy.hasExecutable, !copy.fromStore, !copy.build.isEmpty else { return .changed }
-    if copy.version == app.version && copy.build == app.build { return .original }
+    guard let copy = ApplicationBundleMetadata(at: app.url),
+          copy.bundleID == app.bundleID, copy.hasExecutable, !copy.fromStore, !copy.build.isEmpty else { return .changed }
+    if copy.version == app.version && copy.build == app.build {
+        guard app.copyIdentity == nil || app.copyIdentity == copy.identity.token else { return .changed }
+        return .original
+    }
     guard case let .homebrew(offer) = app.route, let target = AppVersion(offer.release),
           copy.version == target.number, target.build == nil || target.build == Int(copy.build)
     else { return .changed }

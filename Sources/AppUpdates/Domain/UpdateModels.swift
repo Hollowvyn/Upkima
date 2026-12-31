@@ -36,9 +36,12 @@ package struct InstalledApp: Identifiable, Codable, Equatable, Sendable {
     package let route: UpdateRoute
     package let note: String
     package let isMajor: Bool
+    /// Missing in records written before exact filesystem identity was captured.
+    package let copyIdentity: String?
 
     package init(url: URL, bundleID: String, name: String, version: String, build: String,
-                 available: String? = nil, route: UpdateRoute, note: String = "", isMajor: Bool = false) {
+                 available: String? = nil, route: UpdateRoute, note: String = "", isMajor: Bool = false,
+                 copyIdentity: String? = nil) {
         self.url = url
         self.bundleID = bundleID
         self.name = name
@@ -48,6 +51,7 @@ package struct InstalledApp: Identifiable, Codable, Equatable, Sendable {
         self.route = route
         self.note = note
         self.isMajor = isMajor
+        self.copyIdentity = copyIdentity
     }
 
     var release: UpdateRelease? {
@@ -60,10 +64,12 @@ package struct InstalledApp: Identifiable, Codable, Equatable, Sendable {
 
     func matchesInstallation(_ other: Self) -> Bool {
         id == other.id && bundleID == other.bundleID && version == other.version && build == other.build
+            && copyIdentity == other.copyIdentity
     }
 
     func showsCurrent(version: String, build: String = "") -> Self {
-        Self(url: url, bundleID: bundleID, name: name, version: version, build: build, route: .current)
+        Self(url: url, bundleID: bundleID, name: name, version: version, build: build, route: .current,
+             copyIdentity: version == self.version && build == self.build ? copyIdentity : nil)
     }
 }
 

@@ -1,30 +1,40 @@
 import Darwin
+import FileSafety
 import Foundation
 import RuleCore
 
 extension Engine {
     /// First enabled match wins. Preview is read-only, even for missing subfolders.
     public static func preview(_ folder: WatchedFolder, only names: Set<String>? = nil,
-                               now: Date = Date()) throws -> [Plan] {
-        try scan(folder, only: names, now: now, report: nil)
+                               now: Date = Date(), userProtectedDirectories: [String] = []) throws -> [Plan] {
+        try scan(folder, only: names, now: now, userProtectedDirectories: userProtectedDirectories, report: nil)
     }
 
     /// Only the interactive review needs names and reasons for skipped files.
     public static func review(_ folder: WatchedFolder, only names: Set<String>? = nil,
-                              now: Date = Date()) throws -> PreviewReport {
+                              now: Date = Date(), userProtectedDirectories: [String] = []) throws -> PreviewReport {
         var unmatched: [UnmatchedFile] = []
-        let plans = try scan(folder, only: names, now: now, report: { unmatched.append($0) })
+        let plans = try scan(folder, only: names, now: now, userProtectedDirectories: userProtectedDirectories,
+                             report: { unmatched.append($0) })
         return PreviewReport(plans: plans, unmatched: unmatched.sorted { $0.name < $1.name })
     }
 
     static func scan(_ folder: WatchedFolder, only names: Set<String>? = nil, now: Date = Date(),
+                     userProtectedDirectories: [String] = [],
                      resolveTrash: (URL) throws -> Destination = TrashLocation.resolve(for:),
                      list: (Directory, Bool) throws -> [String] = { directory, _ in try directory.list() },
                      onProtected: ((String, UUID) -> Void)? = nil,
+                     onSafetyProtected: ((String) -> Void)? = nil,
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
         let directory = try Directory(folder.path, expected: folder.selection)
+        let rootProtection = try directory.ruleProtectionReason(asWatched: true, userProtectedDirectories: userProtectedDirectories)
+        if let rootProtection {
+            onSafetyProtected?(rootProtection)
+            // A background scan never inspects entries of a protected root.
+            if report == nil { return [] }
+        }
         let root = URL(filePath: folder.path, directoryHint: .isDirectory)
         let ranked = rules.contains { $0.keepNewest != nil }
         // A watcher event or editor sample cannot change the size of a
@@ -44,6 +54,17 @@ extension Engine {
             let first = rules.firstIndex { $0.acceptsName(name, ext: ext) }
             let requested = names?.contains(name) ?? true
             if first == nil && (report == nil || !requested) { continue }
+            // Safety exclusions come before ranking, ignore rules and moves.
+            // They must never occupy a keep-newest slot or become a candidate.
+            let userProtection = userProtectedDirectories.isEmpty ? nil : ApplicationPathProtection.userProtectionReason(
+                for: folder.path + "/" + name, userProtectedDirectories: userProtectedDirectories)
+            if let reason = rootProtection ?? ApplicationPathProtection.reason(for: name) ?? userProtection {
+                if requested, report != nil || onSafetyProtected != nil, try directory.visibleForProtectionReview(name) {
+                    onSafetyProtected?(reason)
+                    report?(UnmatchedFile(name: name, reason: reason))
+                }
+                continue
+            }
             let inspection = try directory.inspectFile(name)
             guard case .ready(let original) = inspection else {
                 if case .busy = inspection, requested {
@@ -67,6 +88,8 @@ extension Engine {
         var reserved = Set<String>()
         var trashFolder: Destination?
         var checkedTrash = false
+        var checkedParents: Set<String> = []
+        var protectedParents: [String: String] = [:]
         for (file, index) in winners.sorted(by: { $0.file.name < $1.file.name }) {
             try Task.checkCancellation()
             let name = file.name, original = file.original, modified = file.modified
@@ -101,7 +124,14 @@ extension Engine {
             do {
                 if let renderError { throw RuleError(renderError) }
                 plan.destinationFolder = try directory.inspectTarget(rule.destination, target, external: external)
-                guard reserved.insert(destination.path.lowercased()).inserted else {
+                if checkedParents.insert(parent.path).inserted {
+                    protectedParents[parent.path] = ruleLocationProtectionReason(parent.path, userProtectedDirectories: userProtectedDirectories)
+                }
+                let userProtection = userProtectedDirectories.isEmpty ? nil : ApplicationPathProtection.userProtectionReason(
+                    for: destination.path, userProtectedDirectories: userProtectedDirectories)
+                if let reason = protectedParents[parent.path] ?? ApplicationPathProtection.reason(for: target) ?? userProtection {
+                    plan.blockedReason = reason
+                } else if !reserved.insert(destination.path.lowercased()).inserted {
                     throw RuleError("Another file in this preview has the same destination.")
                 }
             } catch {

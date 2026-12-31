@@ -12,6 +12,8 @@ package struct AppUpdateOperations: Sendable {
     let open: @MainActor @Sendable (InstalledApp) -> Void
     let notify: @MainActor @Sendable ([String]) async -> Bool
     let requestNotifications: @MainActor @Sendable () async -> Bool
+    let reserveMutation: @Sendable (InstalledApp) async -> UUID?
+    let releaseMutation: @Sendable (UUID) async -> Void
 
     package init(
         scan: @escaping @Sendable () async throws -> ScanResult,
@@ -23,7 +25,9 @@ package struct AppUpdateOperations: Sendable {
         reopen: @escaping @MainActor @Sendable (InstalledApp) async -> Bool,
         open: @escaping @MainActor @Sendable (InstalledApp) -> Void,
         notify: @escaping @MainActor @Sendable ([String]) async -> Bool,
-        requestNotifications: @escaping @MainActor @Sendable () async -> Bool
+        requestNotifications: @escaping @MainActor @Sendable () async -> Bool,
+        reserveMutation: @escaping @Sendable (InstalledApp) async -> UUID? = { _ in UUID() },
+        releaseMutation: @escaping @Sendable (UUID) async -> Void = { _ in }
     ) {
         self.scan = scan
         self.inspect = inspect
@@ -35,6 +39,8 @@ package struct AppUpdateOperations: Sendable {
         self.open = open
         self.notify = notify
         self.requestNotifications = requestNotifications
+        self.reserveMutation = reserveMutation
+        self.releaseMutation = releaseMutation
     }
 }
 
@@ -62,6 +68,15 @@ struct UpdateExecutor: Sendable {
     }
 
     func execute(_ app: InstalledApp, mayQuit: Bool) async -> UpdateOutcome {
+        guard let ticket = await operations.reserveMutation(app) else {
+            return .skipped("Another application operation is in progress. Try again when it finishes.")
+        }
+        let outcome = await executeReserved(app, mayQuit: mayQuit)
+        await operations.releaseMutation(ticket)
+        return outcome
+    }
+
+    private func executeReserved(_ app: InstalledApp, mayQuit: Bool) async -> UpdateOutcome {
         if let outcome = await inspectForBatch(app) { return outcome }
 
         var closed = false

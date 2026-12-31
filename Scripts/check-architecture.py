@@ -10,19 +10,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCTION = {
-    "RuleCore": set(),
+    "FileSafety": set(),
+    "RuleCore": {"FileSafety"},
     "RuleApplication": {"RuleCore"},
-    "MacFileSystem": {"RuleCore", "RuleApplication"},
+    "MacFileSystem": {"RuleCore", "RuleApplication", "FileSafety"},
     "LocalStore": {"RuleCore", "RuleApplication", "AppUpdates"},
     "SharedUI": set(),
     "FolderFeatures": {"SharedUI", "RuleCore"},
     "HomebrewUpdate": set(),
     "AppUpdates": set(),
-    "MacAppUpdates": {"AppUpdates", "HomebrewUpdate"},
+    "InstalledApps": {"HomebrewUpdate", "FileSafety"},
+    "MacAppUpdates": {"AppUpdates", "HomebrewUpdate", "InstalledApps"},
     "AppUpdatesFeature": {"AppUpdates", "SharedUI"},
     "Upkima": {
         "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
-        "FolderFeatures", "HomebrewUpdate", "AppUpdates", "MacAppUpdates", "AppUpdatesFeature",
+        "FolderFeatures", "HomebrewUpdate", "AppUpdates", "InstalledApps", "MacAppUpdates", "AppUpdatesFeature", "FileSafety",
     },
     "UpkimaExecutable": {"Upkima"},
     "UpkimaUpdater": {"HomebrewUpdate"},
@@ -32,7 +34,8 @@ TESTS = {
     "RuleCoreTests": {"RuleCore"},
     "MacFileSystemTests": {"MacFileSystem", "RuleCore"},
     "RuleApplicationTests": {"RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"},
-    "AppUpdatesTests": {"AppUpdates", "MacAppUpdates", "AppUpdatesFeature"},
+    "InstalledAppsTests": {"InstalledApps"},
+    "AppUpdatesTests": {"AppUpdates", "MacAppUpdates", "AppUpdatesFeature", "InstalledApps"},
     "LocalStoreTests": {"LocalStore", "RuleCore", "RuleApplication", "AppUpdates"},
     "UpkimaTests": {
         "Upkima", "RuleCore", "AppUpdatesFeature", "RuleApplication",

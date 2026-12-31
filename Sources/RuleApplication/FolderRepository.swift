@@ -90,6 +90,9 @@ package struct FolderRepository: Sendable {
         try records.transaction { state in
             guard state.configuration == previous else { throw StorageError("Settings changed. Review the latest rules.") }
             guard next != previous else { return }
+            guard next.protectedDirectoryPaths == previous.protectedDirectoryPaths || state.intent == nil else {
+                throw StorageError("Wait for the current file operation before changing protected directories.")
+            }
             guard next.folders != previous.folders else {
                 state.configuration = next
                 return

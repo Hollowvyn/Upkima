@@ -101,6 +101,7 @@ extension AppSession {
         let token = editSession?.id
         let preview = review
         let sheetID = presentedSheet?.id
+        let protected = config.protectedDirectoryPaths
         return FolderScreen(folder: folder, page: page, watching: active.contains(folder.id),
                             issue: issues[folder.id], loading: work != nil, review: review,
                             activityModel: activityModel, send: { [weak self] action in
@@ -117,7 +118,7 @@ extension AppSession {
             let message = "Choose a folder on the same volume. Upkima needs access to move matches here and restore them on undo."
             guard let url = NSOpenPanel.chooseDirectory(prompt: "Use Destination", message: message) else { return nil }
             return try Destination.selected(path: url.resolvedDirectoryPath())
-        }, sample: { try await DraftPreview.load(folder: $0, rule: $1) })
+        }, sample: { try await DraftPreview.load(folder: $0, rule: $1, userProtectedDirectories: protected) })
     }
 
     private func send(_ action: FolderAction, in folder: WatchedFolder) {

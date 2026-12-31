@@ -2,6 +2,7 @@ import AppKit
 import AppUpdates
 import AppUpdatesFeature
 import FolderFeatures
+import InstalledApps
 import LocalStore
 import MacFileSystem
 import Observation
@@ -18,6 +19,9 @@ final class AppSession {
     let router = WorkspaceRouter()
     let activityModel = ActivityViewModel()
     let updates = Updates()
+    let installedApps: InstalledAppsService
+    let applicationOperations: ApplicationOperationRegistry
+    let applicationProtection: ApplicationProtectionSource
     let appUpdateRuntime: UpdateRuntime
     let appUpdates: AppUpdatesViewModel
     // Payloads live only in the window session. A presentation identity
@@ -44,7 +48,14 @@ final class AppSession {
     init(directory: URL, testing: Bool) {
         self.directory = directory
         self.testing = testing
-        let updates = AppUpdateServices.makeRuntime(testing: testing)
+        let inventory = InstalledAppsService()
+        let registry = ApplicationOperationRegistry()
+        let protection = ApplicationProtectionSource()
+        installedApps = inventory
+        applicationOperations = registry
+        applicationProtection = protection
+        let updates = AppUpdateServices.makeRuntime(testing: testing, inventory: inventory, registry: registry,
+                                                    protection: protection)
         appUpdateRuntime = updates
         appUpdates = AppUpdatesViewModel(runtime: updates) { path in
             guard !testing, FileManager.default.fileExists(atPath: path) else { return nil }
@@ -56,6 +67,7 @@ final class AppSession {
     var active: Set<UUID> { runtime?.active ?? [] }
     var issues: [UUID: String] { runtime?.issues ?? [:] }
     var busy: Bool { work != nil || failure != nil }
+    var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling }
     var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling }
     var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
@@ -75,9 +87,10 @@ final class AppSession {
         return (store, recovered)
     }
 
-    func open(files: any FileEffects = LiveFileOperations()) async {
+    func open(files: (any FileEffects)? = nil) async {
         guard !opening else { return }
         opening = true
+        applicationProtection.store = nil
         work = "Opening local database…"
         runtime?.shutdown()
         await runtime?.waitForCurrentFile()
@@ -91,8 +104,13 @@ final class AppSession {
         do {
             let (connection, recovered) = try await Self.bootstrap(directory: directory, testing: testing)
             let repository = FolderRepository(connection)
-            let coordinator = FileCoordinator(repository: repository, files: files)
+            let readProtectedDirectories: @Sendable () throws -> [String] = {
+                try repository.load().protectedDirectoryPaths
+            }
+            let effects = files ?? LiveFileOperations(userProtectedDirectories: readProtectedDirectories)
+            let coordinator = FileCoordinator(repository: repository, files: effects)
             let watcher = ArrivalWatcher(
+                userProtectedDirectories: readProtectedDirectories,
                 onInvalidation: { [weak self] id, names in self?.runtime?.invalidate(id, names: names) },
                 onArrival: { [weak self] id, names in self?.runtime?.receive(id, names: names) },
                 onIssue: { [weak self] id, message in self?.runtime?.failed(id, message: message) }
@@ -115,6 +133,7 @@ final class AppSession {
             let checkpoints = try connection.read().checkpoints
             history = try repository.history()
             self.store = connection
+            applicationProtection.store = connection
             self.repository = repository
             self.rules = RuleService(repository: repository, protectedPath: directory.path)
             self.runtime = runtime
@@ -171,6 +190,7 @@ final class AppSession {
         sheet = nil
         review = nil
         store = nil
+        applicationProtection.store = nil
         appUpdateRuntime.detachStorage()
         repository = nil
         rules = nil

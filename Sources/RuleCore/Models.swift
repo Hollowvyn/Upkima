@@ -1,8 +1,14 @@
+import FileSafety
 import Foundation
 
 public struct Configuration: Codable, Equatable, Sendable {
     public var folders: [WatchedFolder] = []
     public var checkUpdates = false
+    public var protectedDirectories: [String]?
+    public var protectedDirectoryPaths: [String] {
+        get { protectedDirectories ?? [] }
+        set { protectedDirectories = newValue.isEmpty ? nil : newValue }
+    }
     public init() {}
 }
 
@@ -120,6 +126,31 @@ public struct Activity: Codable, Equatable, Identifiable, Sendable {
 }
 
 extension Configuration {
+    /// Reject new unsafe routes and attempts to reactivate legacy rules. An
+    /// existing protected route can still be reviewed, disabled or removed,
+    /// and cannot prevent edits to an unrelated folder after an upgrade.
+    package func validateProtectedLocations(replacing previous: Configuration) throws {
+        guard protectedDirectoryPaths.allSatisfy(Engine.validDirectoryPath) else {
+            throw RuleError("Select valid absolute folders in Protected Directories.")
+        }
+        for folder in folders {
+            let prior = previous.folders.first(where: { $0.id == folder.id })
+            let selectedAgain = prior?.hasSameSelection(as: folder) != true
+            let activating = folder.watching && prior?.watching != true
+            for rule in folder.rules where rule.enabled && rule.ignore != true {
+                guard selectedAgain || activating || prior?.rules.contains(rule) != true else { continue }
+                if let reason = ApplicationPathProtection.reason(for: folder.path, userProtectedDirectories: protectedDirectoryPaths) {
+                    throw RuleError(reason)
+                }
+                if rule.trash == true { continue }
+                let target = rule.externalDestination?.path ?? folder.path + "/" + rule.destination
+                if let reason = ApplicationPathProtection.reason(for: target, userProtectedDirectories: protectedDirectoryPaths) {
+                    throw RuleError(reason)
+                }
+            }
+        }
+    }
+
     /// A rule may place files in a child of a watched directory (we never
     /// descend) but must never feed another watcher's top level.
     public func validateRoutes(protectedPath: String) throws {

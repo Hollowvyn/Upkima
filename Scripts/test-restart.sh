@@ -8,7 +8,7 @@ trap 'rm -rf "$scratch"' EXIT
 
 export CLANG_MODULE_CACHE_PATH="$scratch/module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
-build=(--scratch-path "$scratch/build" --manifest-cache local --disable-sandbox)
+build=(--scratch-path "$scratch/build" --manifest-cache local --disable-sandbox --jobs 2)
 swift build "${build[@]}" --target MacFileSystem
 swift build "${build[@]}" --target LocalStore
 bin="$(swift build "${build[@]}" --show-bin-path)"
@@ -16,7 +16,7 @@ bin="$(swift build "${build[@]}" --show-bin-path)"
 # A standalone link keeps the crash harness out of the app and its manifest.
 modules="$bin"
 objects=()
-for module in RuleCore RuleApplication MacFileSystem AppUpdates LocalStore; do
+for module in FileSafety RuleCore RuleApplication MacFileSystem AppUpdates LocalStore; do
     if [[ -f "$bin/$module.o" ]]; then
         files=("$bin/$module.o")
     else

@@ -107,10 +107,16 @@ extension AppSession {
               case let .homebrew(release) = updates.offer else { return }
         work = "Preparing the update with Homebrew…"
         do {
+            guard try applicationProtection.allowsReplacement(at: Bundle.main.bundleURL.path) else {
+                throw StorageError("This Upkima installation is in a protected folder. Review protected folders in Settings before updating.")
+            }
             try runtime.prepareForQuit()
             try await prepare(release)
             guard failure == nil, self.runtime === runtime, self.store === store else {
                 throw StorageError("Couldn’t verify local data. Upkima stayed open.")
+            }
+            guard try applicationProtection.allowsReplacement(at: Bundle.main.bundleURL.path) else {
+                throw StorageError("This Upkima installation is in a protected folder. Upkima stayed open.")
             }
             // Keep arrivals queued until the normal quit checkpoint has saved them.
             work = nil
