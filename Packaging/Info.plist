@@ -2,21 +2,37 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>local.FolderRules.app</string>
-    <key>CFBundleExecutable</key><string>Upkima</string>
-    <key>CFBundleName</key><string>Upkima</string>
-    <key>CFBundleDisplayName</key><string>Upkima</string>
-    <key>CFBundleIconFile</key><string>Upkima.icns</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>2.5.1</string>
-    <key>CFBundleVersion</key><string>15</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>LSUIElement</key><true/>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSDownloadsFolderUsageDescription</key><string>Check names and move matching downloads using your selected folder rules.</string>
-    <key>NSDocumentsFolderUsageDescription</key><string>Check names and move matching files in your selected Documents folder.</string>
-    <key>NSDesktopFolderUsageDescription</key><string>Check names and move matching files in your selected Desktop folder.</string>
-    <key>NSRemovableVolumesUsageDescription</key><string>List and organize files in the folder you chose on this drive.</string>
-    <key>NSNetworkVolumesUsageDescription</key><string>List and organize files in the folder you chose on this volume.</string>
+	<key>CFBundleDisplayName</key>
+	<string>Upkima</string>
+	<key>CFBundleExecutable</key>
+	<string>Upkima</string>
+	<key>CFBundleIconFile</key>
+	<string>Upkima.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.FolderRules.app</string>
+	<key>CFBundleName</key>
+	<string>Upkima</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.6.0</string>
+	<key>CFBundleVersion</key>
+	<string>16</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Check names and move matching files in your selected Desktop folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Check names and move matching files in your selected Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Check names and move matching downloads using your selected folder rules.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>List and organize files in the folder you chose on this volume.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>List and organize files in the folder you chose on this drive.</string>
 </dict>
 </plist>
