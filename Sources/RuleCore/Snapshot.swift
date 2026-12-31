@@ -45,6 +45,8 @@ package struct Snapshot: Codable, Equatable, Sendable {
     package let identity: Identity
     package let size: Int64
     package let birth, modified, changed: FileTimestamp
+    /// Filesystem Date Added, queried only for rules using arrival or capture clocks.
+    package var arrivalDate: Date?
 
     package init(identity: Identity, size: Int64, birth: FileTimestamp, modified: FileTimestamp, changed: FileTimestamp) {
         self.identity = identity
@@ -52,6 +54,17 @@ package struct Snapshot: Codable, Equatable, Sendable {
         self.birth = birth
         self.modified = modified
         self.changed = changed
+    }
+
+    // Date Added is evaluation evidence, not part of the existing persisted
+    // move fingerprint. A live time-sensitive preview verifies it again.
+    package static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identity == rhs.identity && lhs.size == rhs.size && lhs.birth == rhs.birth &&
+        lhs.modified == rhs.modified && lhs.changed == rhs.changed
+    }
+
+    package var creationDate: Date {
+        Date(timeIntervalSince1970: Double(birth.seconds) + Double(birth.nanoseconds) / 1_000_000_000)
     }
 
     package var modificationDate: Date {

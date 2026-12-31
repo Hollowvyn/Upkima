@@ -11,9 +11,12 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public let destination: URL
     public let trash: Bool
     public package(set) var blockedReason: String?
+    public var displaySource: String { archiveSource?.relativePath ?? source.lastPathComponent }
     public var displayDestination: String {
         if trash { return "Trash/" + source.lastPathComponent }
+        if renameInPlace { return destination.lastPathComponent }
         if externalDestination != nil { return destination.path }
+        if let datedArchiveBase { return datedArchiveBase + "/" + destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent }
         return destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent
     }
 
@@ -26,6 +29,10 @@ public struct Plan: Identifiable, Sendable, Equatable {
     // the same Swift dictionary share storage until mutated.
     package var retained: [String: Snapshot] = [:]
     package var timeSensitive = false
+    package var renameInPlace = false
+    package var datedArchiveBase: String?
+    package var archiveBaseStamp: FolderStamp?
+    package var archiveSource: ArchiveMember?
 
     package init(folderID: UUID, ruleID: UUID, ruleName: String, source: URL, destination: URL,
                  trash: Bool, externalDestination: Destination?, root: Identity, original: Snapshot) {
@@ -50,6 +57,7 @@ package struct RuleError: LocalizedError {
 extension Rule {
     package func acceptsName(_ name: String, ext: String) -> Bool {
         acceptsExtension(ext) && (conditions ?? Conditions()).matchesName(name, text: contains)
+        && (captureKind?.accepts(name) ?? true)
     }
 }
 
@@ -80,10 +88,23 @@ public enum Engine {
         }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-+"))
         try rule.conditions?.validate(text: rule.contains)
+        if rule.conditions?.ageBasis == .archiveTransfer {
+            throw RuleError("Set archive retention on the watched source to use successful transfer age.")
+        }
+        if rule.conditions?.ageBasis == .capture && rule.captureKind == nil {
+            throw RuleError("Choose a capture kind to use capture time.")
+        }
+        if rule.datedArchive == true {
+            guard rule.ignore != true, rule.trash != true, rule.externalDestination == nil,
+                  rule.prefix.isEmpty, rule.renamePattern == nil, safeName(rule.destination) else {
+                throw RuleError("Choose a visible archive subfolder and preserve the original filename.")
+            }
+        }
         if let keep = rule.keepNewest, !(1...10_000).contains(keep) {
             throw RuleError("Keep between 1 and 10,000 newest files.")
         }
         guard !rule.extensions.isEmpty || !rule.contains.trimmingCharacters(in: .whitespaces).isEmpty ||
+                rule.captureKind != nil ||
                 rule.conditions?.hasFileFilter == true || (rule.keepNewest != nil && rule.ignore != true) else {
             throw RuleError("Add an extension, filename filter, kind, size or modification date.")
         }
@@ -97,6 +118,14 @@ public enum Engine {
         }
         guard rule.contains.utf8.count <= 255, rule.contains.rangeOfCharacter(from: forbidden) == nil else {
             throw RuleError("Enter part of a filename without path separators or control characters.")
+        }
+        if rule.renameInPlace == true {
+            guard rule.captureKind != nil, rule.ignore != true, rule.trash != true, rule.keepNewest == nil,
+                  rule.datedArchive != true, rule.destination.isEmpty, rule.externalDestination == nil,
+                  rule.prefix.isEmpty, rule.renamePattern == nil, rule.needsDestination != true else {
+                throw RuleError("In-place capture naming requires a capture kind and no other action or destination.")
+            }
+            return
         }
         if rule.trash == true {
             guard rule.ignore != true, rule.prefix.isEmpty, rule.renamePattern == nil,
@@ -169,6 +198,19 @@ public enum Engine {
             for index in file.first..<rules.count {
                 let rule = rules[index]
                 guard index == file.first || rule.acceptsName(name, ext: file.ext) else { continue }
+                let date = rule.clock(for: name, file: file.original, now: now)
+                if rule.needsClockEvidence && date == nil {
+                    var filters = rule.conditions ?? Conditions()
+                    filters.age = .any
+                    if filters.matchesFile(name: name, size: file.original.size, modified: file.modified, now: now) {
+                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs a reliable local date. Review this file manually.")) }
+                        continue nextFile
+                    }
+                }
+                if rule.renameInPlace == true, rule.captureKind?.isCanonical(name) == true {
+                    // A later expiry rule can still win once the file is due.
+                    continue
+                }
                 if let keep = rule.keepNewest, (retained[index]?.count ?? 0) < keep {
                     var pool = rule.conditions ?? Conditions()
                     pool.age = .any
@@ -184,7 +226,7 @@ public enum Engine {
                     }
                     continue nextFile
                 }
-                guard rule.conditions?.matchesFile(name: name, size: file.original.size, modified: file.modified,
+                guard rule.conditions?.matchesFile(name: name, size: file.original.size, date: date,
                                                    now: now, boundary: boundaries?[index]) ?? true else { continue }
                 if requested {
                     if rule.ignore == true {
@@ -198,9 +240,15 @@ public enum Engine {
                 continue nextFile
             }
             if requested {
+                if rules[file.first].renameInPlace == true,
+                   rules[file.first].captureKind?.isCanonical(name) == true {
+                    report?(UnmatchedFile(name: name, reason: "Already uses the capture name."))
+                    continue nextFile
+                }
                 report?(UnmatchedFile.explain(name: name, ext: file.ext,
                                               size: file.original.size, modified: file.modified,
-                                              rules: rules, eligible: rules[file.first]))
+                                              rules: rules, eligible: rules[file.first],
+                                              evidence: rules[file.first].clock(for: name, file: file.original, now: now)))
             }
         }
         return (winners, retained, firstTimed)

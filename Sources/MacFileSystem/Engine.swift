@@ -37,6 +37,7 @@ extension Engine {
         }
         let root = URL(filePath: folder.path, directoryHint: .isDirectory)
         let ranked = rules.contains { $0.keepNewest != nil }
+        let readsArrival = rules.contains(where: \.needsArrivalEvidence)
         // A watcher event or editor sample cannot change the size of a
         // retention pool. Rank against the folder, then narrow the output.
         let candidates: [String]
@@ -65,7 +66,7 @@ extension Engine {
                 }
                 continue
             }
-            let inspection = try directory.inspectFile(name)
+            let inspection = try directory.inspectFile(name, readArrival: readsArrival && first != nil)
             guard case .ready(let original) = inspection else {
                 if case .busy = inspection, requested {
                     report?(UnmatchedFile(name: name, reason: "This file is busy. Preview again when the transfer finishes."))
@@ -88,6 +89,7 @@ extension Engine {
         var reserved = Set<String>()
         var trashFolder: Destination?
         var checkedTrash = false
+        let datedDay = rules.contains(where: { $0.datedArchive == true }) ? archiveDay(now) : nil
         var checkedParents: Set<String> = []
         var protectedParents: [String: String] = [:]
         for (file, index) in winners.sorted(by: { $0.file.name < $1.file.name }) {
@@ -111,19 +113,44 @@ extension Engine {
                 }
             } else {
                 do {
-                    target = try renderedName(for: rule, filename: name, modified: modified)
+                    if rule.renameInPlace == true, let kind = rule.captureKind,
+                       let date = kind.capturedAt(name, file: original, now: now) {
+                        var collision = 1
+                        repeat {
+                            target = kind.canonicalName(name, at: date, collision: collision)
+                            if try directory.vacant(target), !reserved.contains(root.appending(component: target).path.lowercased()) { break }
+                            collision += 1
+                            guard collision <= 10_000 else { throw RuleError("Too many captures share this timestamp.") }
+                        } while true
+                    } else {
+                        target = try renderedName(for: rule, filename: name, modified: modified)
+                    }
                 } catch { renderError = error.localizedDescription }
             }
-            let parent = external.map { URL(filePath: $0.path, directoryHint: .isDirectory) }
-                ?? root.appending(component: trash ? "Trash" : rule.destination, directoryHint: .isDirectory)
+            let ordinaryParent = external.map { URL(filePath: $0.path, directoryHint: .isDirectory) }
+                ?? (rule.renameInPlace == true ? root : root.appending(component: trash ? "Trash" : rule.destination, directoryHint: .isDirectory))
+            let datedBase = rule.datedArchive == true ? rule.destination : nil
+            let batchDay = datedBase == nil ? nil : datedDay
+            let parent = batchDay.map { ordinaryParent.appending(component: $0, directoryHint: .isDirectory) } ?? ordinaryParent
             let destination = parent.appending(component: target, directoryHint: .notDirectory)
             var plan = Plan(folderID: folder.id, ruleID: rule.id, ruleName: rule.name,
                             source: root.appending(component: name, directoryHint: .notDirectory),
                             destination: destination, trash: trash, externalDestination: external,
                             root: directory.identity, original: original)
+            plan.datedArchiveBase = datedBase
+            plan.renameInPlace = rule.renameInPlace == true
             do {
                 if let renderError { throw RuleError(renderError) }
-                plan.destinationFolder = try directory.inspectTarget(rule.destination, target, external: external)
+                if let datedBase, let batchDay {
+                    let inspected = try inspectArchiveTarget(root: directory, base: datedBase, batch: batchDay, target: target)
+                    plan.archiveBaseStamp = inspected.base
+                    plan.destinationFolder = inspected.batch
+                } else if plan.renameInPlace {
+                    guard try directory.vacant(target) else { throw RuleError("The name is already taken.") }
+                    plan.destinationFolder = directory.identity
+                } else {
+                    plan.destinationFolder = try directory.inspectTarget(rule.destination, target, external: external)
+                }
                 if checkedParents.insert(parent.path).inserted {
                     protectedParents[parent.path] = ruleLocationProtectionReason(parent.path, userProtectedDirectories: userProtectedDirectories)
                 }
@@ -140,7 +167,7 @@ extension Engine {
                     : error.localizedDescription
             }
             plan.retained = retained[index] ?? [:]
-            plan.timeSensitive = firstTimed.map { $0 <= index } ?? false
+            plan.timeSensitive = (firstTimed.map { $0 <= index } ?? false) || rule.captureKind != nil
             plans.append(plan)
         }
         return plans
@@ -227,14 +254,14 @@ final class Directory {
         }
     }
 
-    func readyFile(_ name: String, includeBusy: Bool = false) throws -> Snapshot? {
-        guard case .ready(let file) = try inspectFile(name, includeBusy: includeBusy) else { return nil }
+    func readyFile(_ name: String, includeBusy: Bool = false, readArrival: Bool = false) throws -> Snapshot? {
+        guard case .ready(let file) = try inspectFile(name, includeBusy: includeBusy, readArrival: readArrival) else { return nil }
         return file
     }
 
     fileprivate enum Inspection { case skipped, busy, ready(Snapshot) }
 
-    fileprivate func inspectFile(_ name: String, includeBusy: Bool = false) throws -> Inspection {
+    fileprivate func inspectFile(_ name: String, includeBusy: Bool = false, readArrival: Bool = false) throws -> Inspection {
         guard Engine.safeName(name) else { return .skipped }
         var item = stat()
         guard fstatat(fd, name, &item, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -243,7 +270,9 @@ final class Directory {
         }
         guard item.st_mode & S_IFMT == S_IFREG, item.st_flags & UInt32(UF_HIDDEN) == 0 else { return .skipped }
         if !includeBusy && FileReadiness.isMarkedBusy(name, in: fd, metadata: item) { return .busy }
-        return .ready(Snapshot(item))
+        var snapshot = Snapshot(item)
+        if readArrival { snapshot.arrivalDate = arrivalDate(name) }
+        return .ready(snapshot)
     }
 
     /// Resolve a separately authorized destination. Never fall back to a

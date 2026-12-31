@@ -33,7 +33,7 @@ public enum RenameTemplate {
                     throw RuleError("This file’s extension has no known kind. Remove {kind} to include it.")
                 }
                 return kind.rawValue
-            case .date, .year, .month, .day, .hour, .minute, .quarter:
+            case .date, .year, .month, .day, .hour, .minute, .second, .quarter:
                 return try dateValue(field, local)
             }
         }
@@ -87,7 +87,7 @@ public enum RenameTemplate {
 
     private static func dateValue(_ field: RenameField, _ local: DateComponents) throws -> String {
         guard let year = local.year, let month = local.month, let day = local.day,
-              let hour = local.hour, let minute = local.minute else {
+              let hour = local.hour, let minute = local.minute, let second = local.second else {
             throw RuleError("The modification date is unavailable for this file.")
         }
 
@@ -98,6 +98,7 @@ public enum RenameTemplate {
         case .day: return String(format: "%02d", day)
         case .hour: return String(format: "%02d", hour)
         case .minute: return String(format: "%02d", minute)
+        case .second: return String(format: "%02d", second)
         case .quarter: return String(1 + (month - 1) / 3)
         default: throw RuleError("Choose a modification date token.")
         }

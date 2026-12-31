@@ -9,6 +9,18 @@ public struct PreviewReport: Equatable, Sendable {
         self.plans = plans
         self.unmatched = unmatched
     }
+
+    package func mergingArchive(_ archive: Self) -> Self {
+        var reserved = Set(plans.filter { $0.blockedReason == nil }.map { $0.destination.path.lowercased() })
+        let nested = archive.plans.map { plan in
+            var plan = plan
+            if plan.blockedReason == nil, !reserved.insert(plan.destination.path.lowercased()).inserted {
+                plan.blockedReason = "Another file in this preview has the same destination."
+            }
+            return plan
+        }
+        return Self(plans: plans + nested, unmatched: unmatched + archive.unmatched)
+    }
 }
 
 /// Kept in memory for this preview, without any file path or execution state.
@@ -27,9 +39,9 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
     /// Explain the first rule that got furthest through the actual planner.
     /// A name mismatch is more useful than an unrelated rule's extension list.
     package static func explain(name: String, ext: String, size: Int64, modified: Date,
-                        rules: [Rule], eligible: Rule?) -> Self {
+                        rules: [Rule], eligible: Rule?, evidence: Date? = nil) -> Self {
         if let rule = eligible, let conditions = rule.conditions {
-            let detail = conditions.metadataMismatch(name: name, size: size, modified: modified)
+            let detail = conditions.metadataMismatch(name: name, size: size, modified: modified, evidence: evidence)
             return Self(name: name, reason: "“\(rule.name)” \(detail)")
         }
         if let rule = rules.first(where: { $0.acceptsExtension(ext) }) {
@@ -56,7 +68,7 @@ extension Rule {
 }
 
 private extension Conditions {
-    func metadataMismatch(name: String, size: Int64, modified: Date) -> String {
+    func metadataMismatch(name: String, size: Int64, modified: Date, evidence: Date?) -> String {
         if kind != .any {
             let actual = Kind.detect(name)
             if actual != kind {
@@ -78,7 +90,12 @@ private extension Conditions {
         }
         let duration = days == "1" ? "1 day" : "\(days) days"
         let when = age == .older ? "more than \(duration) ago" : "within the last \(duration)"
-        let date = modified.formatted(date: .abbreviated, time: .shortened)
-        return "needs a file modified \(when). Last modified \(date)."
+        let basis = ageBasis ?? .modified
+        guard let clock = basis == .modified ? modified : evidence else {
+            return "needs a reliable \(basis.label.lowercased()) date. Review this file manually."
+        }
+        let date = clock.formatted(date: .abbreviated, time: .shortened)
+        let label = basis == .modified ? "Last modified" : basis.label
+        return "needs a file \(basis.label.lowercased()) \(when). \(label) \(date)."
     }
 }

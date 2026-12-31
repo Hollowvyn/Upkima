@@ -73,6 +73,20 @@ public struct Conditions: Codable, Equatable, Sendable {
         case within = "Within last"
     }
 
+    public enum AgeBasis: String, CaseIterable, Codable, Sendable {
+        case modified, arrival, capture, archiveTransfer
+
+        public var label: String {
+            switch self {
+            case .modified: "Modified"
+            case .arrival: "Added to folder"
+            case .capture: "Captured"
+            case .archiveTransfer: "Archived"
+            }
+        }
+    }
+
+    public var ageBasis: AgeBasis?
     public var nameOperator: NameOperator = .contains
     public var matchCase = false
     public var ignoreExtension = false
@@ -99,7 +113,7 @@ public struct Conditions: Codable, Equatable, Sendable {
         }
         if age != .any {
             let label = dayCount == 1 ? "day" : "days"
-            details.append("Modified \(age.rawValue.lowercased()) \(days) \(label)")
+            details.append("\((ageBasis ?? .modified).label) \(age.rawValue.lowercased()) \(days) \(label)")
         }
         return details.joined(separator: " · ")
     }
@@ -163,11 +177,16 @@ public struct Conditions: Codable, Equatable, Sendable {
     }
 
     func matchesFile(name: String, size: Int64, modified: Date, now: Date, boundary: Date?) -> Bool {
+        matchesFile(name: name, size: size, date: (ageBasis ?? .modified) == .modified ? modified : nil,
+                    now: now, boundary: boundary)
+    }
+
+    func matchesFile(name: String, size: Int64, date: Date?, now: Date, boundary: Date?) -> Bool {
         if kind != .any && Kind.detect(name) != kind { return false }
         guard acceptsSize(size) else { return false }
         if age == .any { return true }
-        guard let boundary else { return false }
-        return age == .older ? modified < boundary : modified >= boundary && modified <= now
+        guard let boundary, let date, date <= now else { return false }
+        return age == .older ? date < boundary : date >= boundary
     }
 
     private func acceptsSize(_ size: Int64) -> Bool {

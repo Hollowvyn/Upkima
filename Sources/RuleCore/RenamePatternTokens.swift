@@ -11,6 +11,7 @@ enum RenameField: String, Sendable {
     case day = "{day}"
     case hour = "{hour}"
     case minute = "{minute}"
+    case second = "{second}"
     case quarter = "{quarter}"
 }
 
@@ -43,6 +44,7 @@ public enum RenamePatternTokens {
             (.day, "Day"),
             (.hour, "Hour"),
             (.minute, "Minute"),
+            (.second, "Second"),
             (.quarter, "Quarter")
         ])
     ]

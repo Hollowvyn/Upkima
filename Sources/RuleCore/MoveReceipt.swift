@@ -13,6 +13,14 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     package let destinationStamp: FolderStamp
     package var state: Phase = .prepared
     package let retainedCount: Int?
+    // Optional fields decode pre-archive receipts without migration.
+    package var isInPlace: Bool?
+    package var datedArchiveBase: String?
+    package var archiveBaseStamp: FolderStamp?
+    package var archiveSourcePath: String?
+    package var archiveSourceParentStamp: FolderStamp?
+    package var archiveSourceStamp: FolderStamp?
+    package var archiveSourceID: Identity?
 
     // The journal needs to distinguish a ranked move from an ordinary one.
     // Only the live preview knows which peers to verify before execution.
@@ -26,6 +34,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     private enum CodingKeys: CodingKey {
         case rootPath, source, folder, target, isExternal, original
         case rootID, destinationID, rootStamp, destinationStamp, state, retainedCount
+        case isInPlace, datedArchiveBase, archiveBaseStamp, archiveSourcePath, archiveSourceParentStamp, archiveSourceStamp, archiveSourceID
     }
 
     public func matches(_ folder: WatchedFolder) -> Bool {

@@ -7,6 +7,7 @@ package struct TimeEvaluation: Sendable {
     private let ranked: [Rule]
     private var previous: [String: Set<UUID>] = [:]
     package var ranking: Bool { !ranked.isEmpty }
+    package var needsArrivalEvidence: Bool { timed.contains(where: \.needsArrivalEvidence) }
     package var needsStableFiles: Bool { ranking || !timed.isEmpty }
 
     package init(_ rules: [Rule]) {
@@ -15,8 +16,7 @@ package struct TimeEvaluation: Sendable {
     }
 
     private func accepts(_ rule: Rule, _ name: String) -> Bool {
-        rule.acceptsExtension((name as NSString).pathExtension.lowercased())
-            && (rule.conditions ?? Conditions()).matchesName(name, text: rule.contains)
+        rule.acceptsName(name, ext: (name as NSString).pathExtension.lowercased())
     }
 
     package func awaitsChange(_ name: String) -> Bool {
@@ -37,7 +37,7 @@ package struct TimeEvaluation: Sendable {
                 var passes = Set<UUID>()
                 for (rule, boundary) in checks where accepts(rule, name) {
                     if rule.conditions?.matchesFile(name: name, size: file.size,
-                                                    modified: file.modificationDate, now: now, boundary: boundary) == true {
+                                                    date: rule.clock(for: name, file: file, now: now), now: now, boundary: boundary) == true {
                         passes.insert(rule.id)
                     }
                 }

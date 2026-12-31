@@ -14,16 +14,30 @@ extension MoveReceipt {
         guard origin.identity == rootID else {
             throw RuleError("The watched folder has changed. Select the original folder.")
         }
+        let input: Directory
+        if let archiveSourcePath {
+            input = try Engine.recordedBatch(root: origin, path: archiveSourcePath,
+                                             baseStamp: archiveSourceParentStamp, batchStamp: archiveSourceStamp)
+            guard input.identity == archiveSourceID else { throw RuleError("The recorded source batch changed.") }
+        } else { input = origin }
         let output: Directory
-        if isExternal {
+        if isInPlace == true {
+            guard archiveSourcePath == nil, datedArchiveBase == nil, !isExternal, folder == rootPath else {
+                throw RuleError("The in-place rename receipt is invalid.")
+            }
+            output = origin
+        } else if isExternal {
             output = try origin.selectedDestination(Destination(path: folder, stamp: destinationStamp))
+        } else if datedArchiveBase != nil {
+            output = try Engine.recordedBatch(root: origin, path: folder, baseStamp: archiveBaseStamp,
+                                              batchStamp: destinationStamp)
         } else {
             output = try Directory(parent: origin, child: folder)
         }
         guard output.identity == destinationID, output.stamp == destinationStamp else {
             throw RuleError("The destination folder has changed. Check both locations in Finder.")
         }
-        return (Entry(parent: origin, name: source), Entry(parent: output, name: target))
+        return (Entry(parent: input, name: source), Entry(parent: output, name: target))
     }
 }
 
@@ -106,6 +120,7 @@ extension Engine {
 public extension Engine {
     static func prepare(_ plan: Plan, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
         if let reason = plan.blockedReason { throw RuleError(reason) }
+        if plan.archiveSource != nil || plan.datedArchiveBase != nil { return try prepareArchivePlan(plan, userProtectedDirectories: userProtectedDirectories) }
 
         let rootPath = plan.source.deletingLastPathComponent().path
         let source = plan.source.lastPathComponent
@@ -121,7 +136,14 @@ public extension Engine {
 
         let folder: String
         let output: Directory
-        if let selected = plan.externalDestination {
+        if plan.renameInPlace {
+            guard !plan.trash, plan.externalDestination == nil,
+                  plan.destination.deletingLastPathComponent().path == rootPath, source != target else {
+                throw RuleError("The in-place target is invalid. Preview again.")
+            }
+            folder = rootPath
+            output = root
+        } else if let selected = plan.externalDestination {
             folder = selected.path
             output = try root.selectedDestination(selected)
         } else {
@@ -145,17 +167,22 @@ public extension Engine {
             throw RuleError("The destination changed after preview. Check it and preview again.")
         }
         guard try output.vacant(target) else { throw RuleError("The destination name is already taken.") }
-        return MoveReceipt(rootPath: rootPath, source: source, folder: folder, target: target,
+        var receipt = MoveReceipt(rootPath: rootPath, source: source, folder: folder, target: target,
                            isExternal: plan.externalDestination != nil, original: plan.original,
                            rootID: root.identity, destinationID: output.identity,
                            rootStamp: root.stamp, destinationStamp: output.stamp,
                            retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
                            retained: plan.retained)
+        receipt.isInPlace = plan.renameInPlace ? true : nil
+        return receipt
     }
 
     static func perform(_ receipt: MoveReceipt, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
         guard case .prepared = receipt.state, receipt.retainedCount ?? 0 == receipt.retained.count else {
             throw RuleError("This move needs a new preview.")
+        }
+        if receipt.datedArchiveBase != nil, try archiveComponents(receipt.folder).batch != archiveDay(Date()) {
+            throw RuleError("The archive transfer date changed. Preview again.")
         }
         let (from, to) = try receipt.endpoints()
         try from.parent.verifyRetained(receipt.retained)

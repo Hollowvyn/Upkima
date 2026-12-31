@@ -109,6 +109,8 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
     public var rules: [Rule]
     // Missing in v1. Never expand a previously authorized watch on upgrade.
     public var includeExisting: Bool?
+    /// Expire only tracked successful dated archive transfers for this source.
+    public var archiveRetentionDays: Int?
     public init(id: UUID = UUID(), path: String, watching: Bool = false, rules: [Rule] = []) {
         self.id = id
         self.path = path
@@ -117,7 +119,7 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var hasCleanup: Bool {
-        rules.contains { rule in
+        archiveRetentionDays != nil || rules.contains { rule in
             rule.enabled && (rule.keepNewest != nil || (rule.conditions?.age ?? .any) != .any || rule.trash == true)
         }
     }
@@ -156,6 +158,17 @@ public struct Destination: Codable, Equatable, Sendable {
 }
 
 public struct Rule: Codable, Equatable, Identifiable, Sendable {
+    public enum CaptureKind: String, CaseIterable, Codable, Sendable {
+        case screenshot, screenRecording
+
+        public var label: String {
+            switch self {
+            case .screenshot: "Screenshot"
+            case .screenRecording: "Screen recording"
+            }
+        }
+    }
+
     public var id: UUID
     public var name: String
     public var extensions: [String]
@@ -168,11 +181,18 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var trash: Bool?
     public var conditions: Conditions?
     public var renamePattern: String?
+    /// Restrict matching to captures with verifiable local capture timestamps.
+    public var captureKind: CaptureKind?
+    public var renameInPlace: Bool?
+    /// Place files in a dated direct child of the named archive directory.
+    public var datedArchive: Bool?
     public var externalDestination: Destination?
     public var needsDestination: Bool?
     public var destinationLabel: String {
         if ignore == true { return "Keep in place" }
         if trash == true { return "macOS Trash" }
+        if renameInPlace == true { return "Rename in place" }
+        if datedArchive == true { return destination + "/YYYY-MM-DD" }
         return externalDestination?.path ?? destination
     }
     public var enabled: Bool
@@ -200,6 +220,8 @@ public struct Activity: Codable, Equatable, Identifiable, Sendable {
     public var batchID: UUID?
     public var automatic: Bool?
     public var trashed: Bool?
+    package var archiveRuleID: UUID?
+    package var archiveMemberID: UUID?
     public var undoneAt: Date?
     public var undoError: String?
     public var canUndo: Bool { error == nil && undoneAt == nil && receipt?.canUndo == true }
@@ -258,6 +280,19 @@ extension Configuration {
             canonical(path).split(separator: "/").contains { $0 == ".trash" || $0 == ".trashes" }
         }
         for folder in folders {
+            if let days = folder.archiveRetentionDays {
+                guard (1...36_500).contains(days), folder.rules.contains(where: { $0.datedArchive == true }) else {
+                    throw RuleError("Set archive retention from 1 to 36,500 days and choose a dated archive rule.")
+                }
+            }
+            let root = canonical(folder.path)
+            if folders.contains(where: { other in
+                guard other.id != folder.id else { return false }
+                let otherRoot = canonical(other.path)
+                return otherRoot == root || otherRoot.hasPrefix(root + "/") || root.hasPrefix(otherRoot + "/")
+            }) {
+                throw RuleError("Choose distinct watched folders without nested roots.")
+            }
             guard !insideTrash(folder.path) else {
                 throw RuleError("Choose a source outside macOS Trash.")
             }
@@ -266,7 +301,7 @@ extension Configuration {
             }
             for rule in folder.rules where rule.enabled {
                 try Engine.validate(rule)
-                if rule.ignore == true || rule.trash == true { continue }
+                if rule.ignore == true || rule.trash == true || rule.renameInPlace == true { continue }
                 let target = rule.externalDestination?.path ?? folder.path + "/" + rule.destination
                 guard !insideTrash(target) else {
                     throw RuleError("For macOS Trash, select Move to Trash in the rule editor.")
