@@ -24,9 +24,9 @@ When the installation finishes, open **Upkima.app** in Applications. [Try your f
 
 ### Install without Homebrew
 
-[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.3.0/Upkima-2.3.0-arm64.dmg)
+[![Download Upkima for Mac](docs/images/download.svg)](https://github.com/Hollowvyn/Upkima/releases/download/v2.4.0/Upkima-2.4.0-arm64.dmg)
 
-1. In **Downloads**, double-click `Upkima-2.3.0-arm64.dmg`.
+1. In **Downloads**, double-click `Upkima-2.4.0-arm64.dmg`.
 2. Drag **Upkima.app** onto **Applications** and eject the disk image.
 3. Open **Upkima.app** from **Applications**.
 
