@@ -45,6 +45,9 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
             return Self(name: name, reason: "“\(rule.name)” \(detail)")
         }
         if let rule = rules.first(where: { $0.acceptsExtension(ext) }) {
+            if let kind = rule.captureKind, !kind.accepts(name) {
+                return Self(name: name, reason: "“\(rule.name)” needs a verifiable native \(kind.label.lowercased()) filename.")
+            }
             let filters = rule.conditions ?? Conditions()
             let field = filters.ignoreExtension ? "name without its extension" : "filename"
             let comparison = filters.matchCase ? " (case-sensitive)" : ""

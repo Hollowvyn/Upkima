@@ -110,7 +110,10 @@ final class AppSession {
     var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling && !appCleaner.isMutating }
     var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil || appCleaner.healthReview != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
-    var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
+    var canPreview: Bool {
+        guard let folder else { return false }
+        return folder.archiveRetentionDays != nil || folder.rules.contains(where: \.enabled)
+    }
     var history: [Activity] {
         get { activityModel.history }
         set { activityModel.refresh(newValue) }

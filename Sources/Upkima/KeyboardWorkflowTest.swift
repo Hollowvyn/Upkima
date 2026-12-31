@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_LIFECYCLE_ONLY"] == "1" {
+                try await checkLifecycle(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_CLEANUP_ONLY"] == "1" {
                 try await checkCleanup(in: folder)
                 try await checkProtectedApplication(in: folder)
@@ -294,6 +299,7 @@ extension AppDelegate {
             try await searchAndRun(pauseKeys)
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
             try await checkCleanup(in: folder)
+            try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
             try await checkAppCleaner()
             try await checkSmartDelete()
@@ -1275,6 +1281,126 @@ extension AppDelegate {
         } else {
             try await settle()
         }
+    }
+
+
+    private func checkLifecycle(in root: URL) async throws {
+        let manager = FileManager.default
+        let shots = root.appending(component: "CaptureFixture")
+        try manager.createDirectory(at: shots, withIntermediateDirectories: false)
+        let provisional = shots.appending(component: "fixture.png")
+        let bytes = Data("Synthetic capture fixture".utf8)
+        try bytes.write(to: provisional)
+        let attributes = try manager.attributesOfItem(atPath: provisional.path)
+        guard let creation = attributes[.creationDate] as? Date else {
+            throw TestFailure(message: "Capture fixture has no original creation time.")
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let original = shots.appending(component: "Screenshot " + formatter.string(from: creation) + ".png")
+        try manager.moveItem(at: provisional, to: original)
+        formatter.dateFormat = "yyyy-MM-dd_HHmmss"
+        let canonical = shots.appending(component: formatter.string(from: creation) + "_screenshot.png")
+
+        model.add(shots)
+        try await settle()
+        var rename = Rule(name: "Name captures", extensions: ["png"], destination: "")
+        rename.renameInPlace = true
+        rename.captureKind = .screenshot
+        try await saveLifecycleDraft(rename)
+        guard model.folder?.rules.first?.renameInPlace == true, model.active.isEmpty else {
+            throw TestFailure(message: "Capture naming was not saved paused.")
+        }
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedPlans.map(\.displayDestination) == [canonical.lastPathComponent],
+              manager.fileExists(atPath: original.path), !manager.fileExists(atPath: canonical.path) else {
+            let details = model.review?.unmatched.map(\.reason).joined(separator: "\n") ?? ""
+            throw TestFailure(message: "Capture rename did not appear in read-only Preview. \(details)")
+        }
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: canonical) == bytes, !manager.fileExists(atPath: original.path),
+              model.history.first?.canUndo == true else {
+            throw TestFailure(message: "Selected capture did not rename safely.")
+        }
+        try key("z", 6, .command)
+        try await settle()
+        guard try Data(contentsOf: original) == bytes, !manager.fileExists(atPath: canonical.path),
+              model.history.first?.undoneAt != nil else {
+            throw TestFailure(message: "Capture rename could not be undone.")
+        }
+        print("PASS · capture rename editor → paused save → preview → rename → undo")
+
+        let intake = root.appending(component: "IntakeFixture")
+        try manager.createDirectory(at: intake, withIntermediateDirectories: false)
+        let download = intake.appending(component: "OldDocument.pdf")
+        try bytes.write(to: download)
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -90 * 86_400)],
+                                  ofItemAtPath: download.path)
+        model.add(intake)
+        try await settle()
+        var archive = Rule(name: "Archive intake", extensions: ["pdf"], destination: "Archive")
+        var age = Conditions()
+        age.ageBasis = .arrival
+        age.age = .older
+        age.days = "60"
+        archive.conditions = age
+        archive.datedArchive = true
+        try await saveLifecycleDraft(archive)
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.isEmpty == true, manager.fileExists(atPath: download.path) else {
+            throw TestFailure(message: "An old document became immediately eligible after arrival.")
+        }
+        age.age = .within
+        age.days = "1"
+        archive.conditions = age
+        try await saveLifecycleDraft(archive)
+        model.changeArchiveRetention(30)
+        guard model.folder?.archiveRetentionDays == 30 && model.active.isEmpty else {
+            throw TestFailure(message: "Archive review was not saved paused.")
+        }
+        formatter.dateFormat = "yyyy-MM-dd"
+        let relative = "Archive/\(formatter.string(from: Date()))/OldDocument.pdf"
+        let output = intake.appending(path: relative)
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedPlans.map(\.displayDestination) == [relative],
+              !manager.fileExists(atPath: intake.appending(component: "Archive").path) else {
+            let details = model.review?.unmatched.map(\.reason).joined(separator: "\n") ?? ""
+            throw TestFailure(message: "Arrival preview did not plan a dated transfer. \(details)")
+        }
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: output) == bytes, !manager.fileExists(atPath: download.path),
+              model.history.first?.canUndo == true else {
+            throw TestFailure(message: "Dated archive transfer did not complete.")
+        }
+        try key("z", 6, .command)
+        try await settle()
+        guard try Data(contentsOf: download) == bytes, !manager.fileExists(atPath: output.path),
+              model.history.first?.undoneAt != nil else {
+            throw TestFailure(message: "Dated archive transfer could not be undone.")
+        }
+        print("PASS · arrival-age editor → paused archive review → dated preview → transfer → undo")
+    }
+
+    private func saveLifecycleDraft(_ rule: Rule) async throws {
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .milliseconds(850))
+        guard let editor = window?.attachedSheet else {
+            throw TestFailure(message: "Lifecycle rule editor did not open.")
+        }
+        try key("\r", 36, target: editor)
+        try await Task.sleep(for: .milliseconds(600))
+        guard window?.attachedSheet == nil else {
+            throw TestFailure(message: "Return did not save the lifecycle rule.")
+        }
+        try await settle()
     }
 
     private func searchAndRun(_ keys: [(String, UInt16)]) async throws {

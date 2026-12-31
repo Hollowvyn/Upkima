@@ -14,6 +14,12 @@ struct RuleList: View {
             Button("New Rule", systemImage: "plus", action: { model.send(.newRule) })
                 .buttonStyle(ActionStyle(primary: false))
         }.padding(.vertical, 16)
+        if let days = folder.archiveRetentionDays {
+            Label("Archive review · Trash unchanged tracked files after \(days) days in archive.",
+                  systemImage: "archivebox")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+        }
         ScrollView {
             LazyVStack(spacing: 9) {
                 ForEach(Array(folder.rules.enumerated()), id: \.element.id) { index, rule in
@@ -115,7 +121,7 @@ private struct RuleSummary: View {
             Text(rule.name).font(.system(size: 14, weight: .semibold))
             Text(filter).foregroundStyle(.secondary).help(filter)
             HStack(spacing: 6) {
-                Image(systemName: rule.ignore == true ? "shield" : rule.trash == true ? "trash" : "folder")
+                Image(systemName: rule.outputSymbol)
                 Text(output).truncationMode(.middle).help(output)
             }.foregroundStyle(rule.trash == true ? Color.orange : Color.pine)
         }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -129,6 +135,9 @@ extension Rule {
         if !extensions.isEmpty { parts.append(extensions.map { "." + $0 }.joined(separator: ", ")) }
         let comparison = conditions?.nameOperator.rawValue ?? "contains"
         if !contains.isEmpty { parts.append("name \(comparison) “\(contains)”") }
+        if let captureKind {
+            parts.append(captureKind == .screenshot ? "macOS screenshot" : "macOS screen recording")
+        }
         if let info = conditions?.summary, !info.isEmpty { parts.append(info) }
         return parts.joined(separator: " · ")
     }
@@ -137,6 +146,19 @@ extension Rule {
         if ignore == true { return "Keep in place · Skip later rules" }
         if trash == true { return "Move to macOS Trash" }
         if needsDestination == true { return "Edit to choose a destination" }
+        if renameInPlace == true {
+            let marker = captureKind == .screenRecording ? "screen-recording" : "screenshot"
+            return "Rename in place · YYYY-MM-DD_HHmmss_\(marker)"
+        }
+        if datedArchive == true { return destination + "/YYYY-MM-DD/{filename}" }
         return destinationLabel + "/" + (renamePattern ?? prefix + "{filename}")
+    }
+
+    var outputSymbol: String {
+        if ignore == true { return "shield" }
+        if trash == true { return "trash" }
+        if renameInPlace == true { return "pencil" }
+        if datedArchive == true { return "archivebox" }
+        return "folder"
     }
 }

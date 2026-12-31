@@ -3,7 +3,7 @@ import RuleCore
 
 /// Keep partially typed values and hidden options until preview or save.
 struct RuleDraft: Equatable {
-    enum Effect { case move, trash, protect }
+    enum Effect { case move, trash, protect, rename }
 
     let isNew: Bool
     var rule: Rule
@@ -12,7 +12,9 @@ struct RuleDraft: Equatable {
     var count: String
     var effect: Effect {
         didSet {
-            guard isNew, oldValue != effect, oldValue != .protect, effect != .protect else { return }
+            guard isNew, oldValue != effect,
+                  (oldValue == .move || oldValue == .trash),
+                  (effect == .move || effect == .trash) else { return }
             for starter in [RuleTemplate.cleanup, .downloads, .screenshots] {
                 let trashName = starter.title.replacingOccurrences(of: "Archive ", with: "Trash ")
                 if effect == .trash && rule.name == starter.title { rule.name = trashName }
@@ -28,14 +30,20 @@ struct RuleDraft: Equatable {
         extensions = rule.extensions.joined(separator: ", ")
         limit = rule.keepNewest != nil
         count = String(rule.keepNewest ?? 20)
-        effect = rule.ignore == true ? .protect : rule.trash == true ? .trash : .move
+        if rule.ignore == true { effect = .protect }
+        else if rule.trash == true { effect = .trash }
+        else if rule.renameInPlace == true { effect = .rename }
+        else { effect = .move }
     }
 
     var conditions: Conditions {
         get { rule.conditions ?? Conditions() }
         set {
             var value = newValue
-            if value.age == .any && conditions.age != .any { value.days = "" }
+            if value.age == .any && conditions.age != .any {
+                value.days = ""
+                value.ageBasis = nil
+            }
             if value.sizeOperator == .any && conditions.sizeOperator != .any {
                 value.amount = ""
                 value.unit = .mib
@@ -44,9 +52,15 @@ struct RuleDraft: Equatable {
         }
     }
 
-    var hasRetention: Bool { limit || conditions.age != .any }
+    var hasRetention: Bool { (limit && effect != .rename) || conditions.age != .any }
     var canWatch: Bool { rule.enabled && effect != .protect }
-    var hasInput: Bool { !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty }
+    var hasInput: Bool {
+        !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
+    }
+    var usesLifecycleOptions: Bool {
+        effect == .rename || (effect == .move && rule.datedArchive == true)
+            || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
+    }
 
     var parsedRule: Rule {
         var result = rule
@@ -57,8 +71,10 @@ struct RuleDraft: Equatable {
         }
         result.ignore = effect == .protect ? true : nil
         result.trash = effect == .trash ? true : nil
+        result.renameInPlace = effect == .rename ? true : nil
+        result.datedArchive = effect == .move && rule.datedArchive == true ? true : nil
         result.keepNewest = nil
-        if limit && effect != .protect {
+        if limit && effect != .protect && effect != .rename {
             // Invalid input must reach validation, never silently turn retention off.
             result.keepNewest = count.allSatisfy { $0.isNumber && $0.isASCII } ? Int(count) ?? 0 : 0
         }
@@ -69,6 +85,9 @@ struct RuleDraft: Equatable {
             result.externalDestination = nil
             result.needsDestination = nil
             result.destination = ""
+        } else if result.datedArchive == true {
+            result.prefix = ""
+            result.renamePattern = nil
         }
         return result
     }

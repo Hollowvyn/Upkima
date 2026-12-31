@@ -35,3 +35,35 @@ import RuleCore
     let data = try Backup(config).encoded()
     #expect(throws: (any Error).self) { try Backup.decode(data) }
 }
+
+@Test func lifecycleConfigurationUsesVersionFourAndImportsPaused() throws {
+    var incoming = Rule(name: "Archive by arrival", extensions: ["pdf"], destination: "Archive")
+    var age = Conditions()
+    age.age = .older
+    age.days = "60"
+    age.ageBasis = .arrival
+    incoming.conditions = age
+    incoming.datedArchive = true
+    var archive = WatchedFolder(path: "/example", watching: true, rules: [incoming])
+    archive.archiveRetentionDays = 30
+
+    var rename = Rule(name: "Rename screenshots", extensions: ["png"], destination: "")
+    rename.renameInPlace = true
+    rename.captureKind = .screenshot
+    var config = Configuration()
+    config.folders = [archive, WatchedFolder(path: "/captures", rules: [rename])]
+    let data = try Backup(config).encoded()
+    let decoded = try Backup.decode(data)
+    #expect(decoded.version == 4)
+    #expect(decoded.configuration == config)
+    let imported = try #require(decoded.rules(forIndex: 0).first)
+    #expect(!imported.enabled && imported.id != incoming.id)
+    #expect(imported.conditions?.ageBasis == .arrival && imported.datedArchive == true)
+    let capture = try #require(decoded.rules(forIndex: 1).first)
+    #expect(!capture.enabled && capture.renameInPlace == true && capture.captureKind == .screenshot)
+
+    var mislabeled = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    mislabeled["version"] = 3
+    let downgraded = try JSONSerialization.data(withJSONObject: mislabeled)
+    #expect(throws: Backup.Invalid.format) { try Backup.decode(downgraded) }
+}

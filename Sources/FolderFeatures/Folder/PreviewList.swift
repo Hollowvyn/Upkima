@@ -77,7 +77,7 @@ private struct MatchRow: View {
     }
 
     var body: some View {
-        let name = plan.source.lastPathComponent
+        let name = plan.displaySource
         HStack(spacing: 12) {
             Toggle("Select \(name)", isOn: selected).labelsHidden().disabled(plan.blockedReason != nil)
             FileLine(source: name, rule: plan.ruleName, target: plan.displayDestination, error: plan.blockedReason)
@@ -98,8 +98,8 @@ private struct MoveSelection: View {
                 Text("Existing files are never replaced.").font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Move \(review.selectedCount) Selected", action: move).buttonStyle(ActionStyle())
-                .disabled(review.selectedCount == 0).help("Move selected files (⌘↩)")
+            Button("Apply \(review.selectedCount) Selected", action: move).buttonStyle(ActionStyle())
+                .disabled(review.selectedCount == 0).help("Apply selected file actions (⌘↩)")
         }.padding(.vertical, 16)
     }
 }
@@ -113,10 +113,17 @@ private struct EmptyPreview: View {
         return model.review == nil ? "Preview files" : "No matches"
     }
 
+    private var message: String {
+        if !canPreview {
+            return "Create or enable a rule, then preview its matches."
+        } else if model.folder.archiveRetentionDays != nil {
+            return "Preview checks completed files in this folder and tracked files in dated archive batches. Adjust a rule or refresh."
+        } else {
+            return "Only completed files directly inside this folder are checked. Adjust a rule or refresh the preview."
+        }
+    }
+
     var body: some View {
-        let message = canPreview
-            ? "Only completed files directly inside this folder are checked. Adjust a rule or refresh the preview."
-            : "Create or enable a rule, then preview its matches."
         EmptyPane(symbol: "eye", title: title, message: message) {
             Button("Show Rules") { model.send(.select(.rules)) }.buttonStyle(ActionStyle(primary: false))
             if let review = model.review, !review.unmatched.isEmpty {

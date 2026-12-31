@@ -56,6 +56,19 @@ extension AppSession {
         }
     }
 
+    func changeArchiveRetention(_ days: Int?) {
+        guard !busy, let folder, folder.archiveRetentionDays != days,
+              let index = config.folders.firstIndex(where: { $0.id == folder.id }) else { return }
+        var next = config
+        next.folders[index].archiveRetentionDays = days
+        next.folders[index].watching = false
+        guard save(next) else { return }
+        runtime?.stop(folder.id)
+        review = nil
+        tell(days == nil ? "Archive cleanup is off. Automatic moves are paused."
+            : "Archive cleanup saved. Preview tracked batches before starting automatic moves.")
+    }
+
     @discardableResult
     func changeRules(_ mutate: (inout [Rule]) -> Void) -> Bool {
         guard !busy, let rules, let index = config.folders.firstIndex(where: { $0.id == selection }) else { return false }
@@ -106,6 +119,7 @@ extension AppSession {
                         : "Couldn’t save the watch setting. Watching stopped.")
                     return
                 }
+                runtime.didActivate(selected)
                 tell(selected.includeExisting == true
                      ? "Checking existing files. New matches will also move automatically."
                      : "New matches move automatically, including arrivals while quit. Pause to skip catch-up.")

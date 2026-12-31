@@ -21,8 +21,9 @@ final class RuleEditorViewModel {
     private let commit: (Rule, Bool?) throws -> Void
 
     init(original: Rule?, folder: WatchedFolder, watching: Bool, commit: @escaping (Rule, Bool?) throws -> Void) {
-        draft = RuleDraft(original, in: folder)
-        start = original == nil && folder.rules.isEmpty ? .arrivals : .manual
+        let initial = RuleDraft(original, in: folder)
+        draft = initial
+        start = original == nil && folder.rules.isEmpty && !initial.usesLifecycleOptions ? .arrivals : .manual
         self.watching = watching
         self.commit = commit
     }
@@ -32,7 +33,9 @@ final class RuleEditorViewModel {
     func send(_ action: Action) {
         guard !saved else { return }
         switch action {
-        case .edit(let changed): draft = changed
+        case .edit(let changed):
+            if changed.usesLifecycleOptions && !draft.usesLifecycleOptions { start = .manual }
+            draft = changed
         case .selectStart(let mode): start = mode
         case .report(let message): problem = message
         case .save:
@@ -92,7 +95,8 @@ package struct RuleEditor: View {
                 AfterSaving(running: model.watching, includesExisting: folder.includeExisting == true,
                             cleanup: draft.effect == .trash || draft.hasRetention, start: start)
             }
-            if model.watching && folder.rules.contains(where: { $0.enabled && $0.trash == true }) {
+            if model.watching && (folder.archiveRetentionDays != nil
+                || folder.rules.contains(where: { $0.enabled && $0.trash == true })) {
                 Text("Cancel resumes the saved rules, including automatic moves to Trash.")
                     .font(.callout).foregroundStyle(.secondary)
             }

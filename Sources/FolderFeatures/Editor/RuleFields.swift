@@ -28,7 +28,13 @@ struct RuleFields: View {
                             .labelsHidden()
                     }
                 }
-                if draft.effect != .protect {
+                Picker("Capture type", selection: $draft.rule.captureKind) {
+                    Text(draft.effect == .rename ? "Choose capture type" : "Any file")
+                        .tag(nil as Rule.CaptureKind?)
+                    Text("macOS screenshot").tag(Optional(Rule.CaptureKind.screenshot))
+                    Text("macOS screen recording").tag(Optional(Rule.CaptureKind.screenRecording))
+                }
+                if draft.effect != .protect && draft.effect != .rename {
                     HStack(spacing: 8) {
                         Toggle("Keep the newest", isOn: $draft.limit).toggleStyle(.checkbox)
                         if draft.limit {
@@ -39,18 +45,49 @@ struct RuleFields: View {
                 }
                 ConditionsEditor(filters: $draft.conditions)
                 if draft.hasRetention && draft.effect != .protect {
-                    Text(draft.limit ? "The newest files by modification date stay put. Age applies to the rest."
-                         : "Age uses the last edit, even for files added today. While watching, dates are checked every minute.")
+                    Text(retentionHelp)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if draft.effect == .move {
                     Divider()
                     MoveDestination(choose: choose, folderTitle: folderTitle, rule: $draft.rule, problem: $problem)
-                    RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix)
+                    if draft.rule.externalDestination == nil && draft.rule.needsDestination != true {
+                        Toggle("Create a dated batch inside this subfolder", isOn: datedArchive)
+                            .toggleStyle(.checkbox)
+                    }
+                    if draft.rule.datedArchive == true {
+                        Text("Use the local transfer date (YYYY-MM-DD) for each batch. Keep original filenames. Configure archive cleanup from Folder options.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix)
+                    }
+                } else if draft.effect == .rename {
+                    Divider()
+                    CaptureRenameExample(kind: draft.rule.captureKind)
                 }
             }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: 402).textFieldStyle(.roundedBorder)
             .onAppear { nameFocused = true }
+    }
+
+    private var datedArchive: Binding<Bool> {
+        Binding(get: { draft.rule.datedArchive == true }, set: { draft.rule.datedArchive = $0 ? true : nil })
+    }
+
+    private var retentionHelp: String {
+        if draft.limit && draft.effect != .rename {
+            return "The newest files by modification date stay put. Age applies to the rest."
+        }
+        switch draft.conditions.ageBasis ?? .modified {
+        case .modified:
+            return "Age uses the last edit, even for files added today. While watching, dates are checked every minute."
+        case .arrival:
+            return "Age uses arrival in this folder. A newly added file can have an older modification date."
+        case .capture:
+            return "Age uses confirmed original capture time. Files with an unknown capture time stay in place for review."
+        case .archiveTransfer:
+            return "Set archive transfer retention from Folder options."
+        }
     }
 }
 
@@ -63,6 +100,7 @@ private struct ActionPicker: View {
             Text("Move to folder").tag(RuleDraft.Effect.move)
             Text("Move to Trash").tag(RuleDraft.Effect.trash)
             Text("Protect").tag(RuleDraft.Effect.protect)
+            Text("Rename capture").tag(RuleDraft.Effect.rename)
         }.pickerStyle(.segmented)
         if effect == .trash {
             Label("Moves matches to macOS Trash. Undo works only while the file remains there. Upkima never empties Trash.", systemImage: "trash")
@@ -72,6 +110,9 @@ private struct ActionPicker: View {
                 : "Matching files stay in place and skip later rules. Move this rule above any cleanup rules.",
                 systemImage: "shield").font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        } else if effect == .rename {
+            Label("Rename confirmed captures in place using their original local time, including seconds.", systemImage: "pencil")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -120,5 +161,22 @@ private struct MoveDestination: View {
         rule.externalDestination = target
         rule.needsDestination = nil
         rule.destination = ""
+        if target != nil { rule.datedArchive = nil }
+    }
+}
+
+private struct CaptureRenameExample: View {
+    let kind: Rule.CaptureKind?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Filename").fontWeight(.semibold)
+            if let kind {
+                Text(kind == .screenshot ? "2026-12-31_134257_screenshot.png" : "2026-12-31_134257_screen-recording.mov")
+                    .font(.system(.caption, design: .monospaced))
+            }
+            Text("Existing canonical names stay put. The original extension is kept, and same-second captures receive a numbered suffix when needed.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

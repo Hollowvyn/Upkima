@@ -65,4 +65,57 @@ struct RuleDraftTests {
         draft.conditions.sizeOperator = .any
         #expect(draft.parsedRule.conditions == nil)
     }
+
+    @Test func captureRenamePreservesItsClockAndClearsIncompatibleOutputs() throws {
+        let starter = RuleTemplate.screenshots.draft(existing: [])
+        var draft = RuleDraft(starter, in: nil)
+        draft.rule.captureKind = .screenshot
+        draft.conditions.ageBasis = .capture
+        draft.rule.renamePattern = "{name}"
+        draft.effect = .rename
+
+        let parsed = draft.parsedRule
+        try Engine.validate(parsed)
+        #expect(parsed.renameInPlace == true)
+        #expect(parsed.captureKind == .screenshot)
+        #expect(parsed.conditions?.ageBasis == .capture)
+        #expect(parsed.renamePattern == nil && parsed.destination.isEmpty)
+        #expect(RuleDraft(parsed, in: nil).effect == .rename)
+
+        draft.effect = .move
+        #expect(draft.parsedRule.destination == starter.destination)
+        #expect(draft.parsedRule.renamePattern == "{name}")
+        #expect(draft.parsedRule.renameInPlace == nil)
+        draft.conditions.age = .any
+        #expect(draft.conditions.ageBasis == nil)
+    }
+
+    @Test func datedArchivePreservesNamesAndArrivalCondition() throws {
+        var draft = RuleDraft(RuleTemplate.cleanup.draft(existing: []), in: nil)
+        draft.conditions.ageBasis = .arrival
+        draft.rule.renamePattern = "Old-{name}"
+        draft.rule.datedArchive = true
+        let parsed = draft.parsedRule
+        try Engine.validate(parsed)
+        #expect(parsed.datedArchive == true && parsed.renamePattern == nil)
+        #expect(parsed.conditions?.ageBasis == .arrival)
+        draft.effect = .trash
+        #expect(draft.parsedRule.datedArchive == nil)
+        draft.effect = .move
+        #expect(draft.parsedRule.datedArchive == true)
+    }
+
+    @Test @MainActor func choosingNewLifecycleActionsDefaultsToManualPreview() {
+        let editor = RuleEditorViewModel(original: nil, folder: WatchedFolder(path: "/Inbox"),
+                                         watching: false) { _, _ in }
+        #expect(editor.willStart)
+        var draft = editor.draft
+        draft.effect = .rename
+        draft.rule.captureKind = .screenRecording
+        editor.send(.edit(draft))
+        #expect(!editor.willStart)
+        editor.send(.selectStart(.all))
+        #expect(editor.willStart)
+    }
+
 }

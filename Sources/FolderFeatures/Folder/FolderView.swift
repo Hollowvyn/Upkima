@@ -28,6 +28,11 @@ package struct FolderView: View {
 private struct FolderHeader: View {
     let model: FolderScreen
     let folder: WatchedFolder
+    @State private var archiveReview = false
+
+    private var hasDatedArchive: Bool {
+        folder.rules.contains { $0.enabled && $0.datedArchive == true }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -44,14 +49,69 @@ private struct FolderHeader: View {
             Menu {
                 Button("Show in Finder", action: { model.send(.reveal) })
                 Button("Import Rules…", action: { model.send(.importRules) })
+                Button("Archive Review…") { archiveReview = true }
+                    .disabled(!hasDatedArchive && folder.archiveRetentionDays == nil)
                 Button("Review File Access…", action: { model.send(.requestFileSettings) })
                 Divider()
                 Button("Remove Folder…", role: .destructive, action: { model.send(.removeFolder) })
             } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Folder options")
+                .popover(isPresented: $archiveReview, arrowEdge: .bottom) {
+                    ArchiveReviewSettings(currentDays: folder.archiveRetentionDays, canEnable: hasDatedArchive,
+                                          save: { model.send(.archiveRetention($0)); archiveReview = false },
+                                          cancel: { archiveReview = false })
+                }
         }.padding(.bottom, 18)
     }
 
+}
+
+private struct ArchiveReviewSettings: View {
+    let canEnable: Bool
+    let save: (Int?) -> Void
+    let cancel: () -> Void
+    @State private var enabled: Bool
+    @State private var days: String
+
+    init(currentDays: Int?, canEnable: Bool, save: @escaping (Int?) -> Void, cancel: @escaping () -> Void) {
+        self.canEnable = canEnable
+        self.save = save
+        self.cancel = cancel
+        _enabled = State(initialValue: currentDays != nil)
+        _days = State(initialValue: String(currentDays ?? 30))
+    }
+
+    private var validDays: Int? {
+        guard days.utf8.allSatisfy({ (48...57).contains($0) }),
+              let count = Int(days), (1...36_500).contains(count) else { return nil }
+        return count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Archive review").font(.headline)
+            Toggle("Review files moved to dated archive batches", isOn: $enabled)
+                .toggleStyle(.checkbox).disabled(!canEnable && !enabled)
+            if enabled {
+                HStack {
+                    Text("Move to Trash after")
+                    TextField("Retention in days", text: $days)
+                        .labelsHidden().textFieldStyle(.roundedBorder).frame(width: 62)
+                    Text("days in archive")
+                }
+            }
+            Text("Only successfully transferred, unchanged files are eligible. Manual previews include due items; enabling automatic moves permits daily archive cleanup.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Saving pauses automatic moves for this folder. Review the preview before restarting.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Save", action: { save(enabled ? validDays : nil) })
+                    .keyboardShortcut(.defaultAction).disabled(enabled && (!canEnable || validDays == nil))
+            }
+        }.padding(16).frame(width: 350)
+    }
 }
 
 private struct WatchMenu: View {

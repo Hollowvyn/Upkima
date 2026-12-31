@@ -142,6 +142,7 @@ extension AppSession {
         case .reveal: NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)])
         case .requestFileSettings: requestFileSettings()
         case .removeFolder: removeFolder()
+        case .archiveRetention(let days): changeArchiveRetention(days)
         case .newRule: newRule()
         case .edit(let rule): editRule(rule, in: folder.id)
         case .update(let rule, let index, let change):

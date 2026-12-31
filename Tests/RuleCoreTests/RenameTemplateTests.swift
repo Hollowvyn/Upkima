@@ -16,7 +16,7 @@ import Testing
         let outputs = [
             "{name}": "Take.007", "{kind}": "Audio", "{extension}": "Take.007",
             "{date_modified}": "2024-02-29", "{year}": "2024", "{month}": "02",
-            "{day}": "29", "{hour}": "23", "{minute}": "06", "{quarter}": "1"
+            "{day}": "29", "{hour}": "23", "{minute}": "06", "{second}": "47", "{quarter}": "1"
         ]
         #expect(menu.count == outputs.count)
         #expect(Set(menu.map(\.placeholder)) == Set(outputs.keys))

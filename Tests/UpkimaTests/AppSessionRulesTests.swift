@@ -1,4 +1,5 @@
 import Foundation
+import MacFileSystem
 import RuleApplication
 import RuleCore
 import Testing
@@ -114,5 +115,37 @@ struct AppSessionRulesTests {
         #expect(throws: StorageError.self) { try stale.save(original, nil) }
         #expect(model.folder?.rules == [changed])
         model.sheet = nil
+    }
+
+    @Test func archiveReviewSettingsPauseWatchingAndRequireTrashApproval() async throws {
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let intake = directory.appending(component: "Intake")
+        try FileManager.default.createDirectory(at: intake, withIntermediateDirectories: true)
+        let model = AppSession(directory: directory.appending(component: "Store"), testing: true)
+        await model.open()
+        defer { model.runtime?.shutdown() }
+        var folder = try WatchedFolder.selected(path: intake.path)
+        var rule = RuleTemplate.cleanup.draft(existing: [])
+        rule.datedArchive = true
+        folder.rules = [rule]
+        folder.watching = true
+        var config = Configuration()
+        config.folders = [folder]
+        try #require(model.save(config))
+        model.select(folder.id)
+
+        model.changeArchiveRetention(30)
+        let reviewed = try #require(model.folder)
+        #expect(reviewed.archiveRetentionDays == 30)
+        #expect(!reviewed.watching)
+        #expect(model.canPreview)
+        #expect(!model.approveAutomaticTrash(reviewed))
+
+        model.changeArchiveRetention(nil)
+        let disabled = try #require(model.folder)
+        #expect(disabled.archiveRetentionDays == nil)
+        #expect(!disabled.watching)
+        #expect(model.approveAutomaticTrash(disabled))
     }
 }

@@ -101,7 +101,7 @@ import Testing
         let future = try #require(Calendar.current.date(byAdding: .day, value: 31, to: now))
         let reviewed = try Engine.scan(folder, now: future, resolveTrash: { _ in bin })
         #expect(reviewed.contains { $0.source == second.destination && $0.trash })
-        #expect(reviewed.allSatisfy { $0.destination.deletingLastPathComponent() == simulatedTrash })
+        #expect(reviewed.allSatisfy { $0.trash && $0.destination.deletingLastPathComponent().path == bin.path })
     }
 
     @Test func unverifiedCaptureNameDoesNotAuthorizeRename() throws {

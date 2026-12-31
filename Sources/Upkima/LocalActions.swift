@@ -41,12 +41,20 @@ extension AppSession {
 
     func approveAutomaticTrash(_ folder: WatchedFolder) -> Bool {
         let rules = folder.rules.filter { $0.enabled && $0.trash == true }
-        guard !rules.isEmpty else { return true }
+        let archiveDays = folder.archiveRetentionDays
+        guard !rules.isEmpty || archiveDays != nil else { return true }
         let scope = folder.includeExisting == true ? "existing and new files" : "new arrivals"
         let list = rules.prefix(5).map(\.name).joined(separator: ", ")
         let more = rules.count > 5 ? " and \(rules.count - 5) more" : ""
+        var details: [String] = []
+        if !rules.isEmpty {
+            details.append("These rules can send \(scope) to macOS Trash without another prompt, including as files age.\n\n\(list)\(more)")
+        }
+        if let archiveDays {
+            details.append("Tracked, unchanged dated archive transfers can move to macOS Trash after \(archiveDays) days in the archive.")
+        }
         return approveTrash("Allow automatic moves to Trash in \(folder.title)?",
-            "These rules can send \(scope) to macOS Trash without another prompt, including as files age.\n\n\(list)\(more)",
+            details.joined(separator: "\n\n"),
             "Allow Automatic Trash")
     }
 

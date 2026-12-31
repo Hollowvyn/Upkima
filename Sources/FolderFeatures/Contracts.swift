@@ -12,6 +12,7 @@ package enum RuleChange: Equatable {
 
 package enum FolderAction {
     case select(Page), watch(Bool?), reveal, requestFileSettings, removeFolder
+    case archiveRetention(Int?)
     case newRule, edit(Rule), update(Rule, Int, RuleChange), template(RuleTemplate)
     case preview, applySelection, undoLast, undo(Activity)
     case importRules, confirmImport(Int)
@@ -34,7 +35,7 @@ package struct FolderScreen {
     let sample: @Sendable (WatchedFolder, Rule) async throws -> DraftPreview
 
     var canWatch: Bool { folder.rules.contains { $0.enabled && $0.ignore != true } }
-    var canPreview: Bool { folder.rules.contains(where: \.enabled) }
+    var canPreview: Bool { folder.archiveRetentionDays != nil || folder.rules.contains(where: \.enabled) }
 
     package init(folder: WatchedFolder, page: Page, watching: Bool, issue: String?,
                  loading: Bool, review: PreviewSelection?, activityModel: ActivityViewModel,

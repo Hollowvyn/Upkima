@@ -8,17 +8,29 @@ struct ConditionsEditor: View {
     private var advancedSummary: String {
         var advanced = filters
         advanced.age = .any
+        advanced.ageBasis = nil
         let name = advanced.nameOperator == .contains ? "" : "Name \(advanced.nameOperator.rawValue)"
         return [name, advanced.summary].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Last modified")
-            choice("Modification date", $filters.age, width: 142)
+            Text("Age")
+            choice("Age comparison", $filters.age, width: 142)
             if filters.age != .any {
                 number("Days", $filters.days, prompt: "30")
                 Text("days")
+            }
+        }
+        if filters.age != .any {
+            HStack(spacing: 10) {
+                Text("Measure from")
+                Picker("Age basis", selection: ageBasis) {
+                    Text("Last modified").tag(Conditions.AgeBasis.modified)
+                    Text("Arrival in this folder").tag(Conditions.AgeBasis.arrival)
+                    Text("Original capture time").tag(Conditions.AgeBasis.capture)
+                }.labelsHidden().frame(width: 220, alignment: .leading)
+                    .accessibilityLabel("Age basis")
             }
         }
         DisclosureGroup(isExpanded: $expanded) {
@@ -57,6 +69,12 @@ struct ConditionsEditor: View {
                 }
             }
         }
+    }
+
+    private var ageBasis: Binding<Conditions.AgeBasis> {
+        Binding(get: { filters.ageBasis ?? .modified }, set: { basis in
+            filters.ageBasis = basis == .modified ? nil : basis
+        })
     }
 
     private func choice<T: RawRepresentable & CaseIterable & Hashable>(_ label: String,

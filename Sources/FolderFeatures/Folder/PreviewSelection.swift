@@ -65,7 +65,7 @@ package final class PreviewSelection {
 
     package func removeFiles(named names: Set<String>) {
         plans.removeAll { plan in
-            guard names.contains(plan.source.lastPathComponent) else { return false }
+            guard names.contains(plan.displaySource) else { return false }
             if selection.removeValue(forKey: plan.source)?.selected == true {
                 selectedCount -= 1
                 if plan.trash { selectedTrashCount -= 1 }
