@@ -48,6 +48,8 @@ final class AppSession {
         }
     }
     var runtime: AutomationRuntime?
+    @ObservationIgnored var duplicateSizeTask: Task<Void, Never>?
+    @ObservationIgnored var duplicateSizeGeneration = UUID()
     @ObservationIgnored var smartDeleteMonitor: SmartDeleteMonitor?
     @ObservationIgnored var smartDeleteGeneration = UUID()
     @ObservationIgnored var smartDeleteRevision: UInt64 = 0
@@ -68,7 +70,8 @@ final class AppSession {
         cleanerFixtureRoot = fixture
         let inventory = fixture.map {
             InstalledAppsService(roots: [$0.appending(component: "Applications")], supportHome: $0.appending(component: "Home"),
-                                 componentReceiptCheck: { _ in .unclaimed })
+                                 componentReceiptCheck: { _ in .unclaimed },
+                                 duplicateVolumeProbe: { app in DuplicateVolumeEvidence(kind: .internalVolume, readOnly: false, device: app.identity?.device) })
         } ?? InstalledAppsService()
         let registry = ApplicationOperationRegistry()
         let protection = ApplicationProtectionSource()
@@ -90,7 +93,7 @@ final class AppSession {
     var busy: Bool { work != nil || failure != nil }
     var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling && !appCleaner.isMutating && appCleaner.pending == nil }
     var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling && !appCleaner.isMutating }
-    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil }
+    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
     var history: [Activity] {
@@ -114,6 +117,7 @@ final class AppSession {
         applicationProtection.store = nil
         work = "Opening local database…"
         await stopSmartDelete()
+        cancelDuplicateSize()
         runtime?.shutdown()
         await runtime?.waitForCurrentFile()
         runtime = nil
@@ -215,6 +219,7 @@ final class AppSession {
         store = nil
         applicationProtection.store = nil
         cancelSmartDeleteForTermination()
+        cancelDuplicateSize()
         cleanerTask?.cancel()
         appUpdateRuntime.detachStorage()
         repository = nil

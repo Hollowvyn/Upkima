@@ -48,8 +48,9 @@ extension AppSession {
         do {
             let record = try await journal.record()
             appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
-            // Real approved roots never carry over into Debug fixtures.
-            if cleanerFixtureRoot == nil { await installedApps.setAdditionalRoots(record.preferences.additionalDiscoveryRoots) }
+            // Legacy path-only records are hints until the user approves the exact directory again.
+            await installedApps.applyDiscoveryApprovals(record.preferences.additionalDiscoveryApprovals ?? [],
+                                                        unapprovedHints: record.preferences.additionalDiscoveryRoots)
             await attachSmartDelete(journal: journal, protection: protection)
             if record.pending != nil { recoverAppCleaner(service) }
         } catch {
@@ -110,6 +111,19 @@ extension AppSession {
         case .reviewComponent(let component): beginComponentReview(component)
         case .setComponentRoots(let roots): setComponentRoots(roots)
         case .setComponentProtection(let component, let value): setComponentProtection(component, value: value)
+        case .refreshDuplicates: refreshDuplicates()
+        case .chooseDuplicateRetention(let groupID, let targetID): appCleaner.chooseDuplicateRetention(groupID: groupID, targetID: targetID)
+        case .cancelDuplicateRetention:
+            if appCleaner.duplicateRetention != nil {
+                appCleaner.cancelDuplicateRetention()
+                if router.pendingAppUpdates { showAppUpdates() }
+            }
+        case .reviewDuplicate(let groupID, let targetID, let retainedID): beginDuplicateReview(groupID: groupID, targetID: targetID, retainedID: retainedID)
+        case .chooseDiscoveryRoots: chooseDiscoveryRoots()
+        case .reapproveDiscoveryRoot(let url): approveDiscoveryRoots([url])
+        case .removeDiscoveryRoot(let url): removeDiscoveryRoot(url)
+        case .estimateDuplicateSize(let app): estimateDuplicateSize(app)
+        case .cancelDuplicateSize: cancelDuplicateSize()
         case .reveal(let url):
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             else { NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()]) }
@@ -158,7 +172,7 @@ extension AppSession {
     }
 
     private func chooseCleanerLibrary() {
-        guard !appCleaner.isBusy, let review = appCleaner.review else { return }
+        guard !appCleaner.isBusy, let review = appCleaner.review, review.intent != .duplicate else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -235,6 +249,10 @@ extension AppSession {
     private func prepareCleanerRemoval() {
         guard appCleaner.canSubmit, let service = cleanerService, let review = appCleaner.review else { return }
         let selected = appCleaner.selectedCandidates.count
+        if let proof = review.duplicateProof {
+            appCleaner.setConfirmation(managed: false, message: "Move the selected copy at \(proof.target.id) to Trash. Upkima will recheck that \(proof.retained.id) remains installed and verify the exact target before moving it. Associated data is protected.")
+            return
+        }
         if !appCleaner.managedRemoval {
             let text = "Move \(selected) reviewed item(s) for \(review.target.name) to macOS Trash. " +
                 "Upkima checks their current identities and protects related applications before each move. You can cancel without changing files."
@@ -278,6 +296,7 @@ extension AppSession {
                 if let proposal { await smartDeleteMonitor?.dismiss(proposal.id) }
                 appCleaner.mode = .activity
                 if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
+                if review.intent == .duplicate { await reloadDuplicates() }
                 appCleaner.end(message: result.reason ?? "Application operation finished. Review the individual results in Activity.")
                 // Invalidate any stale update offers, even if another check was in flight.
                 appUpdateRuntime.inventoryDidChange()
@@ -287,6 +306,7 @@ extension AppSession {
                 appCleaner.cancelReview()
                 appCleaner.mode = .activity
                 if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
+                if review.intent == .duplicate { await reloadDuplicates() }
                 appCleaner.end(message: error.localizedDescription)
                 appUpdateRuntime.inventoryDidChange()
                 refreshSmartDelete()
@@ -340,12 +360,23 @@ extension AppSession {
                 let next = current.preferences
                 let changedProtection = previous.protectedBundleIDs != next.protectedBundleIDs ||
                     previous.protectedPaths != next.protectedPaths || previous.protectRunningApps != next.protectRunningApps
-                if previous.smartDeleteEnabled != next.smartDeleteEnabled || previous.approvedTrashRoots != next.approvedTrashRoots || changedProtection {
+                let changedDiscovery = previous.additionalDiscoveryApprovals != next.additionalDiscoveryApprovals ||
+                    previous.additionalDiscoveryRoots != next.additionalDiscoveryRoots
+                if changedDiscovery {
+                    cancelDuplicateSize()
+                    await installedApps.applyDiscoveryApprovals(next.additionalDiscoveryApprovals ?? [], unapprovedHints: next.additionalDiscoveryRoots)
+                    appUpdateRuntime.inventoryDidChange()
+                }
+                if previous.smartDeleteEnabled != next.smartDeleteEnabled || previous.approvedTrashRoots != next.approvedTrashRoots || changedProtection || changedDiscovery {
                     await configureSmartDelete(next)
                 }
                 appCleaner.end()
-                if appCleaner.mode == .components, previous.approvedComponentRoots != next.approvedComponentRoots || changedProtection {
+                if appCleaner.mode == .components, previous.approvedComponentRoots != next.approvedComponentRoots || changedProtection || changedDiscovery {
                     refreshComponents()
+                } else if appCleaner.mode == .duplicates, changedDiscovery || changedProtection {
+                    refreshDuplicates()
+                } else if appCleaner.mode == .applications, changedDiscovery {
+                    refreshAppCleaner()
                 }
             } catch { appCleaner.end(message: error.localizedDescription); tell(error.localizedDescription, error: true) }
         }

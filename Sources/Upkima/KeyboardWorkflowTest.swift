@@ -32,6 +32,13 @@ extension AppDelegate {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
             try snapshot("welcome")
+            if ProcessInfo.processInfo.environment["TEST_DUPLICATES_ONLY"] == "1" {
+                guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing duplicate fixture") }
+                try await AppSession.prepareCleanerFixture(fixture)
+                try await checkDuplicates()
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_COMPONENTS_ONLY"] == "1" {
                 guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing component fixture") }
                 try await AppSession.prepareCleanerFixture(fixture)
@@ -43,6 +50,7 @@ extension AppDelegate {
                 try await checkAppCleaner()
                 try await checkSmartDelete()
                 try await checkComponents()
+                try await checkDuplicates()
                 status = 0
                 return
             }
@@ -267,6 +275,7 @@ extension AppDelegate {
             try await checkAppCleaner()
             try await checkSmartDelete()
             try await checkComponents()
+            try await checkDuplicates()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -805,6 +814,98 @@ extension AppDelegate {
         }
         try snapshot("component-activity")
         print("PASS · widgets and plug-ins → exact location approval → search/filter → protected host extension → confirmed standalone Trash and Activity")
+    }
+
+    private func checkDuplicates() async throws {
+        let cleaner = model.appCleaner
+        guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing duplicate fixture") }
+        let files = FileManager.default
+        let older = fixture.appending(path: "Applications/Fixture Duplicate.app")
+        let retained = fixture.appending(path: "Applications/Other Install/Fixture Duplicate.app")
+        let backupRoot = fixture.appending(path: "Home/Library/Backups/Fixture Archive")
+        let backup = backupRoot.appending(component: "Fixture Duplicate.app")
+        let bundleID = "org.fixture.duplicate"
+        for (path, version) in [(older, "1.0"), (retained, "2.0"), (backup, "0.9")] {
+            let contents = path.appending(component: "Contents")
+            let executable = contents.appending(path: "MacOS/Sample")
+            try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try PropertyListEncoder().encode(["CFBundleIdentifier": bundleID, "CFBundleName": "Fixture Duplicate",
+                "CFBundleShortVersionString": version, "CFBundleVersion": "1", "CFBundleExecutable": "Sample"])
+                .write(to: contents.appending(component: "Info.plist"))
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        }
+        let support = fixture.appending(path: "Home/Library/Application Support/\(bundleID)")
+        try files.createDirectory(at: support, withIntermediateDirectories: true)
+        let database = support.appending(component: "History.db")
+        let bytes = Data("Shared database fixture".utf8)
+        try bytes.write(to: database)
+        try await searchAndRun([("d", 2), ("u", 32), ("p", 35), ("l", 37), ("i", 34), ("c", 8), ("a", 0), ("t", 17), ("e", 14), ("s", 1)])
+        try await waitForCleaner("duplicate group") { cleaner.mode == .duplicates && cleaner.hasScannedDuplicates && !cleaner.isBusy }
+        guard let initial = cleaner.duplicateGroups.first(where: { $0.copies.contains { $0.application.bundleID == bundleID } }),
+              initial.kind == .verifiedCopies, initial.copies.count == 2, cleaner.duplicateSizes.isEmpty else {
+            throw TestFailure(message: "Duplicate copies were not verified, backup was scanned without approval, or size was eager")
+        }
+        model.approveDiscoveryRoots([backupRoot])
+        try await waitForCleaner("explicit duplicate discovery root") {
+            cleaner.hasScannedDuplicates && !cleaner.isBusy && cleaner.duplicateGroups.contains { group in
+                group.copies.contains { $0.application.bundleID == bundleID && $0.role == .possibleBackup }
+            }
+        }
+        guard let group = cleaner.duplicateGroups.first(where: { $0.copies.contains { $0.application.bundleID == bundleID } }),
+              group.kind == .verifiedCopies, group.complete, group.copies.count == 3,
+              let target = group.copies.first(where: { SmartDeleteTrashRoot.sameLocation($0.application.url, older) }),
+              let keeper = group.copies.first(where: { SmartDeleteTrashRoot.sameLocation($0.application.url, retained) }),
+              let historical = group.copies.first(where: { $0.role == .possibleBackup }), target.canReviewRemoval,
+              keeper.isViableRetainedCopy, !historical.canReviewRemoval, !historical.isViableRetainedCopy,
+              group.recommendedRetainedCopyID == nil else {
+            throw TestFailure(message: "Installed and historical copies were misclassified, or a version was automatically preferred. \(cleaner.duplicateWarning ?? cleaner.message ?? "")")
+        }
+        try key("f", 3, .command)
+        try await settle()
+        for (letter, code) in [("d", 2), ("u", 32), ("p", 35), ("l", 37), ("i", 34), ("c", 8), ("a", 0), ("t", 17), ("e", 14)] { try key(letter, UInt16(code)) }
+        try await settle()
+        guard cleaner.visibleDuplicateGroups.map(\.id) == [group.id] else { throw TestFailure(message: "Duplicate search failed") }
+        model.sendCleanerAction(.estimateDuplicateSize(target.application))
+        try await waitForCleaner("lazy duplicate size") {
+            if case .bytes(let value) = cleaner.duplicateSizes[target.application.id] { return value > 0 }
+            return false
+        }
+        try snapshot("duplicates-list")
+        model.sendCleanerAction(.chooseDuplicateRetention(groupID: group.id, targetID: target.application.id))
+        try await waitForCleaner("explicit duplicate retention picker") { self.window?.attachedSheet != nil && cleaner.duplicateRetention != nil }
+        guard let picker = window?.attachedSheet, let pickerSize = picker.contentView?.bounds.size,
+              cleaner.duplicateRetention?.choices.map(\.application.id) == [keeper.application.id] else {
+            throw TestFailure(message: "Duplicate retention picker offered the backup or the removal target")
+        }
+        try snapshot("duplicate-retention-picker", target: picker)
+        try click(NSPoint(x: 31, y: pickerSize.height - 143), target: picker)
+        try await Task.sleep(for: .milliseconds(250))
+        try snapshot("duplicate-retained-selected", target: picker)
+        try click(NSPoint(x: pickerSize.width - 100, y: 34), target: picker)
+        try await waitForCleaner("duplicate exact copy review") { self.window?.attachedSheet == nil && !cleaner.isBusy && cleaner.review?.intent == .duplicate }
+        guard let review = cleaner.review, review.duplicateProof?.retained.id == keeper.application.id,
+              review.duplicateProof?.target.id == target.application.id, cleaner.selectedIDs.isEmpty,
+              review.candidates.count == 1, let bundle = review.candidates.first, bundle.category == .applicationBundle,
+              bundle.canSelect, !cleaner.canSubmit else {
+            throw TestFailure(message: "Duplicate review selected a target automatically or offered shared data")
+        }
+        try snapshot("duplicate-removal-review")
+        cleaner.setSelected(bundle, true)
+        try await settle()
+        try key("\r", 36, .command)
+        try await waitForCleaner("duplicate exact copy confirmation") { self.window?.attachedSheet != nil && cleaner.confirmation != nil }
+        guard let confirmation = window?.attachedSheet else { throw TestFailure(message: "Missing duplicate confirmation") }
+        try key("\r", 36, .command, target: confirmation)
+        try await waitForCleaner("duplicate exact copy removal") { !cleaner.isBusy && cleaner.history.first?.kind == .duplicate }
+        guard cleaner.history.first?.status == .completed, !files.fileExists(atPath: older.path),
+              files.fileExists(atPath: retained.path), files.fileExists(atPath: backup.path),
+              try Data(contentsOf: database) == bytes else {
+            throw TestFailure(message: "Duplicate removal did not preserve retained application, backup and shared database")
+        }
+        model.removeDiscoveryRoot(backupRoot)
+        try await waitForCleaner("duplicate root revocation") { !cleaner.isBusy && (cleaner.preferences.additionalDiscoveryApprovals ?? []).isEmpty }
+        print("PASS · duplicates → approved backup location → roles and lazy size → explicit retained copy → exact reviewed removal preserves shared database and backup → revocation")
     }
 
     private func waitForSmartDelete(_ description: String, condition: () -> Bool) async throws {

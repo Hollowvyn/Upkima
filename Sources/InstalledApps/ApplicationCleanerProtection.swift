@@ -51,6 +51,6 @@ package struct ApplicationCleanerProtection: Sendable {
         if application.location == .system || ApplicationPathProtection.kind(of: application.url.path) == .systemManaged {
             return "System applications are always protected."
         }
-        return nil
+        return DuplicateApplicationReview.backupOrDevelopmentReason(application)
     }
 }

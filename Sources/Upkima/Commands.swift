@@ -86,6 +86,7 @@ extension AppSession {
             Command("App Updates", "arrow.triangle.2.circlepath") { self.showAppUpdates() },
             Command("App Cleaner", "sparkles.rectangle.stack") { self.showAppCleaner() },
             Command("Widgets & Plug-ins", "puzzlepiece.extension") { self.showAppComponents() },
+            Command("Duplicates", "square.on.square") { self.showDuplicates() },
             Command("Settings", "gearshape", "⌘,") { self.showSettings() },
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
@@ -162,6 +163,7 @@ extension AppSession {
         case "r" where destination == .appCleaner:
             if appCleaner.mode == .leftovers { refreshSmartDelete() }
             else if appCleaner.mode == .components { refreshComponents() }
+            else if appCleaner.mode == .duplicates { refreshDuplicates() }
             else { refreshAppCleaner() }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
@@ -174,7 +176,9 @@ extension AppSession {
                     } else if let component = appCleaner.selectedComponent, appCleaner.visibleComponents.contains(where: { $0.id == component.id }) {
                         beginComponentReview(component)
                     }
-                } else if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil) ||
+                } else if appCleaner.mode == .duplicates {
+                    if appCleaner.review?.intent == .duplicate && appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
+                } else if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil && appCleaner.review?.intent != .duplicate) ||
                     (appCleaner.mode == .leftovers && appCleaner.smartDeleteReview != nil)) {
                     if appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
                 } else if appCleaner.mode == .applications, let app = appCleaner.selectedApp, appCleaner.visibleApps.contains(where: { $0.id == app.id }) {

@@ -223,7 +223,7 @@ private final class TestJournalStorage: @unchecked Sendable {
         let app = try f.app()
         let candidate = try f.review(app).selected(app.url)
         let journal = TestJournalStorage().journal()
-        let batch = try await journal.begin(target: app, kind: .duplicate, candidates: [candidate])
+        let batch = try await journal.begin(target: app, kind: .uninstall, candidates: [candidate])
         do {
             _ = try await journal.move(candidate: candidate, batchID: batch, mutation: f.mutation,
                                        validate: { throw SimulatedJournalError.denied })
@@ -242,7 +242,7 @@ private final class TestJournalStorage: @unchecked Sendable {
         let candidate = try f.review(app).selected(app.url)
         let storage = TestJournalStorage()
         let journal = storage.journal()
-        let batch = try await journal.begin(target: app, kind: .duplicate, candidates: [candidate])
+        let batch = try await journal.begin(target: app, kind: .uninstall, candidates: [candidate])
         _ = try await journal.move(candidate: candidate, batchID: batch, mutation: f.mutation)
         let removal = try await journal.finish(batchID: batch)
         #expect(removal.status == .completed && removal.items[0].canRestore)
@@ -258,7 +258,7 @@ private final class TestJournalStorage: @unchecked Sendable {
         let recovered = try #require(try await reopened.reconcile(mutation: f.mutation))
         #expect(recovered.kind == .restore && recovered.status == .completed)
         let history = try await reopened.record().history
-        #expect(history.map(\.kind) == [.restore, .duplicate])
+        #expect(history.map(\.kind) == [.restore, .uninstall])
         #expect(history[1].items[0].status == .restored)
         #expect(!history[1].items[0].canRestore)
         #expect(try await reopened.reconcile(mutation: f.mutation) == nil)
@@ -383,7 +383,7 @@ private final class TestJournalStorage: @unchecked Sendable {
 
         let other = try TrashFixture()
         let next = try other.app()
-        let nextBatch = try await reopened.begin(target: next, kind: .duplicate, candidates: [other.review(next).selected(next.url)])
+        let nextBatch = try await reopened.begin(target: next, kind: .uninstall, candidates: [other.review(next).selected(next.url)])
         #expect(nextBatch != batch)
         _ = try await reopened.finish(batchID: nextBatch, reason: "Test closed without effects")
         #expect(try await reopened.record().history.last == archived)
@@ -395,7 +395,7 @@ private final class TestJournalStorage: @unchecked Sendable {
         let candidate = try f.review(app).selected(app.url)
         let storage = TestJournalStorage()
         let journal = storage.journal()
-        let batch = try await journal.begin(target: app, kind: .duplicate, candidates: [candidate])
+        let batch = try await journal.begin(target: app, kind: .uninstall, candidates: [candidate])
         storage.failNextSave(of: .moved)
         do {
             _ = try await journal.move(candidate: candidate, batchID: batch, mutation: f.mutation)

@@ -4,10 +4,11 @@ import FileSafety
 import Foundation
 import HomebrewUpdate
 
-private struct DiscoveryRoot: Sendable {
+private struct DiscoveryRoot: Equatable, Sendable {
     let url: URL
     let location: ApplicationLocation
     var optional = false
+    var approval: ApplicationDiscoveryRootApproval? = nil
 }
 
 private struct ApprovedDrop: Equatable, Sendable {
@@ -22,6 +23,7 @@ package actor InstalledAppsService {
     package typealias RunningApplications = @Sendable () async -> [RunningApplicationFact]
     package typealias VerifyOwnership = @Sendable (URL, String, URL, String) -> Bool
     package typealias ComponentReceiptCheck = @Sendable ([URL]) async throws -> ComponentReceiptStatus
+    package typealias DuplicateVolumeProbe = @Sendable (InstalledApplication) -> DuplicateVolumeEvidence
 
     private let roots: [DiscoveryRoot]
     private let prefixes: [URL]
@@ -30,7 +32,10 @@ package actor InstalledAppsService {
     private let owns: VerifyOwnership
     private let includeSystemComponentRoots: Bool
     private let componentReceiptCheck: ComponentReceiptCheck
+    private let duplicateVolumeProbe: DuplicateVolumeProbe
+    private let discoveryRootPolicy: ApplicationDiscoveryRootPolicy
     private var additionalRoots: [DiscoveryRoot] = []
+    private var unapprovedDiscoveryHints: [URL] = []
     private var approvedDrops: [String: ApprovedDrop] = [:]
     private var generation = 0
     private var last: InstalledAppsSnapshot?
@@ -55,6 +60,9 @@ package actor InstalledAppsService {
         owns = CaskTarget.owns
         includeSystemComponentRoots = true
         componentReceiptCheck = ComponentPackageReceiptInspector.check
+        duplicateVolumeProbe = DuplicateVolumeInspector.inspect
+        discoveryRootPolicy = ApplicationDiscoveryRootPolicy(home: supportHome, standardRoots: roots.map(\.url),
+                                                             fixtureScope: nil, live: true)
     }
 
     /// Explicit roots and process facts let tests and the isolated debug app
@@ -62,7 +70,8 @@ package actor InstalledAppsService {
     package init(roots: [URL], prefixes: [URL] = [], supportHome: URL = URL.homeDirectory,
                  runningApplications: @escaping RunningApplications = { [] },
                  owns: @escaping VerifyOwnership = CaskTarget.owns,
-                 componentReceiptCheck: @escaping ComponentReceiptCheck = ComponentPackageReceiptInspector.check) {
+                 componentReceiptCheck: @escaping ComponentReceiptCheck = ComponentPackageReceiptInspector.check,
+                 duplicateVolumeProbe: DuplicateVolumeProbe? = nil) {
         self.roots = roots.map { DiscoveryRoot(url: $0, location: .applicationRoot) }
         self.prefixes = prefixes
         self.supportHome = supportHome
@@ -70,6 +79,9 @@ package actor InstalledAppsService {
         self.owns = owns
         includeSystemComponentRoots = false
         self.componentReceiptCheck = componentReceiptCheck
+        self.duplicateVolumeProbe = duplicateVolumeProbe ?? DuplicateVolumeInspector.inspect
+        discoveryRootPolicy = ApplicationDiscoveryRootPolicy(home: supportHome, standardRoots: roots,
+            fixtureScope: ApplicationDiscoveryRootPolicy.fixtureScope(home: supportHome, roots: roots), live: false)
     }
 
     package func componentDirectories() -> [InstalledComponentDirectory] {
@@ -198,11 +210,11 @@ package actor InstalledAppsService {
 
     package func cachedSnapshot() -> InstalledAppsSnapshot? { last }
 
-    /// SmartDelete watches existing authorized application directories only.
-    /// An exact app drop does not authorize watching its containing directory.
+    /// SmartDelete watches conventional application directories only. A
+    /// duplicate discovery grant or exact app drop grants no continuous watch.
     package func observationRoots() -> [URL] {
         var seen = Set<String>()
-        return (roots + additionalRoots).compactMap { root in
+        return roots.compactMap { root in
             guard root.location != .system, let url = canonicalMetadataURL(root.url),
                   let identity = ApplicationDataIdentity.read(at: url), identity.isDirectory,
                   seen.insert(url.path).inserted else { return nil }
@@ -216,14 +228,127 @@ package actor InstalledAppsService {
         await runningApplications()
     }
 
-    /// Additional discovery locations come from a user action. Invalidate
-    /// snapshots and a pending scan if the approved roots change during discovery.
-    package func setAdditionalRoots(_ urls: [URL]) {
-        var seen = Set(roots.map { $0.url.path })
-        let unique = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() != "app" && seen.insert($0.path).inserted }
-        guard unique != additionalRoots.map(\.url) else { return }
-        additionalRoots = unique.map { DiscoveryRoot(url: $0, location: .additional) }
+    /// Capture a new explicit directory grant. Persist and apply this grant
+    /// separately so a failed preference write cannot silently expand discovery.
+    package func approveDiscoveryRoot(_ url: URL) throws -> ApplicationDiscoveryRootApproval {
+        try discoveryRootPolicy.approve(url)
+    }
+
+    /// URL-only hints from older settings are incomplete evidence until the
+    /// user approves or removes them. Do not open or enumerate these hints.
+    package func applyDiscoveryApprovals(_ approvals: [ApplicationDiscoveryRootApproval], unapprovedHints: [URL] = []) {
+        let byPath = Dictionary(grouping: approvals, by: \.id)
+        var rejected = Set(unapprovedHints)
+        var accepted: [DiscoveryRoot] = []
+        for (path, entries) in byPath {
+            guard let approval = entries.first else { continue }
+            rejected = Set(rejected.filter { $0.path != path })
+            guard approval.identity.isDirectory, discoveryRootPolicy.allows(approval.url),
+                  entries.allSatisfy({ $0.identity.matchesDirectoryLocation(approval.identity) }) else {
+                rejected.insert(approval.url)
+                continue
+            }
+            accepted.append(DiscoveryRoot(url: approval.url, location: .additional, approval: approval))
+        }
+        accepted.sort { $0.url.path < $1.url.path }
+        let hints = rejected.sorted { $0.path < $1.path }
+        // Calls that reapply unchanged durable preferences do not invalidate
+        // shared scan flights or force unnecessary local inventory work.
+        guard accepted != additionalRoots || hints != unapprovedDiscoveryHints else { return }
+        additionalRoots = accepted
+        unapprovedDiscoveryHints = hints
         invalidateSnapshot()
+    }
+
+    /// Compatibility for callers providing new explicit directory selections.
+    /// Persisted legacy URLs instead use the unapprovedHints parameter above.
+    package func setAdditionalRoots(_ urls: [URL]) {
+        var approvals: [ApplicationDiscoveryRootApproval] = []
+        var rejected: [URL] = []
+        for url in urls {
+            if let approval = try? approveDiscoveryRoot(url) { approvals.append(approval) }
+            else { rejected.append(url) }
+        }
+        applyDiscoveryApprovals(approvals, unapprovedHints: rejected)
+    }
+
+    /// Lazy size estimation has only the selected copy's current discovery
+    /// authority. A revoked, replaced or redirected ancestor invalidates it.
+    package func mayEstimateBundleSize(_ app: InstalledApplication) -> Bool {
+        guard let identity = ApplicationDataIdentity.read(at: app.url), identity.file == app.identity,
+              identity.isDirectory, canonicalMetadataURL(app.url)?.path == app.url.path else { return false }
+        switch app.location {
+        case .runningOutsideRoots: return false
+        case .approvedDrop:
+            guard let drop = approvedDrops[app.url.path] else { return false }
+            return drop.identity == identity.file && drop.parentIdentity == identity.parent
+        case .applicationRoot, .system, .additional:
+            return (roots + additionalRoots).contains { root in
+                guard root.location == app.location, let canonical = canonicalMetadataURL(root.url),
+                      app.url.path.hasPrefix(canonical.path + "/"),
+                      let stamp = ApplicationDataIdentity.read(at: canonical), stamp.isDirectory else { return false }
+                return root.approval.map { $0.identity.matchesDirectoryLocation(stamp) } ?? true
+            }
+        }
+    }
+
+    package func duplicateGroups() async throws -> DuplicateReviewSnapshot {
+        let snapshot = try await freshSnapshot()
+        let scanGeneration = generation
+        let review = DuplicateApplicationReview(snapshot: snapshot, volumeEvidence: duplicateVolumeProbe)
+        let task = Task.detached(priority: .utility) { review.groups() }
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
+        guard generation == scanGeneration else { throw CancellationError() }
+        return result
+    }
+
+    package func reviewDuplicateRemoval(groupID: String, targetID: String, retainedID: String) async throws -> DuplicateRemovalProof? {
+        let snapshot = try await freshSnapshot()
+        return duplicateProof(groupID: groupID, targetID: targetID, retainedID: retainedID, in: snapshot)
+    }
+
+    package func revalidateDuplicate(_ proof: DuplicateRemovalProof) async throws -> DuplicateRemovalProof? {
+        let snapshot = try await freshSnapshot()
+        return revalidateDuplicate(proof, in: snapshot)
+    }
+
+    /// Renew a reviewed pair using the same fresh shared snapshot the cleanup
+    /// service already obtains. A changed approval, copy or retained choice
+    /// requires another complete review before any effect.
+    package func revalidateDuplicate(_ proof: DuplicateRemovalProof, in snapshot: InstalledAppsSnapshot) -> DuplicateRemovalProof? {
+        guard let current = duplicateProof(groupID: proof.groupID, targetID: proof.target.id,
+                                           retainedID: proof.retained.id, in: snapshot),
+              proof.matchesReviewedProof(current) else { return nil }
+        return current
+    }
+
+    private func duplicateProof(groupID: String, targetID: String, retainedID: String,
+                                in snapshot: InstalledAppsSnapshot) -> DuplicateRemovalProof? {
+        guard !snapshot.incomplete, last?.discoveredAt == snapshot.discoveredAt,
+              Date().timeIntervalSince(snapshot.discoveredAt) <= 60,
+              let proof = DuplicateApplicationReview(snapshot: snapshot, volumeEvidence: duplicateVolumeProbe)
+                  .proof(groupID: groupID, targetID: targetID, retainedID: retainedID),
+              mayEstimateBundleSize(proof.target), mayEstimateBundleSize(proof.retained),
+              let target = ApplicationBundleMetadata(at: proof.target.url),
+              let retained = ApplicationBundleMetadata(at: proof.retained.url),
+              target.identity == proof.target.identity, target.bundleID == proof.target.bundleID,
+              target.version == proof.target.version, target.build == proof.target.build,
+              target.executableURL == proof.target.executableURL, target.metadataComplete,
+              retained.identity == proof.retained.identity, retained.bundleID == proof.retained.bundleID,
+              retained.version == proof.retained.version, retained.build == proof.retained.build,
+              retained.executableURL == proof.retained.executableURL, retained.metadataComplete,
+              ApplicationDataIdentity.read(at: target.url) == proof.targetStamp,
+              ApplicationDataIdentity.read(at: retained.url) == proof.retainedStamp,
+              target.executableURL.flatMap(ApplicationDataIdentity.read(at:)) == proof.targetExecutableStamp,
+              retained.executableURL.flatMap(ApplicationDataIdentity.read(at:)) == proof.retainedExecutableStamp,
+              ApplicationDataIdentity.read(at: target.url.appendingPathComponent("Contents/Info.plist")) == proof.targetInfoStamp,
+              ApplicationDataIdentity.read(at: retained.url.appendingPathComponent("Contents/Info.plist")) == proof.retainedInfoStamp else { return nil }
+        return proof
     }
 
     /// A drop authorizes inventory of the selected app only. Do not enroll its
@@ -274,6 +399,7 @@ package actor InstalledAppsService {
             flight = pending
         } else {
             let scanner = InventoryScanner(roots: roots + additionalRoots,
+                                           unapprovedHints: unapprovedDiscoveryHints,
                                            approvedDrops: approvedDrops.values.sorted { $0.url.path < $1.url.path },
                                            prefixes: prefixes, supportHome: supportHome, owns: owns)
             let readRunning = runningApplications
@@ -356,6 +482,7 @@ package actor InstalledAppsService {
 
 private struct InventoryScanner: Sendable {
     let roots: [DiscoveryRoot]
+    let unapprovedHints: [URL]
     let approvedDrops: [ApprovedDrop]
     let prefixes: [URL]
     let supportHome: URL
@@ -367,11 +494,39 @@ private struct InventoryScanner: Sendable {
         let byPath = Dictionary(grouping: links.values.values.flatMap { $0 }, by: \.path)
         var seen = Set<String>()
         var aliases = [URL]()
-        var unreadable = Set<URL>()
+        var unreadable = Set(unapprovedHints)
         var applications = [InstalledApplication]()
 
         for root in roots {
             try Task.checkCancellation()
+            if let approval = root.approval {
+                var scanner = ApprovedApplicationDirectoryScan(approval: approval)
+                let copies = try scanner.copies()
+                if !scanner.complete { unreadable.insert(root.url) }
+                for copy in copies {
+                    try Task.checkCancellation()
+                    guard scanner.isCurrent else { unreadable.insert(root.url); break }
+                    guard let url = canonicalMetadataURL(copy.url),
+                          let identity = ApplicationDataIdentity.read(at: url), identity.isDirectory,
+                          identity.file == copy.identity, identity.parent == copy.parent else {
+                        unreadable.insert(root.url)
+                        continue
+                    }
+                    guard seen.insert(url.path).inserted else { continue }
+                    guard let app = try application(at: url, location: .additional, started: started,
+                                                    running: running, links: links.values, byPath: byPath,
+                                                    caskDiscoveryComplete: !links.incomplete),
+                          app.identity == copy.identity, scanner.isCurrent,
+                          ApplicationDataIdentity.read(at: url)?.parent == copy.parent else {
+                        unreadable.insert(root.url)
+                        continue
+                    }
+                    if !app.metadataComplete { unreadable.insert(root.url) }
+                    applications.append(app)
+                }
+                if !scanner.isCurrent { unreadable.insert(root.url) }
+                continue
+            }
             var status = stat()
             if lstat(root.url.path, &status) != 0 {
                 if !(root.optional && errno == ENOENT) { unreadable.insert(root.url) }

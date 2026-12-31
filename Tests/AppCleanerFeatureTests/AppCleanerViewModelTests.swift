@@ -5,6 +5,19 @@ import Testing
 
 @MainActor
 struct AppCleanerViewModelTests {
+    @Test func duplicateReviewNeverInheritsPreviouslySelectedApplicationBundle() throws {
+        let fixture = try CleanerFixture()
+        let model = AppCleanerViewModel()
+        let snapshot = InstalledAppsSnapshot(applications: [fixture.app])
+        model.replaceInventory(snapshot)
+        model.setReview(try ApplicationDataProtection.review(fixture.app, in: snapshot))
+        #expect(model.selectedCandidates.contains(where: { $0.category == .applicationBundle }))
+        model.setReview(try ApplicationDataProtection.review(fixture.app, in: snapshot, intent: .duplicate))
+        #expect(model.mode == .duplicates)
+        #expect(model.selectedIDs.isEmpty)
+        #expect(!model.canSubmit)
+    }
+
     @Test func sameReviewKeepsUncheckedItemsAndChangingSelectionRevokesConfirmation() throws {
         let fixture = try CleanerFixture()
         let model = AppCleanerViewModel()

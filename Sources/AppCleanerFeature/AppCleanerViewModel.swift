@@ -7,6 +7,7 @@ package enum AppCleanerMode: String, CaseIterable, Hashable, Sendable {
     case dropZone = "Drop Zone"
     case leftovers = "Leftovers"
     case components = "Widgets & Plug-ins"
+    case duplicates = "Duplicates"
     case activity = "Activity"
 }
 
@@ -14,6 +15,19 @@ package enum ComponentFilter: String, CaseIterable, Hashable, Sendable {
     case all = "All"
     case widgets = "Widgets"
     case plugIns = "Plug-ins"
+}
+
+package struct DuplicateRetentionSelection: Identifiable, Sendable {
+    package let id = UUID()
+    package let group: DuplicateApplicationGroup
+    package let target: DuplicateApplicationCopy
+    package var choices: [DuplicateApplicationCopy] {
+        group.copies.filter { $0.application.id != target.application.id && $0.isViableRetainedCopy }
+    }
+}
+
+package enum DuplicateSizeDisplay: Equatable, Sendable {
+    case loading, bytes(Int64), unknown
 }
 
 package enum AppCleanerWork: Equatable, Sendable {
@@ -43,6 +57,7 @@ package struct AppCleanerConfirmation: Identifiable, Equatable, Sendable {
 package final class AppCleanerViewModel {
     package var mode: AppCleanerMode = .applications
     package var search = ""
+    package var duplicateSearch = ""
     package var componentSearch = ""
     package var componentFilter: ComponentFilter = .all
     package private(set) var apps: [InstalledApplication] = []
@@ -50,6 +65,12 @@ package final class AppCleanerViewModel {
     package private(set) var droppedPaths: [String] = []
     package private(set) var dropWarnings: [String] = []
     package private(set) var review: ApplicationDataReview?
+    package private(set) var duplicateGroups: [DuplicateApplicationGroup] = []
+    package private(set) var duplicateWarning: String?
+    package private(set) var duplicateUnreadableRoots: [URL] = []
+    package private(set) var duplicateSizes: [String: DuplicateSizeDisplay] = [:]
+    package private(set) var duplicateRetention: DuplicateRetentionSelection?
+    package private(set) var hasScannedDuplicates = false
     package private(set) var components: [InstalledComponent] = []
     package private(set) var componentDirectories: [InstalledComponentDirectory] = []
     package private(set) var componentReview: ComponentCleanupReview?
@@ -81,6 +102,79 @@ package final class AppCleanerViewModel {
     package var isMutating: Bool { work?.isMutation == true }
     package var selectedApp: InstalledApplication? { apps.first { $0.id == selectedPath } }
     package var selectedComponent: InstalledComponent? { components.first { $0.id == selectedComponentPath } }
+
+    package var visibleDuplicateGroups: [DuplicateApplicationGroup] {
+        let query = duplicateSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return duplicateGroups.filter { group in
+            query.isEmpty || group.name.localizedCaseInsensitiveContains(query) || group.copies.contains { copy in
+                copy.application.name.localizedCaseInsensitiveContains(query) || copy.application.id.localizedCaseInsensitiveContains(query) ||
+                    copy.application.bundleID.localizedCaseInsensitiveContains(query) || copy.role.title.localizedCaseInsensitiveContains(query) ||
+                    copy.edition.title.localizedCaseInsensitiveContains(query)
+            }
+        }
+    }
+
+    package func replaceDuplicates(_ snapshot: DuplicateReviewSnapshot) {
+        hasScannedDuplicates = true
+        duplicateGroups = snapshot.groups
+        duplicateUnreadableRoots = snapshot.unreadableRoots
+        duplicateWarning = snapshot.incomplete ? "Some discovery locations could not be verified. Duplicate removal requires a complete review." : nil
+        duplicateSizes = [:]
+        duplicateRetention = nil
+        if let proof = review?.duplicateProof {
+            let group = snapshot.groups.first { $0.id == proof.groupID }
+            let targetPresent = group?.copies.contains { proof.target.matchesReviewedCopy($0.application) && $0.canReviewRemoval } == true
+            let retainedPresent = group?.copies.contains { proof.retained.matchesReviewedCopy($0.application) && $0.isViableRetainedCopy } == true
+            if snapshot.incomplete || !targetPresent || !retainedPresent {
+                cancelReview()
+                message = "The selected or retained copy changed. Review the duplicate group again."
+            }
+        }
+    }
+
+    package func clearDuplicateInventory() {
+        duplicateGroups = []
+        duplicateWarning = nil
+        duplicateUnreadableRoots = []
+        duplicateSizes = [:]
+        duplicateRetention = nil
+        hasScannedDuplicates = false
+        if review?.intent == .duplicate { cancelReview() }
+    }
+
+    package func chooseDuplicateRetention(groupID: String, targetID: String) {
+        guard duplicateWarning == nil, !isBusy, pending == nil,
+              let group = duplicateGroups.first(where: { $0.id == groupID && $0.complete }),
+              let target = group.copies.first(where: { $0.application.id == targetID && $0.canReviewRemoval }),
+              protectionReason(for: target.application) == nil else { return }
+        let decision = DuplicateRetentionSelection(group: group, target: target)
+        if !decision.choices.isEmpty { duplicateRetention = decision }
+    }
+
+    package func cancelDuplicateRetention() { duplicateRetention = nil }
+
+    package func beginDuplicateSize(_ app: InstalledApplication) -> Bool {
+        guard duplicateGroups.contains(where: { $0.copies.contains(where: { app.matchesReviewedCopy($0.application) }) }) else { return false }
+        if let estimate = duplicateSizes[app.id] {
+            switch estimate {
+            case .bytes, .loading: return false
+            case .unknown: break
+            }
+        }
+        cancelDuplicateSize()
+        duplicateSizes[app.id] = .loading
+        return true
+    }
+
+    package func finishDuplicateSize(_ app: InstalledApplication, bytes: Int64?) {
+        guard duplicateSizes[app.id] == .loading,
+              duplicateGroups.contains(where: { $0.copies.contains(where: { app.matchesReviewedCopy($0.application) }) }) else { return }
+        duplicateSizes[app.id] = bytes.map(DuplicateSizeDisplay.bytes) ?? .unknown
+    }
+
+    package func cancelDuplicateSize() {
+        duplicateSizes = duplicateSizes.filter { $0.value != .loading }
+    }
 
     package func componentProtectionReason(_ component: InstalledComponent) -> String? {
         if preferences.protectedPaths.contains(component.id) || preferences.protectedBundleIDs.contains(where: {
@@ -215,10 +309,19 @@ package final class AppCleanerViewModel {
         let protectionChanged = self.protectedDirectories != protectedDirectories ||
             preferences.protectedBundleIDs != next.protectedBundleIDs || preferences.protectedPaths != next.protectedPaths ||
             preferences.protectRunningApps != next.protectRunningApps
+        let discoveryChanged = preferences.additionalDiscoveryRoots != next.additionalDiscoveryRoots ||
+            preferences.additionalDiscoveryApprovals != next.additionalDiscoveryApprovals
         let componentRootsChanged = preferences.approvedComponentRoots != next.approvedComponentRoots
         let monitoringChanged = preferences.smartDeleteEnabled != next.smartDeleteEnabled ||
             preferences.approvedTrashRoots != next.approvedTrashRoots
         preferences = next
+        if discoveryChanged {
+            clearDuplicateInventory()
+            apps = []
+            hasScanned = false
+            warning = nil
+            if review != nil { cancelReview() }
+        }
         if componentRootsChanged { clearComponentInventory() }
         if monitoringChanged {
             replaceSmartDeleteProposals([], monitoring: false, warning: nil)
@@ -228,6 +331,7 @@ package final class AppCleanerViewModel {
             didLoadPreferences = true
             mode = next.startupMode == .dropZone ? .dropZone : .applications
         }
+        if protectionChanged { duplicateRetention = nil }
         if protectionChanged, review != nil || componentReview != nil {
             cancelReview()
             message = "Application protection changed. Review the selected copy again."
@@ -263,21 +367,26 @@ package final class AppCleanerViewModel {
         let previous = review
         let previousSelection = selectedIDs
         let previousByID = Dictionary(uniqueKeysWithValues: (previous?.candidates ?? []).map { ($0.id, $0) })
-        let sameTarget = previous.map { $0.target.matchesReviewedCopy(value.target) } == true && smartDeleteReview == proposal
+        let sameTarget = previous.map { $0.target.matchesReviewedCopy(value.target) && $0.intent == value.intent } == true && smartDeleteReview == proposal
         review = value
         componentReview = nil
         smartDeleteReview = proposal
-        mode = proposal == nil ? .applications : .leftovers
+        if value.intent == .duplicate { mode = .duplicates }
+        else { mode = proposal == nil ? .applications : .leftovers }
         reviewID = UUID()
         if proposal == nil { selectedPath = value.target.id }
         confirmation = nil
-        selectedIDs = Set(value.candidates.compactMap { candidate in
-            guard candidate.canSelect else { return nil }
-            if sameTarget, previousByID[candidate.id] == candidate {
-                return previousSelection.contains(candidate.id) ? candidate.id : nil
-            }
-            return candidate.recommendedSelection ? candidate.id : nil
-        })
+        if value.intent == .duplicate {
+            selectedIDs = []
+        } else {
+            selectedIDs = Set(value.candidates.compactMap { candidate in
+                guard candidate.canSelect else { return nil }
+                if sameTarget, previousByID[candidate.id] == candidate {
+                    return previousSelection.contains(candidate.id) ? candidate.id : nil
+                }
+                return candidate.recommendedSelection ? candidate.id : nil
+            })
+        }
         message = nil
     }
 
@@ -323,6 +432,11 @@ package final class AppCleanerViewModel {
 
     package var unknownSizeCount: Int { selectedCandidates.count { $0.size == nil } }
 
+    package var estimatedDuplicateBundleSize: Int64? {
+        guard let review, review.intent == .duplicate, case .bytes(let bytes) = duplicateSizes[review.target.id] else { return nil }
+        return bytes
+    }
+
     package var managedRemoval: Bool {
         review?.candidates.contains { $0.category == .applicationBundle && $0.availability == .managedRemoval } == true
     }
@@ -335,7 +449,10 @@ package final class AppCleanerViewModel {
         case .leftovers:
             guard let proposal = smartDeleteReview, smartDeleteProposals.contains(proposal) else { return false }
             return !selectedCandidates.isEmpty
-        case .uninstall, .duplicate:
+        case .duplicate:
+            return duplicateWarning == nil && review.duplicateProof != nil &&
+                selectedCandidates.count == 1 && selectedCandidates.first?.category == .applicationBundle
+        case .uninstall:
             return managedRemoval || selectedCandidates.contains { $0.category == .applicationBundle }
         }
     }

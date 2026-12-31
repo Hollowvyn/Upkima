@@ -10,6 +10,8 @@ package struct ApplicationCleanerPreferences: Codable, Equatable, Sendable {
     package var protectedBundleIDs: Set<String> = []
     package var protectedPaths: Set<String> = []
     package var additionalDiscoveryRoots: [URL] = []
+    // Old URL-only preferences are hints, never an exact discovery grant.
+    package var additionalDiscoveryApprovals: [ApplicationDiscoveryRootApproval]? = nil
     package var smartDeleteEnabled = false
     package var approvedTrashRoots: [URL] = []
     // Optional so existing authenticated preference payloads decode without a migration.
@@ -40,6 +42,74 @@ package struct ApplicationCleanupComponent: Codable, Equatable, Sendable {
     package let metadataFingerprint: String
 }
 
+/// The installation explicitly chosen to remain when removing a duplicate.
+/// Its evidence stays in Activity independently of later inventory changes.
+package struct ApplicationCleanupDuplicate: Codable, Equatable, Sendable {
+    package let groupID: String
+    package let url: URL
+    package let name: String
+    package let bundleID: String
+    package let version: String
+    package let build: String
+    package let identity: ApplicationFileIdentity
+    package let source: InstallationSource
+    fileprivate let directoryStamp: ApplicationDataIdentity
+    fileprivate let infoStamp: ApplicationDataIdentity
+    fileprivate let executableURL: URL
+    fileprivate let executableStamp: ApplicationDataIdentity
+    fileprivate let fromStore: Bool
+    fileprivate let hasUpdater: Bool
+    fileprivate let targetDirectoryStamp: ApplicationDataIdentity
+    fileprivate let targetInfoStamp: ApplicationDataIdentity
+    fileprivate let targetExecutableURL: URL
+    fileprivate let targetExecutableStamp: ApplicationDataIdentity
+
+    fileprivate init?(proof: DuplicateRemovalProof) {
+        let application = proof.retained
+        guard let identity = application.identity, let executableURL = application.executableURL,
+              let targetExecutableURL = proof.target.executableURL else { return nil }
+        groupID = proof.groupID
+        url = application.url
+        name = application.name
+        bundleID = application.bundleID
+        version = application.version
+        build = application.build
+        self.identity = identity
+        source = application.source
+        directoryStamp = proof.retainedStamp
+        infoStamp = proof.retainedInfoStamp
+        self.executableURL = executableURL
+        executableStamp = proof.retainedExecutableStamp
+        fromStore = application.fromStore
+        hasUpdater = application.hasUpdater
+        targetDirectoryStamp = proof.targetStamp
+        targetInfoStamp = proof.targetInfoStamp
+        self.targetExecutableURL = targetExecutableURL
+        targetExecutableStamp = proof.targetExecutableStamp
+        guard isCurrent else { return nil }
+    }
+
+    fileprivate var isCurrent: Bool {
+        guard let metadata = ApplicationBundleMetadata(at: url), metadata.url.path == url.path,
+              metadata.identity == identity, metadata.bundleID == bundleID, metadata.version == version,
+              metadata.build == build, metadata.executableURL == executableURL, metadata.metadataComplete,
+              metadata.fromStore == fromStore, metadata.hasUpdater == hasUpdater else { return false }
+        return ApplicationDataIdentity.read(at: url) == directoryStamp &&
+            ApplicationDataIdentity.read(at: url.appendingPathComponent("Contents/Info.plist")) == infoStamp &&
+            ApplicationDataIdentity.read(at: executableURL) == executableStamp
+    }
+
+    fileprivate func targetIsCurrent(_ target: ApplicationCleanupTarget) -> Bool {
+        guard let metadata = ApplicationBundleMetadata(at: target.url), metadata.url.path == target.url.path,
+              metadata.identity == target.identity, metadata.bundleID == target.bundleID, metadata.version == target.version,
+              metadata.build == target.build, metadata.executableURL == targetExecutableURL, metadata.metadataComplete,
+              target.source == .manual, !metadata.fromStore, !metadata.hasUpdater else { return false }
+        return ApplicationDataIdentity.read(at: target.url) == targetDirectoryStamp &&
+            ApplicationDataIdentity.read(at: target.url.appendingPathComponent("Contents/Info.plist")) == targetInfoStamp &&
+            ApplicationDataIdentity.read(at: targetExecutableURL) == targetExecutableStamp
+    }
+}
+
 package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
     package let url: URL
     package let bundleID: String
@@ -51,8 +121,9 @@ package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
     package let helperBundleIDs: Set<String>
     package let signingTeam: String?
     package let component: ApplicationCleanupComponent?
+    package let duplicate: ApplicationCleanupDuplicate?
 
-    init(_ target: InstalledApplication) {
+    init(_ target: InstalledApplication, duplicate: ApplicationCleanupDuplicate? = nil) {
         url = target.url
         bundleID = target.bundleID
         name = target.name
@@ -63,6 +134,7 @@ package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
         helperBundleIDs = target.helperBundleIDs
         signingTeam = target.signingTeam
         component = nil
+        self.duplicate = duplicate
     }
 
     fileprivate init(_ target: InstalledComponent) throws {
@@ -81,6 +153,7 @@ package struct ApplicationCleanupTarget: Codable, Equatable, Sendable {
         signingTeam = nil
         component = ApplicationCleanupComponent(kind: target.kind, format: target.format,
                                                 root: target.root, rootIdentity: rootIdentity, metadataFingerprint: fingerprint)
+        duplicate = nil
     }
 }
 
@@ -160,7 +233,7 @@ package struct ApplicationManagementRecord: Codable, Equatable, Sendable {
 }
 
 package enum ApplicationCleanupJournalError: LocalizedError, Equatable, Sendable {
-    case busy, changed, invalidSelection, invalidRecord, needsReview, smartDeleteRevoked, componentApprovalRevoked
+    case busy, changed, invalidSelection, invalidRecord, needsReview, smartDeleteRevoked, componentApprovalRevoked, duplicateApprovalChanged, duplicateRetainedChanged, duplicateTargetChanged
 
     package var errorDescription: String? {
         switch self {
@@ -171,6 +244,9 @@ package enum ApplicationCleanupJournalError: LocalizedError, Equatable, Sendable
         case .needsReview: "An interrupted application operation needs review before another removal can start."
         case .smartDeleteRevoked: "SmartDelete or its approved Trash location is no longer enabled. No further items were moved."
         case .componentApprovalRevoked: "The component's original directory is no longer approved. Review again before moving it."
+        case .duplicateApprovalChanged: "Approved application discovery locations changed. Review the duplicate copies again."
+        case .duplicateRetainedChanged: "The chosen retained application changed. Review both copies again."
+        case .duplicateTargetChanged: "The duplicate selected for removal changed. Review both copies again."
         }
     }
 }
@@ -210,6 +286,12 @@ package actor ApplicationCleanupJournal {
                 if Set(preferences.approvedComponentRoots ?? []).isSubset(of: Set(available.approvedComponentRoots ?? [])) {
                     available.approvedComponentRoots = preferences.approvedComponentRoots
                 }
+                if (preferences.additionalDiscoveryApprovals ?? []).allSatisfy({
+                    (available.additionalDiscoveryApprovals ?? []).contains($0)
+                }) { available.additionalDiscoveryApprovals = preferences.additionalDiscoveryApprovals }
+                if Set(preferences.additionalDiscoveryRoots).isSubset(of: Set(available.additionalDiscoveryRoots)) {
+                    available.additionalDiscoveryRoots = preferences.additionalDiscoveryRoots
+                }
                 guard available == preferences else { throw ApplicationCleanupJournalError.busy }
             }
             record.preferences = preferences
@@ -219,8 +301,20 @@ package actor ApplicationCleanupJournal {
     @discardableResult
     package func begin(target: InstalledApplication, kind: ApplicationCleanupKind,
                        candidates: [ApplicationDataCandidate]) throws -> UUID {
-        guard kind != .componentRemoval else { throw ApplicationCleanupJournalError.invalidSelection }
+        guard kind != .componentRemoval, kind != .duplicate else { throw ApplicationCleanupJournalError.invalidSelection }
         return try begin(target: ApplicationCleanupTarget(target), kind: kind, candidates: candidates)
+    }
+
+    @discardableResult
+    package func beginDuplicate(proof: DuplicateRemovalProof, candidate: ApplicationDataCandidate) throws -> UUID {
+        guard let retained = proof.retained.identity, let target = proof.target.identity, retained != target,
+              proof.target.source == .manual, proof.target.isUserControlledCopy, proof.target.homebrewLinks.isEmpty,
+              candidate.category == .applicationBundle, candidate.canSelect,
+              candidate.url.path == proof.target.url.path, candidate.identity == proof.targetStamp,
+              let keep = ApplicationCleanupDuplicate(proof: proof) else {
+            throw ApplicationCleanupJournalError.invalidSelection
+        }
+        return try begin(target: ApplicationCleanupTarget(proof.target, duplicate: keep), kind: .duplicate, candidates: [candidate])
     }
 
     @discardableResult
@@ -237,9 +331,11 @@ package actor ApplicationCleanupJournal {
                        candidates: [ApplicationDataCandidate]) throws -> UUID {
         guard !awaitingEffect else { throw ApplicationCleanupJournalError.busy }
         guard kind != .restore, (kind == .componentRemoval) == (target.component != nil),
+              (kind == .duplicate) == (target.duplicate != nil),
               !candidates.isEmpty, candidates.count <= 1_000,
               (kind == .componentRemoval ? candidates.count == 1 && candidates[0].category == .componentBundle
                   : candidates.allSatisfy { $0.category != .componentBundle }),
+              (kind != .duplicate || candidates.count == 1 && candidates[0].category == .applicationBundle && candidates[0].canSelect),
               Set(candidates.map(\.id)).count == candidates.count,
               Set(candidates.compactMap { $0.identity?.file }).count == candidates.count,
               candidates.allSatisfy({ $0.canSelect || ($0.category == .applicationBundle && $0.availability == .managedRemoval) }),
@@ -264,6 +360,7 @@ package actor ApplicationCleanupJournal {
     /// filesystem effect and can be recorded as a definite failure.
     package func move(candidate: ApplicationDataCandidate, batchID: UUID, mutation: ApplicationTrashMutation,
                       userProtectedDirectories: [String] = [], smartDeleteTrashRoot: URL? = nil,
+                      duplicateDiscoveryApprovals: [ApplicationDiscoveryRootApproval]? = nil,
                       validate: @escaping @Sendable () async throws -> Void = {}) async throws -> ApplicationTrashReceipt {
         guard !awaitingEffect else { throw ApplicationCleanupJournalError.busy }
         let prepared = try mutation.prepare(candidate, userProtectedDirectories: userProtectedDirectories)
@@ -274,6 +371,7 @@ package actor ApplicationCleanupJournal {
             try await validate()
             if kind == .leftovers { try verifySmartDeleteApproval(batchID: batchID, root: smartDeleteTrashRoot) }
             if kind == .componentRemoval { try verifyComponentApproval(batchID: batchID) }
+            if kind == .duplicate { try verifyDuplicateApprovals(batchID: batchID, expected: duplicateDiscoveryApprovals) }
         } catch {
             try finishPrepared(candidateID: candidate.id, batchID: batchID, status: .failed, reason: error.localizedDescription)
             throw error
@@ -321,6 +419,23 @@ package actor ApplicationCleanupJournal {
                   ApplicationPathProtection.userProtectionReason(for: component.root.path, userProtectedDirectories: [approved.path]) != nil &&
                       ApplicationPathProtection.userProtectionReason(for: approved.path, userProtectedDirectories: [component.root.path]) != nil
               }) else { throw ApplicationCleanupJournalError.componentApprovalRevoked }
+    }
+
+    private func verifyDuplicateApprovals(batchID: UUID, expected: [ApplicationDiscoveryRootApproval]?) throws {
+        let state = try record()
+        guard let batch = state.pending, batch.id == batchID, batch.kind == .duplicate else {
+            throw ApplicationCleanupJournalError.changed
+        }
+        guard let retained = batch.target.duplicate else { throw ApplicationCleanupJournalError.invalidSelection }
+        guard let expected, (state.preferences.additionalDiscoveryApprovals ?? []) == expected else {
+            throw ApplicationCleanupJournalError.duplicateApprovalChanged
+        }
+        guard retained.isCurrent else {
+            throw ApplicationCleanupJournalError.duplicateRetainedChanged
+        }
+        guard retained.targetIsCurrent(batch.target) else {
+            throw ApplicationCleanupJournalError.duplicateTargetChanged
+        }
     }
 
     package func beginManaged(candidate: ApplicationDataCandidate, batchID: UUID) throws {
@@ -515,6 +630,7 @@ package actor ApplicationCleanupJournal {
     private func stage(_ candidate: ApplicationDataCandidate, batchID: UUID, receipt: ApplicationTrashReceipt?) throws -> ApplicationCleanupKind {
         try change { record in
             guard var batch = record.pending, batch.id == batchID, batch.kind != .restore,
+                  batch.kind != .duplicate || batch.target.duplicate != nil,
                   !batch.items.contains(where: \.unresolved),
                   let index = batch.items.firstIndex(where: { $0.candidate == candidate }),
                   batch.items[index].status == .selected else { throw ApplicationCleanupJournalError.changed }
@@ -605,11 +721,21 @@ package actor ApplicationCleanupJournal {
 
     private static func validSubject(_ activity: ApplicationCleanupActivity) -> Bool {
         if let component = activity.target.component {
-            guard activity.kind == .componentRemoval || activity.kind == .restore,
+            guard activity.target.duplicate == nil, activity.kind == .componentRemoval || activity.kind == .restore,
                   !component.metadataFingerprint.isEmpty, component.format.supportsStandaloneRemoval,
                   activity.items.count == 1, let candidate = activity.items.first?.candidate else { return false }
             return candidate.category == .componentBundle && candidate.url.path == activity.target.url.path &&
                 candidate.identity?.file == activity.target.identity
+        }
+        if let duplicate = activity.target.duplicate {
+            guard activity.kind == .duplicate || activity.kind == .restore,
+                  duplicate.identity != activity.target.identity, duplicate.url.path != activity.target.url.path,
+                  activity.items.count == 1, let item = activity.items.first else { return false }
+            return item.candidate.category == .applicationBundle && item.candidate.url.path == activity.target.url.path &&
+                item.candidate.identity == duplicate.targetDirectoryStamp && duplicate.targetDirectoryStamp.file == activity.target.identity &&
+                duplicate.directoryStamp.file == duplicate.identity && duplicate.directoryStamp.isDirectory &&
+                !duplicate.infoStamp.isDirectory && !duplicate.executableStamp.isDirectory &&
+                !duplicate.targetInfoStamp.isDirectory && !duplicate.targetExecutableStamp.isDirectory
         }
         return activity.kind != .componentRemoval && activity.items.allSatisfy { $0.candidate.category != .componentBundle }
     }

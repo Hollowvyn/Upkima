@@ -50,6 +50,8 @@ package enum ApplicationCleanerError: LocalizedError {
     case manualRemovalRequired
     case operationFailed(String)
     case smartDeleteUnavailable(String)
+    case duplicateReviewRequired
+    case duplicateChanged
     case quitProtected(String)
     case didNotQuit
     case recoveryRequired(String)
@@ -63,6 +65,8 @@ package enum ApplicationCleanerError: LocalizedError {
         case .manualRemovalRequired: "Use the application's verified removal instructions before reviewing leftover data."
         case .operationFailed(let reason): reason
         case .smartDeleteUnavailable(let reason): reason
+        case .duplicateReviewRequired: "Choose the exact duplicate to remove and a verified installation to retain in Duplicates."
+        case .duplicateChanged: "The duplicate group, retained application or discovery approval changed. Review both copies again."
         case .quitProtected(let reason): reason
         case .didNotQuit: "The application or its helper stayed open. Save your work and close it before reviewing again."
         case .recoveryRequired(let reason): "The operation needs review before another removal. \(reason)"
@@ -291,11 +295,64 @@ package actor ApplicationCleanerService {
         format == .legacyWidget || format == .preferencePane
     }
 
+    package func duplicateGroups() async throws -> DuplicateReviewSnapshot {
+        _ = try await applyCurrentDuplicateApprovals()
+        return try await inventory.duplicateGroups()
+    }
+
+    /// Bind a duplicate review to both the explicit removal target and the
+    /// chosen viable retained installation. No application-data discovery or
+    /// default selection belongs to this bundle-only action.
+    package func reviewDuplicate(groupID: String, targetID: String, retainedID: String) async throws -> ApplicationDataReview {
+        let approvals = try await applyCurrentDuplicateApprovals()
+        guard let proof = try await inventory.reviewDuplicateRemoval(groupID: groupID, targetID: targetID, retainedID: retainedID) else {
+            throw ApplicationCleanerError.duplicateReviewRequired
+        }
+        let evidence = try await evidence(for: proof.target, library: nil)
+        guard await inventory.revalidateDuplicate(proof, in: evidence.snapshot) != nil,
+              try await currentDuplicateApprovals() == approvals else { throw ApplicationCleanerError.duplicateChanged }
+        return try makeReview(proof.target, intent: .duplicate, library: nil, evidence: evidence,
+                              duplicateProof: proof, duplicateDiscoveryApprovals: approvals)
+    }
+
+    private func currentDuplicateApprovals() async throws -> [ApplicationDiscoveryRootApproval] {
+        try await journal.record().preferences.additionalDiscoveryApprovals ?? []
+    }
+
+    @discardableResult
+    private func applyCurrentDuplicateApprovals() async throws -> [ApplicationDiscoveryRootApproval] {
+        let preferences = try await journal.record().preferences
+        let approvals = preferences.additionalDiscoveryApprovals ?? []
+        let legacy = preferences.additionalDiscoveryRoots.filter { url in
+            !approvals.contains(where: { Self.samePath($0.url, url) })
+        }
+        await inventory.applyDiscoveryApprovals(approvals, unapprovedHints: legacy)
+        return approvals
+    }
+
+    private func prepareDuplicateIfNeeded(_ review: ApplicationDataReview) async throws {
+        guard review.intent == .duplicate else { return }
+        guard let approvals = review.duplicateDiscoveryApprovals, review.duplicateProof != nil,
+              try await applyCurrentDuplicateApprovals() == approvals else { throw ApplicationCleanerError.duplicateChanged }
+    }
+
+    private func validateDuplicateIfNeeded(_ review: ApplicationDataReview, evidence: Evidence) async throws {
+        guard review.intent == .duplicate else { return }
+        guard let proof = review.duplicateProof, let approvals = review.duplicateDiscoveryApprovals,
+              review.authorizedLibrary == nil, review.target.matchesReviewedCopy(proof.target),
+              try await currentDuplicateApprovals() == approvals,
+              await inventory.revalidateDuplicate(proof, in: evidence.snapshot) != nil else {
+            throw ApplicationCleanerError.duplicateChanged
+        }
+        try Task.checkCancellation()
+    }
+
     package func review(_ app: InstalledApplication, authorizedLibrary: URL? = nil,
                         intent: ApplicationDataIntent = .uninstall) async throws -> ApplicationDataReview {
         if case .leftovers = intent {
             throw ApplicationCleanerError.smartDeleteUnavailable("Review leftovers from a verified SmartDelete proposal.")
         }
+        if intent == .duplicate { throw ApplicationCleanerError.duplicateReviewRequired }
         let library = try await verifiedLibrary(authorizedLibrary)
         let evidence = try await evidence(for: app, library: library)
         return try makeReview(app, intent: intent, library: library, evidence: evidence)
@@ -325,7 +382,9 @@ package actor ApplicationCleanerService {
             guard try await journal.record().pending == nil else {
                 throw ApplicationCleanerError.recoveryRequired("Inspect the interrupted operation in Activity first.")
             }
+            try await prepareDuplicateIfNeeded(review)
             let before = try await evidence(for: review.target, library: review.authorizedLibrary, ticket: ticket)
+            try await validateDuplicateIfNeeded(review, evidence: before)
             guard !before.protection.protectRunningApplications else {
                 throw ApplicationCleanerError.quitProtected("Running applications are protected by your settings.")
             }
@@ -344,7 +403,9 @@ package actor ApplicationCleanerService {
             try Task.checkCancellation()
             let running = before.snapshot.runningApplications.contains { Self.process($0, belongsTo: copy) } || copy.running
             if running, !(await quitApplication(copy)) { throw ApplicationCleanerError.didNotQuit }
+            try await prepareDuplicateIfNeeded(review)
             let after = try await evidence(for: copy, library: review.authorizedLibrary, ticket: ticket)
+            try await validateDuplicateIfNeeded(review, evidence: after)
             guard !after.snapshot.incomplete, let fresh = after.snapshot.applications.first(where: {
                 $0.url.path == copy.url.path && $0.identity == copy.identity && $0.bundleID == copy.bundleID &&
                     $0.version == copy.version && $0.build == copy.build && $0.source == copy.source
@@ -352,7 +413,8 @@ package actor ApplicationCleanerService {
             guard !fresh.running, !after.snapshot.runningApplications.contains(where: { Self.process($0, belongsTo: fresh) }) else {
                 throw ApplicationCleanerError.didNotQuit
             }
-            let result = try makeReview(fresh, intent: review.intent, library: review.authorizedLibrary, evidence: after)
+            let result = try makeReview(fresh, intent: review.intent, library: review.authorizedLibrary, evidence: after,
+                                        duplicateProof: review.duplicateProof, duplicateDiscoveryApprovals: review.duplicateDiscoveryApprovals)
             await registry.release(ticket)
             return result
         } catch {
@@ -484,8 +546,11 @@ package actor ApplicationCleanerService {
             guard let bundle = review.candidates.first(where: { $0.category == .applicationBundle }) else {
                 throw ApplicationCleanerError.bundleRequired
             }
-            if review.intent == .duplicate, selected.contains(where: { $0.category != .applicationBundle }) {
-                throw ApplicationCleanerError.invalidSelection
+            if review.intent == .duplicate {
+                guard let proof = review.duplicateProof, review.duplicateDiscoveryApprovals != nil,
+                      review.authorizedLibrary == nil, review.target.matchesReviewedCopy(proof.target),
+                      managed == nil, bundle.availability == .trash, selected.count == 1,
+                      selected.first?.category == .applicationBundle else { throw ApplicationCleanerError.duplicateReviewRequired }
             }
             switch bundle.availability {
             case .trash:
@@ -507,14 +572,22 @@ package actor ApplicationCleanerService {
                                  ordered: [ApplicationDataCandidate], managed: ApplicationCleanerManagedReview?,
                                  ticket: UUID, progress: @escaping Progress) async throws -> ApplicationCleanupActivity {
         try Task.checkCancellation()
+        try await prepareDuplicateIfNeeded(review)
         let before = try await evidence(for: review.target, library: review.authorizedLibrary, ticket: ticket)
+        try await validateDuplicateIfNeeded(review, evidence: before)
         try await validateSmartDeleteIfNeeded(review, evidence: before)
         try ApplicationDataProtection.validateSelection(selectedIDs, from: review, in: before.snapshot,
             activeApplicationPaths: before.activePaths, activeBundleIDs: before.activeIDs, openPaths: before.openPaths,
             userProtectedDirectories: before.protection.userProtectedDirectories, personalProtectionReason: before.reason)
         if managed != nil { _ = try validateManaged(review, evidence: before) }
         try Task.checkCancellation()
-        let batchID = try await journal.begin(target: review.target, kind: kind, candidates: ordered)
+        let batchID: UUID
+        if let proof = review.duplicateProof, kind == .duplicate {
+            guard ordered.count == 1, let bundle = ordered.first else { throw ApplicationCleanerError.invalidSelection }
+            batchID = try await journal.beginDuplicate(proof: proof, candidate: bundle)
+        } else {
+            batchID = try await journal.begin(target: review.target, kind: kind, candidates: ordered)
+        }
         let smartDeleteRoot: URL?
         if case .leftovers(.smartDelete(let proposal)) = review.intent { smartDeleteRoot = proposal.trash.root }
         else { smartDeleteRoot = nil }
@@ -539,7 +612,8 @@ package actor ApplicationCleanerService {
                     let directories = try await validate(candidate, review: review, removal: proof, ticket: ticket)
                     let receipt = try await journal.move(candidate: candidate, batchID: batchID, mutation: trash,
                                                          userProtectedDirectories: directories,
-                                                         smartDeleteTrashRoot: smartDeleteRoot, validate: {
+                                                         smartDeleteTrashRoot: smartDeleteRoot,
+                                                         duplicateDiscoveryApprovals: review.duplicateDiscoveryApprovals, validate: {
                         _ = try await self.validate(candidate, review: review, removal: proof, ticket: ticket)
                     })
                     if candidate.category == .applicationBundle {
@@ -619,7 +693,9 @@ package actor ApplicationCleanerService {
 
     private func validate(_ candidate: ApplicationDataCandidate, review: ApplicationDataReview,
                           removal: ApplicationRemovalEvidence?, ticket: UUID) async throws -> [String] {
+        try await prepareDuplicateIfNeeded(review)
         let evidence = try await evidence(for: review.target, library: review.authorizedLibrary, ticket: ticket)
+        try await validateDuplicateIfNeeded(review, evidence: evidence)
         try await validateSmartDeleteIfNeeded(review, evidence: evidence)
         _ = try ApplicationDataProtection.revalidate(candidate, from: review, in: evidence.snapshot, afterRemoval: removal,
             activeApplicationPaths: evidence.activePaths, activeBundleIDs: evidence.activeIDs, openPaths: evidence.openPaths,
@@ -728,7 +804,8 @@ package actor ApplicationCleanerService {
     }
 
     private func makeReview(_ app: InstalledApplication, intent: ApplicationDataIntent,
-                            library: URL?, evidence: Evidence) throws -> ApplicationDataReview {
+                            library: URL?, evidence: Evidence, duplicateProof: DuplicateRemovalProof? = nil,
+                            duplicateDiscoveryApprovals: [ApplicationDiscoveryRootApproval]? = nil) throws -> ApplicationDataReview {
         let current: InstalledApplication
         if case .leftovers = intent {
             current = app
@@ -739,6 +816,7 @@ package actor ApplicationCleanerService {
             current = exact
         }
         return try ApplicationDataProtection.review(current, in: evidence.snapshot, authorizedLibrary: library, intent: intent,
+            duplicateProof: duplicateProof, duplicateDiscoveryApprovals: duplicateDiscoveryApprovals,
             activeApplicationPaths: evidence.activePaths, activeBundleIDs: evidence.activeIDs, openPaths: evidence.openPaths,
             userProtectedDirectories: evidence.protection.userProtectedDirectories, personalProtectionReason: evidence.reason)
     }

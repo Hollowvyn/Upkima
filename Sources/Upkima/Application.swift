@@ -150,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationWillTerminate(_ notification: Notification) {
         model.cancelSmartDeleteForTermination()
+        model.cancelDuplicateSize()
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
@@ -188,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? CommandWindow, closing === window else { return }
         lastFrame = closing.frame
+        model.cancelDuplicateSize()
         // ARC owns the window. Detach SwiftUI even if AppKit retains the
         // window temporarily. The workspace keeps watching and processing.
         closing.contentView = nil

@@ -10,6 +10,10 @@ package enum AppCleanerAction {
     case reviewLeftovers(SmartDeleteProposal), ignoreLeftovers(UUID), refreshLeftovers
     case refreshComponents, selectComponent(InstalledComponent), reviewComponent(InstalledComponent)
     case setComponentRoots([URL]), setComponentProtection(InstalledComponent, Bool)
+    case refreshDuplicates, chooseDuplicateRetention(groupID: String, targetID: String), cancelDuplicateRetention
+    case reviewDuplicate(groupID: String, targetID: String, retainedID: String)
+    case chooseDiscoveryRoots, reapproveDiscoveryRoot(URL), removeDiscoveryRoot(URL)
+    case estimateDuplicateSize(InstalledApplication), cancelDuplicateSize
     case cancelReview, skipDropped(String), prepareRemoval, confirmRemoval(AppCleanerConfirmation), cancelConfirmation, stopOperation
     case restore(UUID, String), checkRecovery, archiveUnresolved(UUID), showSettings
 }
@@ -34,7 +38,7 @@ package struct AppCleanerView: View {
             header
             tabs
             Divider()
-            if let warning = model.warning, model.mode != .components {
+            if let warning = model.warning, model.mode != .components && model.mode != .duplicates {
                 Banner(notice: Notice(text: warning, error: true))
             }
             if let message = model.message {
@@ -61,7 +65,7 @@ package struct AppCleanerView: View {
             }
             switch model.mode {
             case .applications:
-                if let review = model.review, model.smartDeleteReview == nil {
+                if let review = model.review, model.smartDeleteReview == nil, review.intent != .duplicate {
                     CleanerReviewView(model: model, review: review, send: send)
                 } else {
                     applicationList
@@ -76,6 +80,12 @@ package struct AppCleanerView: View {
             case .components:
                 if let review = model.componentReview { ComponentReviewView(model: model, review: review, send: send) }
                 else { ComponentsView(model: model, icon: icon, send: send) }
+            case .duplicates:
+                if let review = model.review, review.intent == .duplicate {
+                    CleanerReviewView(model: model, review: review, send: send)
+                } else {
+                    DuplicatesView(model: model, icon: icon, send: send)
+                }
             case .activity: CleanerActivityView(model: model, send: send)
             }
             if model.isBusy {
@@ -96,8 +106,7 @@ package struct AppCleanerView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("App Cleaner").font(.system(size: 23, weight: .semibold))
-                Text(model.mode == .components ? (model.hasScannedComponents ? "\(model.components.count) components found" : "Review widgets and plug-ins on this Mac") :
-                     (model.hasScanned ? "\(model.apps.count) copies found · Local inventory" : "Review apps and related files on this Mac"))
+                Text(subtitle)
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -108,9 +117,19 @@ package struct AppCleanerView: View {
                     .help("Check pending removals (⌘R)")
             } else if model.mode == .components {
                 Button("Scan Again") { send(.refreshComponents) }.disabled(model.isBusy).help("Scan authorized component locations (⌘R)")
+            } else if model.mode == .duplicates {
+                Button("Scan Again") { send(.refreshDuplicates) }.disabled(model.isBusy).help("Scan exact installed copies (⌘R)")
             } else {
                 Button("Scan Again") { send(.refresh) }.disabled(model.isBusy).help("Scan installed applications (⌘R)")
             }
+        }
+    }
+
+    private var subtitle: String {
+        switch model.mode {
+        case .components: model.hasScannedComponents ? "\(model.components.count) components found" : "Review widgets and plug-ins on this Mac"
+        case .duplicates: model.hasScannedDuplicates ? "\(model.duplicateGroups.count) groups found" : "Compare installed and historical application copies"
+        default: model.hasScanned ? "\(model.apps.count) copies found · Local inventory" : "Review apps and related files on this Mac"
         }
     }
 
@@ -142,8 +161,9 @@ package struct AppCleanerView: View {
                 }.accessibilityLabel("App Cleaner section")
             }
             let componentSearch = model.mode == .components && model.componentReview == nil
-            let appSearch = model.mode == .applications && (model.review == nil || model.smartDeleteReview != nil)
-            if appSearch || componentSearch {
+            let duplicateSearch = model.mode == .duplicates && model.review?.intent != .duplicate
+            let appSearch = model.mode == .applications && (model.review == nil || model.smartDeleteReview != nil || model.review?.intent == .duplicate)
+            if appSearch || componentSearch || duplicateSearch {
                 HStack {
                     if componentSearch {
                         Picker("Component type", selection: Binding(get: { model.componentFilter }, set: { model.componentFilter = $0 })) {
@@ -153,14 +173,14 @@ package struct AppCleanerView: View {
                     Spacer()
                     HStack(spacing: 6) {
                         Button { searching = true } label: {
-                            Label(componentSearch ? "Search components" : "Search applications", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                            Label(componentSearch ? "Search components" : (duplicateSearch ? "Search duplicate copies" : "Search applications"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
                         }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
-                        TextField(componentSearch ? "Search components" : "Search apps", text: Binding(
-                            get: { componentSearch ? model.componentSearch : model.search },
-                            set: { if componentSearch { model.componentSearch = $0 } else { model.search = $0 } }))
+                        TextField(componentSearch ? "Search components" : (duplicateSearch ? "Search copies" : "Search apps"), text: Binding(
+                            get: { if componentSearch { model.componentSearch } else if duplicateSearch { model.duplicateSearch } else { model.search } },
+                            set: { if componentSearch { model.componentSearch = $0 } else if duplicateSearch { model.duplicateSearch = $0 } else { model.search = $0 } }))
                             .textFieldStyle(.plain).focused($searching)
                             .onExitCommand {
-                                if componentSearch { model.componentSearch = "" } else { model.search = "" }
+                                if componentSearch { model.componentSearch = "" } else if duplicateSearch { model.duplicateSearch = "" } else { model.search = "" }
                                 searching = false
                             }
                     }.padding(6).frame(maxWidth: 220)
@@ -177,6 +197,7 @@ package struct AppCleanerView: View {
     private func activate(_ mode: AppCleanerMode) {
         model.mode = mode
         if mode == .components, model.componentReview == nil, !model.isBusy { send(.refreshComponents) }
+        if mode == .duplicates, model.review?.intent != .duplicate, !model.isBusy { send(.refreshDuplicates) }
     }
 
     @ViewBuilder private var applicationList: some View {
@@ -331,18 +352,29 @@ private struct CleanerReviewView: View {
                 if model.droppedPaths.contains(review.target.id) {
                     Button("Skip Dropped App") { send(.skipDropped(review.target.id)) }.disabled(model.isBusy)
                 }
-                Button(review.authorizedLibrary == nil ? "Include Related Files…" : "Change Library…") {
-                    send(.chooseRelatedFiles)
-                }.disabled(model.isBusy)
+                if review.intent != .duplicate {
+                    Button(review.authorizedLibrary == nil ? "Include Related Files…" : "Change Library…") {
+                        send(.chooseRelatedFiles)
+                    }.disabled(model.isBusy)
+                }
             }
-            if review.target.running && !model.preferences.protectRunningApps {
+            if let proof = review.duplicateProof {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Retain \(proof.retained.name) \(proof.retained.version)", systemImage: "checkmark.shield").font(.callout.weight(.medium))
+                    Text(proof.retained.id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text("Associated preferences, databases and support data are protected during duplicate removal.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.rail, in: .rect(cornerRadius: 6))
+            }
+            if review.target.running && !model.preferences.protectRunningApps && review.intent != .duplicate {
                 Button("Quit & Review Again…") { send(.quitAndReview) }.disabled(model.isBusy)
             }
             if !review.relatedCopies.isEmpty {
-                Text("\(review.relatedCopies.count) related installed copies may use the same data.")
+                Text("\(review.relatedCopies.count) related copies may use the same data.")
                     .font(.callout).foregroundStyle(.secondary)
                 ForEach(review.relatedCopies.prefix(3)) { copy in
-                    Text(copy.id).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(copy.id)
+                    Text(copy.id).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(copy.id)
                 }
                 if review.relatedCopies.count > 3 {
                     Text("And \(review.relatedCopies.count - 3) other related copies").font(.caption).foregroundStyle(.secondary)
@@ -380,9 +412,14 @@ private struct CleanerReviewView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(model.selectedCandidates.count) \(model.selectedCandidates.count == 1 ? "item" : "items") selected" + (model.managedRemoval ? " + managed app" : ""))
                         .font(.callout.weight(.medium))
-                    Text("\(ByteCountFormatter.string(fromByteCount: model.totalKnownBytes, countStyle: .file)) known" +
-                         (model.unknownSizeCount > 0 ? " · \(model.unknownSizeCount) unknown sizes" : ""))
-                        .font(.caption).foregroundStyle(.secondary)
+                    if let estimate = model.estimatedDuplicateBundleSize, !model.selectedCandidates.isEmpty {
+                        Text("\(ByteCountFormatter.string(fromByteCount: estimate, countStyle: .file)) estimated bundle size")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("\(ByteCountFormatter.string(fromByteCount: model.totalKnownBytes, countStyle: .file)) known" +
+                             (model.unknownSizeCount > 0 ? " · \(model.unknownSizeCount) unknown sizes" : ""))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Button(model.managedRemoval ? "Review Managed Uninstall…" : "Move Selected to Trash…") {
@@ -446,7 +483,10 @@ private struct CleanerCandidateCategory: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
-                Text(item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Unknown size")
+                Text(item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ??
+                     (item.category == .applicationBundle ? model.estimatedDuplicateBundleSize.map {
+                         ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " estimate"
+                     } : nil) ?? "Unknown size")
                     .font(.caption).foregroundStyle(.secondary)
                 if item.reversible { Text("Trash").font(.caption).foregroundStyle(Color.pine) }
             }
@@ -509,7 +549,7 @@ private struct CleanerActivityView: View {
     }
 }
 
-private func sourceName(_ source: InstallationSource) -> String {
+func sourceName(_ source: InstallationSource) -> String {
     switch source {
     case .homebrew: "Homebrew"
     case .appStore: "App Store"

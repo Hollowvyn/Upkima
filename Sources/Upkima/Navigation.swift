@@ -91,7 +91,7 @@ extension AppSession {
     }
 
     func showAppUpdates() {
-        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil
+        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil
         guard !router.pendingAppUpdates else { return }
         router.updates()
         notice = nil

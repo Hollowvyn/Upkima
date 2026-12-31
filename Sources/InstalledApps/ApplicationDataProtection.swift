@@ -46,6 +46,8 @@ package struct ApplicationDataCandidate: Identifiable, Codable, Equatable, Senda
 package struct ApplicationDataReview: Sendable {
     package let target: InstalledApplication
     package let intent: ApplicationDataIntent
+    package let duplicateProof: DuplicateRemovalProof?
+    package let duplicateDiscoveryApprovals: [ApplicationDiscoveryRootApproval]?
     package let authorizedLibrary: URL?
     package let authorizedLibraryIdentity: ApplicationDataIdentity?
     package let discoveredAt: Date
@@ -81,6 +83,7 @@ package enum ApplicationDataProtection {
     package static func review(
         _ target: InstalledApplication, in snapshot: InstalledAppsSnapshot,
         authorizedLibrary: URL? = nil, intent: ApplicationDataIntent = .uninstall,
+        duplicateProof: DuplicateRemovalProof? = nil, duplicateDiscoveryApprovals: [ApplicationDiscoveryRootApproval]? = nil,
         activeApplicationPaths: Set<URL> = [], activeBundleIDs: Set<String> = [],
         openPaths: Set<URL> = [], userProtectedDirectories: [String] = [],
         personalProtectionReason: String? = nil, now: Date = Date()
@@ -136,7 +139,8 @@ package enum ApplicationDataProtection {
                 return candidate.protected("Related data discovery is incomplete. Review the application again.")
             }
         }
-        return ApplicationDataReview(target: target, intent: intent, authorizedLibrary: authorizedLibrary,
+        return ApplicationDataReview(target: target, intent: intent, duplicateProof: duplicateProof,
+                                     duplicateDiscoveryApprovals: duplicateDiscoveryApprovals, authorizedLibrary: authorizedLibrary,
                                      authorizedLibraryIdentity: libraryIdentity, discoveredAt: snapshot.discoveredAt,
                                      userProtectedDirectories: userProtectedDirectories, complete: complete,
                                      relatedCopies: context.related, candidates: candidates, warnings: warnings)
@@ -429,6 +433,9 @@ package enum ApplicationDataProtection {
         }
         if context.targetRunning || context.hasOpenPath(target.url) {
             return make(.protected, "The selected application or an associated process is using this bundle. Quit it safely and review again.")
+        }
+        if context.intent == .duplicate && target.source != .manual {
+            return make(.protected, "Managed or ambiguous copies are retained in duplicate review. Use their supported installation workflow.")
         }
         switch target.source {
         case .homebrew:

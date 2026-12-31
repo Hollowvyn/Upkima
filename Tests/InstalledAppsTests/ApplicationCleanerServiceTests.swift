@@ -77,7 +77,8 @@ private final class CleanerFixture {
         self.registry = registry
         let inventory = InstalledAppsService(roots: [root.appendingPathComponent("Applications")], supportHome: root,
                                               runningApplications: { await state.processes() },
-                                              componentReceiptCheck: componentReceiptCheck)
+                                              componentReceiptCheck: componentReceiptCheck,
+                                              duplicateVolumeProbe: { _ in DuplicateVolumeEvidence(kind: .internalVolume, readOnly: false) })
         self.inventory = inventory
         let journal = ApplicationCleanupJournal(read: { memory.read() }, write: { try memory.write(expected: $0, replacement: $1) })
         self.journal = journal
@@ -162,6 +163,20 @@ private final class CleanerFixture {
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
         guard chmod(executable.path, 0o700) == 0 else { throw CleanerFixtureError.writeFailed }
         return url
+    }
+
+    func approveDuplicateRoots(_ urls: [URL]) async throws -> [ApplicationDiscoveryRootApproval] {
+        var approvals: [ApplicationDiscoveryRootApproval] = []
+        for url in urls { approvals.append(try await inventory.approveDiscoveryRoot(url)) }
+        var preferences = try await journal.record().preferences
+        preferences.additionalDiscoveryApprovals = approvals
+        try await journal.updatePreferences(preferences)
+        return approvals
+    }
+
+    func duplicateGroup(containing url: URL) async throws -> DuplicateApplicationGroup {
+        let snapshot = try await service.duplicateGroups()
+        return try #require(snapshot.groups.first { group in group.copies.contains(where: { $0.application.url.path == url.path }) })
     }
 
     func approveComponents(_ roots: [URL]) async throws {
@@ -836,6 +851,268 @@ private final class CleanerFixture {
             try await f.service.undo(activityID: removal.id, candidateID: url.path)
         }
         #expect(!f.exists(url) && ApplicationFileIdentity.read(at: receipt.trashURL) == component.identity?.file)
+    }
+
+    @Test func conventionalApplicationRootDoesNotMakeBackupOrDevelopmentCopiesRemovable() async throws {
+        let f = try CleanerFixture()
+        let backups = f.applications.appendingPathComponent("Maintenance Backups", isDirectory: true)
+        let builds = f.applications.appendingPathComponent("Build/Products", isDirectory: true)
+        let backup = try f.install("Editor 5", id: "test.example.editor", version: "5.0", parent: backups)
+        let development = try f.install("Editor Development", id: "test.example.editor.debug", parent: builds)
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        for url in [backup, development] {
+            let app = try await f.fact(url)
+            let reason = ApplicationCleanerProtection().protectionReason(for: app)
+            #expect(reason != nil)
+            let review = try await f.service.review(app)
+            #expect(review.recommendedSelection.isEmpty)
+            #expect(review.candidates.first?.availability == .protected)
+            await #expect(throws: ApplicationCleanerError.self) {
+                try await f.service.execute(review, selectedIDs: [url.path])
+            }
+        }
+        #expect(f.exists(backup) && f.exists(development) && f.exists(retained))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func duplicateReviewRequiresExplicitRetainedCopyAndOnlyMovesSelectedBundle() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let database = try f.file("Application Support/test.example.editor", "History.sqlite", bytes: Data([1, 7]))
+        let oldIdentity = try #require(ApplicationFileIdentity.read(at: old))
+        let retainedIdentity = try #require(ApplicationFileIdentity.read(at: retained))
+        let group = try await f.duplicateGroup(containing: old)
+        #expect(group.kind == .verifiedCopies)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        #expect(review.intent == .duplicate && review.authorizedLibrary == nil)
+        #expect(review.recommendedSelection.isEmpty)
+        #expect(review.candidates.count == 1 && review.candidates.first?.category == .applicationBundle)
+        #expect(review.duplicateProof?.retained.identity == retainedIdentity)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: [])
+        }
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: [old.path, preference.path])
+        }
+        #expect(f.exists(old) && f.exists(retained) && f.exists(preference) && f.exists(database))
+        let result = try await f.service.execute(review, selectedIDs: [old.path])
+        #expect(result.status == .completed && result.kind == .duplicate)
+        #expect(result.items.count == 1 && result.items.first?.candidate.id == old.path)
+        #expect(result.target.duplicate?.identity == retainedIdentity && result.target.duplicate?.url.path == retained.path)
+        #expect(!f.exists(old) && ApplicationFileIdentity.read(at: retained) == retainedIdentity)
+        #expect(try Data(contentsOf: preference) == Data([4, 2]))
+        #expect(try Data(contentsOf: database) == Data([1, 7]))
+        let undo = try await f.service.undo(activityID: result.id, candidateID: old.path)
+        #expect(undo.status == .completed && ApplicationFileIdentity.read(at: old) == oldIdentity)
+        #expect(ApplicationFileIdentity.read(at: retained) == retainedIdentity)
+    }
+
+    @Test func duplicateReviewWithoutExplicitVerifiedKeepProofCannotExecute() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        _ = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let app = try await f.fact(old)
+        let raw = try ApplicationDataProtection.review(app, in: try await f.service.refresh(), intent: .duplicate)
+        #expect(raw.recommendedSelection.isEmpty && raw.duplicateProof == nil)
+        let candidate = try #require(raw.candidates.first)
+        await #expect(throws: ApplicationCleanupJournalError.invalidSelection) {
+            try await f.journal.begin(target: app, kind: .duplicate, candidates: [candidate])
+        }
+        await #expect(throws: ApplicationCleanerError.self) { try await f.service.review(app, intent: .duplicate) }
+        await #expect(throws: ApplicationCleanerError.self) { try await f.service.execute(raw, selectedIDs: [old.path]) }
+        #expect(f.exists(old))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func changedRetainedCopyOrConcurrentUpdateInvalidatesDuplicateRemoval() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let oldIdentity = try #require(ApplicationFileIdentity.read(at: old))
+        let group = try await f.duplicateGroup(containing: old)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        let ticket = try #require(await f.registry.reserve(kind: .update, url: retained, bundleID: "test.example.editor"))
+        await #expect(throws: ApplicationCleanerError.self) { try await f.service.execute(review, selectedIDs: [old.path]) }
+        await f.registry.release(ticket)
+        let parked = f.root.appendingPathComponent("Retained Original.app")
+        try FileManager.default.moveItem(at: retained, to: parked)
+        _ = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        await #expect(throws: ApplicationCleanerError.self) { try await f.service.execute(review, selectedIDs: [old.path]) }
+        #expect(ApplicationFileIdentity.read(at: old) == oldIdentity && f.exists(retained) && f.exists(parked))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func approvedBackupCopiesAreVisibleButNeitherRemovalTargetsNorViableRetainedCopies() async throws {
+        let f = try CleanerFixture()
+        let active = try f.install("Editor", id: "test.example.editor", version: "5.0")
+        let folder = f.root.appendingPathComponent("Documents/Maintenance Backups", isDirectory: true)
+        let backup = try f.install("Editor", id: "test.example.editor", version: "9.0", parent: folder)
+        let unapproved = f.root.appendingPathComponent("Unapproved", isDirectory: true)
+        let hiddenCopy = try f.install("Editor", id: "test.example.editor", version: "10.0", parent: unapproved)
+        let before = try await f.service.duplicateGroups()
+        #expect(!before.groups.contains(where: { $0.copies.contains { $0.application.url.path == backup.path } }))
+        _ = try await f.approveDuplicateRoots([folder])
+        let group = try await f.duplicateGroup(containing: active)
+        let backupCopy = try #require(group.copies.first { $0.application.url.path == backup.path })
+        #expect(!backupCopy.canReviewRemoval && !backupCopy.isViableRetainedCopy)
+        #expect(!group.copies.contains(where: { $0.application.url.path == hiddenCopy.path }))
+        #expect(group.recommendedRetainedCopyID != backup.path)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewDuplicate(groupID: group.id, targetID: backup.path, retainedID: active.path)
+        }
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewDuplicate(groupID: group.id, targetID: active.path, retainedID: backup.path)
+        }
+        #expect(f.exists(active) && f.exists(backup))
+    }
+
+    @Test func staleAdditionalApprovalOrLegacyHintBlocksDuplicateMutation() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let extra = f.root.appendingPathComponent("Documents/Approved", isDirectory: true)
+        try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: true)
+        var preferences = try await f.journal.record().preferences
+        preferences.additionalDiscoveryRoots = [extra]
+        try await f.journal.updatePreferences(preferences)
+        let unverified = try await f.service.duplicateGroups()
+        #expect(unverified.incomplete)
+        _ = try await f.approveDuplicateRoots([extra])
+        let group = try await f.duplicateGroup(containing: old)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        let parked = f.root.appendingPathComponent("Prior approved directory", isDirectory: true)
+        try FileManager.default.moveItem(at: extra, to: parked)
+        try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: [old.path])
+        }
+        #expect(try await f.service.duplicateGroups().incomplete)
+        #expect(f.exists(old) && f.exists(retained))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func pendingDuplicateJournalRechecksRetainedPathImmediatelyBeforeMove() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let group = try await f.duplicateGroup(containing: old)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        let proof = try #require(review.duplicateProof)
+        let candidate = try #require(review.candidates.first)
+        let batch = try await f.journal.beginDuplicate(proof: proof, candidate: candidate)
+        let movedRetained = f.root.appendingPathComponent("Retained moved.app")
+        let trash = f.trash
+        await #expect(throws: ApplicationCleanupJournalError.duplicateRetainedChanged) {
+            try await f.journal.move(candidate: candidate, batchID: batch, mutation: ApplicationTrashMutation(trashDirectory: { _ in trash }),
+                                     duplicateDiscoveryApprovals: [], validate: {
+                                         try FileManager.default.moveItem(at: retained, to: movedRetained)
+                                     })
+        }
+        let result = try await f.journal.finish(batchID: batch)
+        #expect(result.status == .failed && f.exists(old) && f.exists(movedRetained))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+    }
+
+    @Test func pendingDuplicateJournalRechecksRetainedMetadataBeforeMove() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let group = try await f.duplicateGroup(containing: old)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        let proof = try #require(review.duplicateProof)
+        let candidate = try #require(review.candidates.first)
+        let batch = try await f.journal.beginDuplicate(proof: proof, candidate: candidate)
+        let info = retained.appendingPathComponent("Contents/Info.plist")
+        let values = try PropertyListSerialization.propertyList(from: Data(contentsOf: info), format: nil)
+        var plist = try #require(values as? [String: Any])
+        plist["CFBundleVersion"] = "changed"
+        let replacement = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        let trash = f.trash
+        await #expect(throws: ApplicationCleanupJournalError.duplicateRetainedChanged) {
+            try await f.journal.move(candidate: candidate, batchID: batch, mutation: ApplicationTrashMutation(trashDirectory: { _ in trash }),
+                                     duplicateDiscoveryApprovals: [], validate: { try replacement.write(to: info) })
+        }
+        let result = try await f.journal.finish(batchID: batch)
+        #expect(result.status == .failed && f.exists(old) && f.exists(retained))
+        #expect(ApplicationFileIdentity.read(at: retained) == proof.retained.identity)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+    }
+
+    @Test func pendingDuplicateJournalRechecksTargetExecutableBeforeMove() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let group = try await f.duplicateGroup(containing: old)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        let proof = try #require(review.duplicateProof)
+        let candidate = try #require(review.candidates.first)
+        let batch = try await f.journal.beginDuplicate(proof: proof, candidate: candidate)
+        let executable = try #require(proof.target.executableURL)
+        let replacement = Data("#!/bin/sh\nexit 42\n".utf8)
+        let trash = f.trash
+        await #expect(throws: ApplicationCleanupJournalError.duplicateTargetChanged) {
+            try await f.journal.move(candidate: candidate, batchID: batch, mutation: ApplicationTrashMutation(trashDirectory: { _ in trash }),
+                                     duplicateDiscoveryApprovals: [], validate: { try replacement.write(to: executable) })
+        }
+        let result = try await f.journal.finish(batchID: batch)
+        #expect(result.status == .failed && f.exists(old) && f.exists(retained))
+        #expect(ApplicationFileIdentity.read(at: old) == proof.target.identity)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+    }
+
+    @Test func prooflessLegacyDuplicatePendingIsRecoveredWithoutReplayingRemoval() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let app = try await f.fact(old)
+        let review = try await f.service.review(app)
+        let candidate = try #require(review.candidates.first)
+        let batch = try await f.journal.begin(target: app, kind: .uninstall, candidates: [candidate])
+        let data = try #require(f.memory.read())
+        let decoded = try JSONSerialization.jsonObject(with: data)
+        var record = try #require(decoded as? [String: Any])
+        var pending = try #require(record["pending"] as? [String: Any])
+        pending["kind"] = "duplicate"
+        record["pending"] = pending
+        try f.memory.write(expected: data, replacement: JSONSerialization.data(withJSONObject: record))
+        let trash = f.trash
+        let mutation = ApplicationTrashMutation(trashDirectory: { _ in trash })
+        #expect(try await f.journal.record().pending?.kind == .duplicate)
+        await #expect(throws: ApplicationCleanupJournalError.changed) {
+            try await f.journal.move(candidate: candidate, batchID: batch, mutation: mutation, duplicateDiscoveryApprovals: [])
+        }
+        let recovered = try #require(try await f.journal.reconcile(mutation: mutation))
+        #expect(recovered.kind == .duplicate && recovered.target.duplicate == nil && recovered.status == .failed)
+        #expect(f.exists(old))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: trash.path).isEmpty)
+    }
+
+    @Test func pendingDuplicateJournalCannotMoveAfterApprovedDiscoveryRootIsRevoked() async throws {
+        let f = try CleanerFixture()
+        let old = try f.install("Editor 5", id: "test.example.editor", version: "5.0")
+        let retained = try f.install("Editor 6", id: "test.example.editor", version: "6.0")
+        let extra = f.root.appendingPathComponent("Documents/Approved", isDirectory: true)
+        try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: true)
+        let approvals = try await f.approveDuplicateRoots([extra])
+        let group = try await f.duplicateGroup(containing: old)
+        let review = try await f.service.reviewDuplicate(groupID: group.id, targetID: old.path, retainedID: retained.path)
+        let proof = try #require(review.duplicateProof)
+        let candidate = try #require(review.candidates.first)
+        let batch = try await f.journal.beginDuplicate(proof: proof, candidate: candidate)
+        var preferences = try await f.journal.record().preferences
+        preferences.additionalDiscoveryApprovals = []
+        let revoked = preferences
+        let journal = f.journal
+        let trash = f.trash
+        await #expect(throws: ApplicationCleanupJournalError.duplicateApprovalChanged) {
+            try await journal.move(candidate: candidate, batchID: batch, mutation: ApplicationTrashMutation(trashDirectory: { _ in trash }),
+                                   duplicateDiscoveryApprovals: approvals,
+                                   validate: { try await journal.updatePreferences(revoked) })
+        }
+        let result = try await journal.finish(batchID: batch)
+        #expect(result.status == .failed && f.exists(old) && f.exists(retained))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: f.trash.path).isEmpty)
     }
 
 }

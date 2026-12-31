@@ -200,6 +200,14 @@ Verified user-owned legacy Dashboard widgets and standalone preference panes can
 
 You can reopen **Choose Locations…** to remove an approval. The selected known locations persist locally. Folder rules also protect application component bundles and recognized component directories.
 
+### Duplicates
+
+Open **App Cleaner → Duplicates** to compare exact application copies. Groups show bundle identifier and corroborating identity evidence, version and build, installation source, running state, location and edition. Separate stable and preview editions and uncertain matches are review-only. A historical backup or development build is never treated as a verified installed copy merely because its version is newer.
+
+**Add Folder…** approves a specific directory for local application-copy discovery. You can choose a narrow historical backup folder and remove its approval later. A changed or inaccessible directory needs reapproval; incomplete scans prevent duplicate removal. Additional discovery folders are part of the shared inventory and are excluded from continuous SmartDelete observation. Use **Estimate Size** for a lazy logical bundle-size measurement; unknown sizes and actual storage recovery can differ.
+
+For a verified eligible duplicate, choose **Review Removal…**, explicitly select the exact installed copy to retain, then independently select the removal target and confirm. Recommendations use running state and verified installation evidence. Associated support files and preferences stay protected. The selected eligible duplicate bundle moves to Trash, with the retained copy rechecked before the move and the result recorded in Cleaner Activity.
+
 ## App Updates
 
 Open **App Updates** above Settings or from the menu bar. **All Apps** lists the apps in Applications and your personal Applications folder. **Updates** shows verified offers and any action needed. Use the available shortcut to check apps managed by the App Store or a vendor.

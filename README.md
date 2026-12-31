@@ -32,7 +32,7 @@ For Homebrew updates, open **Settings → Check Now**. When a new version is ava
 
 Open **App Updates** in the sidebar to review the other apps on your Mac. It checks daily for verified Homebrew updates and installs the apps you approve. [Using App Updates](GUIDE.md#app-updates)
 
-Open **App Cleaner** to review exact installed copies and their associated files before removal. Shared, active and personally protected data stays protected. Optional SmartDelete offers reviewed leftover cleanup after an exact unmanaged removal. Review widgets and plug-ins separately, with embedded and uncertain components protected. [Using App Cleaner](GUIDE.md#app-cleaner)
+Open **App Cleaner** to review exact installed copies and their associated files before removal. Shared, active and personally protected data stays protected. Optional SmartDelete offers reviewed leftover cleanup after an exact unmanaged removal. Review widgets and plug-ins separately, with embedded and uncertain components protected. Compare duplicate copies and explicitly choose the installed copy to retain. [Using App Cleaner](GUIDE.md#app-cleaner)
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
