@@ -5,6 +5,7 @@ import Observation
 package enum AppCleanerMode: String, CaseIterable, Hashable, Sendable {
     case applications = "Applications"
     case dropZone = "Drop Zone"
+    case leftovers = "Leftovers"
     case activity = "Activity"
 }
 
@@ -45,6 +46,10 @@ package final class AppCleanerViewModel {
     package private(set) var confirmation: AppCleanerConfirmation?
     package private(set) var preferences = ApplicationCleanerPreferences()
     package private(set) var protectedDirectories: [String] = []
+    package private(set) var smartDeleteProposals: [SmartDeleteProposal] = []
+    package private(set) var smartDeleteMonitoring = false
+    package private(set) var smartDeleteWarning: String?
+    package private(set) var smartDeleteReview: SmartDeleteProposal?
     package private(set) var history: [ApplicationCleanupActivity] = []
     package private(set) var pending: ApplicationCleanupActivity?
     package private(set) var work: AppCleanerWork?
@@ -97,6 +102,27 @@ package final class AppCleanerViewModel {
         if let selectedPath, !apps.contains(where: { $0.id == selectedPath }) { self.selectedPath = nil }
         droppedPaths.removeAll { id in !apps.contains { $0.id == id } }
         if snapshot.incomplete { confirmation = nil }
+        if !smartDeleteProposals.isEmpty {
+            let current = snapshot.incomplete ? [] : smartDeleteProposals.filter { proposal in
+                !snapshot.applications.contains { app in
+                    app.identity == proposal.target.identity || app.id == proposal.target.id ||
+                        app.bundleID.caseInsensitiveCompare(proposal.target.bundleID) == .orderedSame
+                }
+            }
+            if current != smartDeleteProposals {
+                replaceSmartDeleteProposals(current, monitoring: smartDeleteMonitoring, warning: smartDeleteWarning)
+            }
+        }
+    }
+
+    package func replaceSmartDeleteProposals(_ proposals: [SmartDeleteProposal], monitoring: Bool, warning: String?) {
+        smartDeleteProposals = proposals
+        smartDeleteMonitoring = monitoring
+        smartDeleteWarning = warning
+        if let reviewed = smartDeleteReview, !proposals.contains(reviewed), !isMutating {
+            cancelReview()
+            message = "The application or its Trash evidence changed. The pending cleanup review was withdrawn."
+        }
     }
 
     package func loadRecord(_ record: ApplicationManagementRecord, protectedDirectories: [String]) {
@@ -109,7 +135,12 @@ package final class AppCleanerViewModel {
         let protectionChanged = self.protectedDirectories != protectedDirectories ||
             preferences.protectedBundleIDs != next.protectedBundleIDs || preferences.protectedPaths != next.protectedPaths ||
             preferences.protectRunningApps != next.protectRunningApps
+        let monitoringChanged = preferences.smartDeleteEnabled != next.smartDeleteEnabled ||
+            preferences.approvedTrashRoots != next.approvedTrashRoots
         preferences = next
+        if monitoringChanged {
+            replaceSmartDeleteProposals([], monitoring: false, warning: nil)
+        }
         self.protectedDirectories = protectedDirectories
         if !didLoadPreferences {
             didLoadPreferences = true
@@ -146,15 +177,16 @@ package final class AppCleanerViewModel {
         if selectedPath == path { selectedPath = droppedPaths.first }
     }
 
-    package func setReview(_ value: ApplicationDataReview) {
+    package func setReview(_ value: ApplicationDataReview, proposal: SmartDeleteProposal? = nil) {
         let previous = review
         let previousSelection = selectedIDs
         let previousByID = Dictionary(uniqueKeysWithValues: (previous?.candidates ?? []).map { ($0.id, $0) })
-        let sameTarget = previous.map { $0.target.matchesReviewedCopy(value.target) } ?? false
+        let sameTarget = previous.map { $0.target.matchesReviewedCopy(value.target) } == true && smartDeleteReview == proposal
         review = value
-        mode = .applications
+        smartDeleteReview = proposal
+        mode = proposal == nil ? .applications : .leftovers
         reviewID = UUID()
-        selectedPath = value.target.id
+        if proposal == nil { selectedPath = value.target.id }
         confirmation = nil
         selectedIDs = Set(value.candidates.compactMap { candidate in
             guard candidate.canSelect else { return nil }
@@ -168,6 +200,7 @@ package final class AppCleanerViewModel {
 
     package func cancelReview() {
         review = nil
+        smartDeleteReview = nil
         reviewID = nil
         selectedIDs.removeAll()
         confirmation = nil
@@ -210,7 +243,9 @@ package final class AppCleanerViewModel {
     package var canSubmit: Bool {
         guard !isBusy, pending == nil, warning == nil, let review else { return false }
         switch review.intent {
-        case .leftovers: return !selectedCandidates.isEmpty
+        case .leftovers:
+            guard let proposal = smartDeleteReview, smartDeleteProposals.contains(proposal) else { return false }
+            return !selectedCandidates.isEmpty
         case .uninstall, .duplicate:
             return managedRemoval || selectedCandidates.contains { $0.category == .applicationBundle }
         }

@@ -128,7 +128,7 @@ package struct ApplicationManagementRecord: Codable, Equatable, Sendable {
 }
 
 package enum ApplicationCleanupJournalError: LocalizedError, Equatable, Sendable {
-    case busy, changed, invalidSelection, invalidRecord, needsReview
+    case busy, changed, invalidSelection, invalidRecord, needsReview, smartDeleteRevoked
 
     package var errorDescription: String? {
         switch self {
@@ -137,6 +137,7 @@ package enum ApplicationCleanupJournalError: LocalizedError, Equatable, Sendable
         case .invalidSelection: "Review and select distinct, authorized application items first."
         case .invalidRecord: "The saved application-management record could not be verified. Keep the existing record for recovery."
         case .needsReview: "An interrupted application operation needs review before another removal can start."
+        case .smartDeleteRevoked: "SmartDelete or its approved Trash location is no longer enabled. No further items were moved."
         }
     }
 }
@@ -166,6 +167,13 @@ package actor ApplicationCleanupJournal {
                 var available = record.preferences
                 available.startupMode = preferences.startupMode
                 available.showProtectedApps = preferences.showProtectedApps
+                // Revoking SmartDelete or narrowing its approved Trash roots
+                // must remain possible even when another item needs recovery.
+                // A pending operation never grants new monitoring authority.
+                if !preferences.smartDeleteEnabled { available.smartDeleteEnabled = false }
+                if Set(preferences.approvedTrashRoots).isSubset(of: Set(available.approvedTrashRoots)) {
+                    available.approvedTrashRoots = preferences.approvedTrashRoots
+                }
                 guard available == preferences else { throw ApplicationCleanupJournalError.busy }
             }
             record.preferences = preferences
@@ -200,15 +208,17 @@ package actor ApplicationCleanupJournal {
     /// inventory and running-process validation. A failed validation has no
     /// filesystem effect and can be recorded as a definite failure.
     package func move(candidate: ApplicationDataCandidate, batchID: UUID, mutation: ApplicationTrashMutation,
-                      userProtectedDirectories: [String] = [],
+                      userProtectedDirectories: [String] = [], smartDeleteTrashRoot: URL? = nil,
                       validate: @escaping @Sendable () async throws -> Void = {}) async throws -> ApplicationTrashReceipt {
         guard !awaitingEffect else { throw ApplicationCleanupJournalError.busy }
         let prepared = try mutation.prepare(candidate, userProtectedDirectories: userProtectedDirectories)
-        try stage(candidate, batchID: batchID, receipt: prepared)
+        let kind = try stage(candidate, batchID: batchID, receipt: prepared)
         awaitingEffect = true
         defer { awaitingEffect = false }
-        do { try await validate() }
-        catch {
+        do {
+            try await validate()
+            if kind == .leftovers { try verifySmartDeleteApproval(batchID: batchID, root: smartDeleteTrashRoot) }
+        } catch {
             try finishPrepared(candidateID: candidate.id, batchID: batchID, status: .failed, reason: error.localizedDescription)
             throw error
         }
@@ -234,12 +244,26 @@ package actor ApplicationCleanupJournal {
         return result
     }
 
+    /// Recheck opt-in and the exact approved path on the journal actor after
+    /// its asynchronous validation closure returns, immediately before effect.
+    private func verifySmartDeleteApproval(batchID: UUID, root: URL?) throws {
+        let state = try record()
+        guard let batch = state.pending, batch.id == batchID, batch.kind == .leftovers else {
+            throw ApplicationCleanupJournalError.changed
+        }
+        guard let root, state.preferences.smartDeleteEnabled,
+              state.preferences.approvedTrashRoots.contains(where: { approved in
+                  ApplicationPathProtection.userProtectionReason(for: root.path, userProtectedDirectories: [approved.path]) != nil &&
+                      ApplicationPathProtection.userProtectionReason(for: approved.path, userProtectedDirectories: [root.path]) != nil
+              }) else { throw ApplicationCleanupJournalError.smartDeleteRevoked }
+    }
+
     package func beginManaged(candidate: ApplicationDataCandidate, batchID: UUID) throws {
         guard !awaitingEffect, managedInFlight == nil, candidate.availability == .managedRemoval,
               ApplicationDataIdentity.read(at: candidate.url) == candidate.identity else {
             throw ApplicationCleanupJournalError.changed
         }
-        try stage(candidate, batchID: batchID, receipt: nil)
+        _ = try stage(candidate, batchID: batchID, receipt: nil)
         managedInFlight = (batchID, candidate.id)
     }
 
@@ -421,7 +445,7 @@ package actor ApplicationCleanupJournal {
         return finished
     }
 
-    private func stage(_ candidate: ApplicationDataCandidate, batchID: UUID, receipt: ApplicationTrashReceipt?) throws {
+    private func stage(_ candidate: ApplicationDataCandidate, batchID: UUID, receipt: ApplicationTrashReceipt?) throws -> ApplicationCleanupKind {
         try change { record in
             guard var batch = record.pending, batch.id == batchID, batch.kind != .restore,
                   !batch.items.contains(where: \.unresolved),
@@ -429,6 +453,7 @@ package actor ApplicationCleanupJournal {
                   batch.items[index].status == .selected else { throw ApplicationCleanupJournalError.changed }
             batch.items[index].prepare(receipt: receipt)
             record.pending = batch
+            return batch.kind
         }
     }
 

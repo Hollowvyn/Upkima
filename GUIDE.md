@@ -175,12 +175,22 @@ The app is an unsandboxed local build. It limits file actions in code to selecte
 
 Open **App Cleaner** from the sidebar or menu bar. Search Applications by name, identifier or path, select the exact installation, and click **Review Selected**. Drop application bundles from Finder onto **Drop Zone** to review selected copies outside the normal application folders. Each dropped copy is checked individually.
 
-- Click **Include Related Files…** and choose the Library that contains the selected application's support data. Upkima checks metadata for exact identifiers and related copies. The review shows categories, paths, evidence, selection, and known or unknown sizes. Shared or uncertain data remains protected.
+- Click **Include Related Files…** and choose your current home Library. Other users’ and backup Libraries are excluded. Upkima checks metadata for exact identifiers and related copies. The review shows categories, paths, evidence, selection, and known or unknown sizes. Shared or uncertain data remains protected.
 - Right-click a specific row for **Show in Finder** or **Protect Application**. Personal locks follow known bundle identifiers across versions. **Settings → App Cleaner** controls the starting view, protected-app visibility, and running-app protection. When running-app protection is off, **Quit & Review Again** requests a normal quit before reassessing the copy.
 - Ordinary user-controlled applications and eligible App Store copies can move to Trash with their separately selected related files. Verified Homebrew removals require a separate review and confirmation. If the installation requires vendor instructions or ownership is unclear, the review explains the restriction. Upkima never invokes Homebrew zap, forced removal or automatic Trash emptying.
 - The application is removed first. If its removal fails, associated files stay in place. Review the result of each selected item in Cleaner **Activity**. **Restore…** is available for verified reversible moves while the original location is free and identities still match. An interrupted operation can be checked again. If its result remains uncertain, **Close Without Further Cleanup** preserves that uncertainty in Activity.
 
 App Cleaner keeps its review and selection when the window closes. It uses its own filters and the same local installed-app facts as App Updates. Ordinary folder rules continue independently during reviewed application operations.
+
+### SmartDelete
+
+SmartDelete starts off. In **Settings → App Cleaner**, choose **Choose Trash…** and approve an accessible macOS Trash directory, then enable SmartDelete. A separate approval is required for each monitored Trash location.
+
+When a previously verified, manually installed application moves to approved Trash, Upkima waits for two consistent inventory observations and checks for related copies, active processes, managed installation claims and ongoing application operations. An exact removal can appear in **App Cleaner → Leftovers** and **Review Leftovers** in the menu bar. Managed, vendor-updated and uncertain removals stay outside automatic offers.
+
+Choose **Review…** to inspect remaining files, then authorize your current Library. Review the preselected exclusively owned items before confirming a move to Trash. **Ignore** dismisses that removal event. Restoring or reinstalling the app withdraws its proposal. Background monitoring never moves support files or opens a detected application.
+
+Monitoring continues while the window is closed. Disabling SmartDelete or quitting Upkima stops monitoring. New sessions establish a fresh baseline and do not create offers from historical Trash contents.
 
 ## App Updates
 

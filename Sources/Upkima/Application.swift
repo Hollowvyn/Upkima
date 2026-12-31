@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.cancelSmartDeleteForTermination()
         if let hotkey { UnregisterEventHotKey(hotkey) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
@@ -201,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.showAppUpdates()
     }
     @objc func showAppCleaner() { show(); model.showAppCleaner() }
+    @objc func showSmartDelete() { show(); model.showSmartDelete() }
     @objc func settings() { show(); model.showSettings() }
     @objc func preview() { show(); model.preview() }
     @objc func toggle() { model.toggleWatch() }
@@ -279,6 +281,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let count = model.appUpdates.updateCount
         item(count > 0 ? "App Updates (\(count))" : "App Updates", #selector(showAppUpdates), enabled: ready)
         item("App Cleaner", #selector(showAppCleaner), enabled: ready)
+        let leftovers = model.appCleaner.smartDeleteProposals.count
+        if leftovers > 0 { item("Review Leftovers (\(leftovers))", #selector(showSmartDelete), enabled: ready) }
         item(model.updates.newer ? "Settings…  •  Update available" : "Settings…", #selector(settings), enabled: ready)
         menu.addItem(withTitle: "Quit \(AppBuild.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             .isEnabled = model.canQuit

@@ -51,6 +51,8 @@ package struct ApplicationTrashMutation: Sendable {
         try FileManager.default.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: item, create: false)
     }
 
+    package func resolvedTrash(for item: URL) throws -> URL { try trashDirectory(item) }
+
     /// Read-only preparation; select one exact free name, using a unique
     /// fallback for an existing Trash item without listing Trash contents.
     package func prepare(_ candidate: ApplicationDataCandidate, userProtectedDirectories: [String] = []) throws -> ApplicationTrashReceipt {

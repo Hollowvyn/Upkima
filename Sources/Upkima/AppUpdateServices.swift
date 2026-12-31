@@ -74,7 +74,7 @@ enum AppUpdateServices {
                 notify: { await notifications.deliver($0) },
                 requestNotifications: { await notifications.authorize() },
                 reserveMutation: { app in
-                    await registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID)
+                    await registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID, copyIdentity: app.copyIdentity)
                 },
                 releaseMutation: { await registry.release($0) }
             ),
@@ -309,7 +309,7 @@ private final class AppUpdateDemo {
             notify: { _ in false },
             requestNotifications: { false },
             reserveMutation: { app in
-                await self.registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID)
+                await self.registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID, copyIdentity: app.copyIdentity)
             },
             releaseMutation: { await self.registry.release($0) }
         )

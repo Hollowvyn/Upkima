@@ -89,6 +89,9 @@ extension AppSession {
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
         ]
+        if !appCleaner.smartDeleteProposals.isEmpty {
+            result.append(Command("Review Leftovers", "trash") { self.showSmartDelete() })
+        }
         for item in config.folders {
             let id = item.id
             result.append(Command("Open \(item.title)", "folder", detail: item.path, id: "folder-\(id)") { self.openFolder(id) })
@@ -155,16 +158,21 @@ extension AppSession {
         case "n" where destination == .folder: newRule()
         case "r" where destination == .appUpdates:
             if !appUpdates.isBusy { appUpdates.send(.checkNow) }
-        case "r" where destination == .appCleaner: refreshAppCleaner()
+        case "r" where destination == .appCleaner:
+            if appCleaner.mode == .leftovers { refreshSmartDelete() } else { refreshAppCleaner() }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
             switch destination {
             case .appCleaner:
-                guard appCleaner.mode == .applications, !appCleaner.isBusy else { return true }
-                if appCleaner.review != nil {
+                guard !appCleaner.isBusy else { return true }
+                if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil) ||
+                    (appCleaner.mode == .leftovers && appCleaner.smartDeleteReview != nil)) {
                     if appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
-                } else if let app = appCleaner.selectedApp, appCleaner.visibleApps.contains(where: { $0.id == app.id }) {
+                } else if appCleaner.mode == .applications, let app = appCleaner.selectedApp, appCleaner.visibleApps.contains(where: { $0.id == app.id }) {
                     beginCleanerReview(app)
+                } else if appCleaner.mode == .leftovers, appCleaner.smartDeleteProposals.count == 1,
+                          let proposal = appCleaner.smartDeleteProposals.first {
+                    beginSmartDeleteReview(proposal)
                 }
             case .folder: applySelection()
             default: return false

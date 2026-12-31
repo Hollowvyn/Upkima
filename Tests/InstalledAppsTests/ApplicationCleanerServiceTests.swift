@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import InstalledApps
+@testable import InstalledApps
 import Testing
 
 private enum CleanerFixtureError: Error { case writeFailed }
@@ -118,6 +118,22 @@ private final class CleanerFixture {
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: url)
         return url
+    }
+
+    func approveSmartDelete(enabled: Bool = true, roots: [URL]? = nil) async throws {
+        var preferences = try await journal.record().preferences
+        preferences.smartDeleteEnabled = enabled
+        preferences.approvedTrashRoots = roots ?? [trash]
+        try await journal.updatePreferences(preferences)
+    }
+
+    func proposal(_ target: InstalledApplication, at trashedURL: URL? = nil) throws -> SmartDeleteProposal {
+        let destination = trashedURL ?? trash.appendingPathComponent(target.url.lastPathComponent, isDirectory: true)
+        if trashedURL == nil { try fm.moveItem(at: target.url, to: destination) }
+        let rootIdentity = try #require(ApplicationDataIdentity.read(at: trash))
+        let copy = try #require(SmartDeleteTrashCopy.inspect(url: destination, root: trash, rootIdentity: rootIdentity))
+        return SmartDeleteProposal(id: UUID(), target: target, trash: copy, observedAt: target.discoveredAt,
+                                   confirmedAt: Date())
     }
 
     func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
@@ -351,6 +367,222 @@ private final class CleanerFixture {
         #expect(try Data(contentsOf: backupPreference) == Data([8, 9]))
         #expect(try Data(contentsOf: current) == Data([4, 2]))
         #expect(f.exists(url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func smartDeleteOnlyOffersAReviewAndMovesExplicitlySelectedExclusiveLeftovers() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let cache = try f.file("Caches", "test.example.editor")
+        let ambiguous = try f.file("Application Support", "Editor")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        }
+        try await f.approveSmartDelete()
+        let beforeAuthorization = try await f.service.reviewSmartDelete(proposal)
+        #expect(beforeAuthorization.candidates.isEmpty)
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        #expect(review.recommendedSelection == [preference.path, cache.path])
+        #expect(review.candidates.allSatisfy { $0.category != .applicationBundle })
+        #expect(review.candidates.first(where: { $0.id == ambiguous.path })?.canSelect == false)
+        #expect(f.exists(preference) && f.exists(cache) && f.exists(proposal.trash.url))
+        #expect(try await f.service.record().pending == nil)
+        let activity = try await f.service.execute(review, selectedIDs: [cache.path])
+        #expect(activity.kind == .leftovers && activity.status == .completed)
+        #expect(activity.items.map(\.candidate.id) == [cache.path])
+        #expect(!f.exists(cache) && f.exists(preference) && f.exists(ambiguous) && f.exists(proposal.trash.url))
+        #expect(ApplicationFileIdentity.read(at: proposal.trash.url) == app.identity)
+    }
+
+    @Test func genericLeftoversEvidenceCannotBypassSmartDeleteApproval() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        try await f.approveSmartDelete()
+        let intent = ApplicationDataIntent.leftovers(.movedToTrash(proposal.trash.url))
+        let snapshot = try await f.service.refresh()
+        let generic = try ApplicationDataProtection.review(app, in: snapshot, authorizedLibrary: f.library, intent: intent)
+        #expect(generic.recommendedSelection.isEmpty)
+        #expect(generic.candidates.first(where: { $0.id == preference.path })?.canSelect == true)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.review(app, authorizedLibrary: f.library, intent: intent)
+        }
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(generic, selectedIDs: [preference.path])
+        }
+        #expect(f.exists(preference) && f.exists(proposal.trash.url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func restoredOrReinstalledCopyInvalidatesConfirmedCleanup() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        try await f.approveSmartDelete()
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        let replacement = try f.install("Editor New", id: app.bundleID, version: "2.0")
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        }
+        #expect(f.exists(replacement) && f.exists(preference))
+        try FileManager.default.removeItem(at: replacement)
+        try FileManager.default.moveItem(at: proposal.trash.url, to: url)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        }
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        }
+        #expect(ApplicationFileIdentity.read(at: url) == app.identity)
+        #expect(f.exists(preference))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func smartDeleteRevocationAndRootReplacementInvalidateAnOpenReview() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        try await f.approveSmartDelete()
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        try await f.approveSmartDelete(enabled: false)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        }
+        try await f.approveSmartDelete(roots: [])
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        }
+        try await f.approveSmartDelete()
+        let oldRoot = f.root.appendingPathComponent("Old Trash", isDirectory: true)
+        try FileManager.default.moveItem(at: f.trash, to: oldRoot)
+        try FileManager.default.createDirectory(at: f.trash, withIntermediateDirectories: false)
+        try FileManager.default.moveItem(at: oldRoot.appendingPathComponent(proposal.trash.url.lastPathComponent),
+                                         to: proposal.trash.url)
+        #expect(ApplicationFileIdentity.read(at: proposal.trash.url) == app.identity)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        }
+        #expect(f.exists(preference))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func ownRemovalReceiptAndManagedOrPersonallyProtectedAppCannotTriggerSmartDelete() async throws {
+        let f = try CleanerFixture()
+        let ownURL = try f.install("Own Editor", id: "test.one.editor")
+        let ownPreference = try f.file("Preferences", "test.one.editor.plist")
+        let own = try await f.fact(ownURL)
+        let initial = try await f.service.review(own)
+        let removal = try await f.service.execute(initial, selectedIDs: [ownURL.path])
+        let receipt = try #require(removal.items.first?.receipt)
+        let ownProposal = try f.proposal(own, at: receipt.trashURL)
+        try await f.approveSmartDelete()
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewSmartDelete(ownProposal, authorizedLibrary: f.library)
+        }
+        let storeURL = try f.install("Store Editor", id: "test.two.editor", appStore: true)
+        let store = try await f.fact(storeURL)
+        let storeProposal = try f.proposal(store)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewSmartDelete(storeProposal, authorizedLibrary: f.library)
+        }
+        let lockedURL = try f.install("Locked Editor", id: "test.three.editor")
+        let locked = try await f.fact(lockedURL)
+        let lockedProposal = try f.proposal(locked)
+        await f.state.updateProtection(.init(lockedBundleIDs: [locked.bundleID]))
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewSmartDelete(lockedProposal, authorizedLibrary: f.library)
+        }
+        #expect(f.exists(ownPreference))
+        #expect(f.exists(ownProposal.trash.url) && f.exists(storeProposal.trash.url) && f.exists(lockedProposal.trash.url))
+        #expect(try await f.service.record().pending == nil)
+    }
+
+    @Test func smartDeleteRevalidatesBetweenItemsWhenAppIsRestored() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let cache = try f.file("Caches", "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        try await f.approveSmartDelete()
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        let result = try await f.service.execute(review, selectedIDs: review.recommendedSelection, progress: { update in
+            if update.current == preference {
+                try? FileManager.default.moveItem(at: proposal.trash.url, to: url)
+            }
+        })
+        #expect(result.status == .partial)
+        #expect(result.items.map(\.status) == [.moved, .failed])
+        #expect(!f.exists(cache) && f.exists(preference))
+        #expect(ApplicationFileIdentity.read(at: url) == app.identity)
+        #expect(!f.exists(proposal.trash.url))
+    }
+
+    @Test func smartDeleteMovesMultipleSelectedItemsWithoutInvalidatingItsTrashRootLease() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let cache = try f.file("Caches", "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        try await f.approveSmartDelete()
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        let result = try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        #expect(result.status == .completed)
+        #expect(result.items.map(\.status) == [.moved, .moved])
+        #expect(!f.exists(cache) && !f.exists(preference) && f.exists(proposal.trash.url))
+    }
+
+    @Test func verifiedNestedTrashCopyCanReviewDataWithoutMovingItsContainingFolder() async throws {
+        let f = try CleanerFixture()
+        let category = f.applications.appendingPathComponent("Category", isDirectory: true)
+        let url = try f.install("Editor", id: "test.example.editor", parent: category)
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let trashedCategory = f.trash.appendingPathComponent("Category", isDirectory: true)
+        try FileManager.default.moveItem(at: category, to: trashedCategory)
+        let trashedApp = trashedCategory.appendingPathComponent(url.lastPathComponent, isDirectory: true)
+        let proposal = try f.proposal(app, at: trashedApp)
+        try await f.approveSmartDelete()
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        #expect(review.recommendedSelection == [preference.path])
+        let activity = try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        #expect(activity.status == .completed && activity.items.count == 1)
+        #expect(!f.exists(preference))
+        #expect(f.exists(trashedCategory) && ApplicationFileIdentity.read(at: trashedApp) == app.identity)
+    }
+
+    @Test func recentRelatedReservationInvalidatesSmartDeleteEvenAfterItReleases() async throws {
+        let f = try CleanerFixture()
+        let url = try f.install("Editor", id: "test.example.editor")
+        let preference = try f.file("Preferences", "test.example.editor.plist")
+        let app = try await f.fact(url)
+        let proposal = try f.proposal(app)
+        try await f.approveSmartDelete()
+        let unrelated = try #require(await f.registry.reserve(kind: .update,
+            url: f.applications.appendingPathComponent("Other.app"), bundleID: "com.unrelated.other"))
+        await f.registry.release(unrelated)
+        let review = try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        let related = try #require(await f.registry.reserve(kind: .update, url: app.url, bundleID: app.bundleID,
+                                                            copyIdentity: app.identity?.token))
+        await f.registry.release(related)
+        #expect(await f.registry.active() == nil)
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.execute(review, selectedIDs: review.recommendedSelection)
+        }
+        await #expect(throws: ApplicationCleanerError.self) {
+            try await f.service.reviewSmartDelete(proposal, authorizedLibrary: f.library)
+        }
+        #expect(f.exists(preference) && f.exists(proposal.trash.url))
         #expect(try await f.service.record().pending == nil)
     }
 

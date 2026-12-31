@@ -47,6 +47,9 @@ final class AppSession {
         }
     }
     var runtime: AutomationRuntime?
+    @ObservationIgnored var smartDeleteMonitor: SmartDeleteMonitor?
+    @ObservationIgnored var smartDeleteGeneration = UUID()
+    @ObservationIgnored var smartDeleteRevision: UInt64 = 0
     @ObservationIgnored var cleanerJournal: ApplicationCleanupJournal?
     @ObservationIgnored var cleanerService: ApplicationCleanerService?
     @ObservationIgnored var cleanerTask: Task<Void, Never>?
@@ -108,6 +111,7 @@ final class AppSession {
         opening = true
         applicationProtection.store = nil
         work = "Opening local database…"
+        await stopSmartDelete()
         runtime?.shutdown()
         await runtime?.waitForCurrentFile()
         runtime = nil
@@ -208,6 +212,7 @@ final class AppSession {
         review = nil
         store = nil
         applicationProtection.store = nil
+        cancelSmartDeleteForTermination()
         cleanerTask?.cancel()
         appUpdateRuntime.detachStorage()
         repository = nil

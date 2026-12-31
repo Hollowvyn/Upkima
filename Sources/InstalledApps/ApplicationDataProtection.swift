@@ -5,6 +5,9 @@ import Foundation
 /// A removal signal must be stronger than an absent row in the inventory.
 package enum ApplicationRemovalEvidence: Equatable, Sendable {
     case movedToTrash(URL)
+    /// A stable, exact-copy external Trash observation. The Cleaner service
+    /// also verifies the currently approved Trash root and SmartDelete setting.
+    case smartDelete(SmartDeleteProposal)
     /// Only the verified installer/removal operation may produce this evidence.
     case verifiedManagedRemoval
 }
@@ -344,6 +347,12 @@ package enum ApplicationDataProtection {
                       trash.pathComponents.contains(where: { [".trash", ".trashes"].contains($0.lowercased()) }),
                       let found = ApplicationDataIdentity.read(at: trash), found.isDirectory else { return false }
                 return found.file == target.identity
+            case .smartDelete(let proposal):
+                guard target.source == .manual, target.matchesReviewedCopy(proposal.target),
+                      !hasRemainingCaskClaim(target, in: snapshot), proposal.trash.identity == target.identity,
+                      let current = SmartDeleteTrashCopy.inspect(url: proposal.trash.url, root: proposal.trash.root,
+                                                                rootIdentity: proposal.trash.rootIdentity) else { return false }
+                return current.sameEvidence(as: proposal.trash)
             case .verifiedManagedRemoval:
                 return target.source == .homebrew && !hasRemainingCaskClaim(target, in: snapshot)
             }
@@ -378,8 +387,10 @@ package enum ApplicationDataProtection {
         }
 
         var defaultsSelected: Bool {
-            if case .uninstall = intent { return true }
-            return false
+            switch intent {
+            case .uninstall, .leftovers(.smartDelete): return true
+            case .duplicate, .leftovers: return false
+            }
         }
 
         func hasUserProtection(_ url: URL) -> Bool {

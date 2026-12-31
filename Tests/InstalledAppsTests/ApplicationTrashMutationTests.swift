@@ -324,6 +324,37 @@ private final class TestJournalStorage: @unchecked Sendable {
         #expect(try f.files.contentsOfDirectory(atPath: f.trash.path).isEmpty)
     }
 
+    @Test func smartDeleteCanBeRevokedDuringPendingItemButCannotExpandApproval() async throws {
+        let f = try TrashFixture()
+        let app = try f.app()
+        let support = try f.support(for: app)
+        let bundle = try f.review(app).selected(app.url)
+        let trashed = try f.mutation.perform(f.mutation.prepare(bundle))
+        let candidate = try f.review(app, intent: .leftovers(.movedToTrash(trashed.trashURL)), current: []).selected(support)
+        let journal = TestJournalStorage().journal()
+        var preferences = try await journal.record().preferences
+        preferences.smartDeleteEnabled = true
+        preferences.approvedTrashRoots = [f.trash]
+        try await journal.updatePreferences(preferences)
+        let batch = try await journal.begin(target: app, kind: .leftovers, candidates: [candidate])
+        var narrowed = preferences
+        narrowed.smartDeleteEnabled = false
+        narrowed.approvedTrashRoots = []
+        let revoked = narrowed
+        await #expect(throws: ApplicationCleanupJournalError.smartDeleteRevoked) {
+            try await journal.move(candidate: candidate, batchID: batch, mutation: f.mutation,
+                                   smartDeleteTrashRoot: f.trash, validate: { try await journal.updatePreferences(revoked) })
+        }
+        #expect(try await journal.record().preferences == revoked)
+        #expect(try await journal.record().pending?.items.first?.status == .failed)
+        let expanded = preferences
+        await #expect(throws: ApplicationCleanupJournalError.busy) { try await journal.updatePreferences(expanded) }
+        let result = try await journal.finish(batchID: batch)
+        #expect(result.status == .failed)
+        #expect(f.files.fileExists(atPath: support.path))
+        #expect(f.files.fileExists(atPath: trashed.trashURL.path))
+    }
+
     @Test func unresolvedManagedReviewCanBeArchivedOnlyAfterObservationAndLeavesOtherBatchesAvailable() async throws {
         let f = try TrashFixture()
         let app = try f.app(source: .homebrew)

@@ -80,6 +80,18 @@ package actor InstalledAppsService {
 
     package func cachedSnapshot() -> InstalledAppsSnapshot? { last }
 
+    /// SmartDelete watches existing authorized application directories only.
+    /// An exact app drop does not authorize watching its containing directory.
+    package func observationRoots() -> [URL] {
+        var seen = Set<String>()
+        return (roots + additionalRoots).compactMap { root in
+            guard root.location != .system, let url = canonicalMetadataURL(root.url),
+                  let identity = ApplicationDataIdentity.read(at: url), identity.isDirectory,
+                  seen.insert(url.path).inserted else { return nil }
+            return url
+        }
+    }
+
     /// Process facts can change independently of the disk inventory. Obtain
     /// fresh running evidence again just before a reviewed operation commits.
     package func currentRunningApplications() async -> [RunningApplicationFact] {

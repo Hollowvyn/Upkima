@@ -11,6 +11,7 @@ extension AppSession {
     func attachAppCleaner(_ connection: Store) async {
         // A reopened store replaces the idle service. A pending operation is
         // authenticated and reconciled before the user can start another.
+        await stopSmartDelete()
         cleanerTask?.cancel()
         appCleaner.end()
         cleanerManagedReview = nil
@@ -49,6 +50,7 @@ extension AppSession {
             appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
             // Real approved roots never carry over into Debug fixtures.
             if cleanerFixtureRoot == nil { await installedApps.setAdditionalRoots(record.preferences.additionalDiscoveryRoots) }
+            await attachSmartDelete(journal: journal, protection: protection)
             if record.pending != nil { recoverAppCleaner(service) }
         } catch {
             appCleaner.report("Couldn’t verify Cleaner activity. \(error.localizedDescription)")
@@ -100,6 +102,9 @@ extension AppSession {
         case .quitAndReview: quitAndReviewCleanerApp()
         case .drop(let urls): reviewDroppedApplications(urls)
         case .chooseApplications: chooseCleanerApplications()
+        case .reviewLeftovers(let proposal): beginSmartDeleteReview(proposal)
+        case .ignoreLeftovers(let id): ignoreSmartDeleteProposal(id)
+        case .refreshLeftovers: refreshSmartDelete()
         case .reveal(let url):
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             else { NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()]) }
@@ -155,7 +160,10 @@ extension AppSession {
         panel.prompt = "Review Related Files"
         panel.message = "Choose this home’s Library to review known support paths for \(review.target.name). Backup and other users’ Libraries cannot be approved."
         panel.directoryURL = cleanerFixtureRoot.map { $0.appending(path: "Home/Library") } ?? URL.homeDirectory.appending(component: "Library")
-        if panel.runModal() == .OK, let url = panel.url { beginCleanerReview(review.target, library: url) }
+        if panel.runModal() == .OK, let url = panel.url {
+            if let proposal = appCleaner.smartDeleteReview { beginSmartDeleteReview(proposal, library: url) }
+            else { beginCleanerReview(review.target, library: url) }
+        }
     }
 
     private func quitAndReviewCleanerApp() {
@@ -246,6 +254,7 @@ extension AppSession {
         guard appCleaner.accepts(confirmation), let service = cleanerService, let review = appCleaner.review,
               !confirmation.managed || cleanerManagedReview != nil, appCleaner.begin(.removing) else { return }
         let managed = confirmation.managed ? cleanerManagedReview : nil
+        let proposal = appCleaner.smartDeleteReview
         cleanerManagedReview = nil
         appCleaner.dismissConfirmation()
         cleanerTask = Task { [weak self] in
@@ -259,11 +268,13 @@ extension AppSession {
                 try await loadCleanerRecord(service)
                 appCleaner.cancelReview()
                 appCleaner.finishDroppedCopy(review.target.id)
+                if let proposal { await smartDeleteMonitor?.dismiss(proposal.id) }
                 appCleaner.mode = .activity
                 if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
                 appCleaner.end(message: result.reason ?? "Application operation finished. Review the individual results in Activity.")
                 // Invalidate any stale update offers, even if another check was in flight.
                 appUpdateRuntime.inventoryDidChange()
+                refreshSmartDelete()
             } catch {
                 try? await loadCleanerRecord(service)
                 appCleaner.cancelReview()
@@ -271,6 +282,7 @@ extension AppSession {
                 if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
                 appCleaner.end(message: error.localizedDescription)
                 appUpdateRuntime.inventoryDidChange()
+                refreshSmartDelete()
             }
         }
     }
@@ -316,6 +328,7 @@ extension AppSession {
                 let current = try await journal.record()
                 guard cleanerJournal === journal else { return }
                 appCleaner.loadRecord(current, protectedDirectories: config.protectedDirectoryPaths)
+                await configureSmartDelete(current.preferences)
                 appCleaner.end()
             } catch { appCleaner.end(message: error.localizedDescription); tell(error.localizedDescription, error: true) }
         }
@@ -340,7 +353,7 @@ extension AppSession {
         appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
     }
 
-    private nonisolated static func prepareCleanerFixture(_ root: URL) async throws {
+    nonisolated static func prepareCleanerFixture(_ root: URL) async throws {
         let files = FileManager.default
         let marker = root.appending(component: ".created")
         if files.fileExists(atPath: root.path) {

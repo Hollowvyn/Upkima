@@ -34,6 +34,7 @@ extension AppDelegate {
             try snapshot("welcome")
             if ProcessInfo.processInfo.environment["TEST_CLEANER_ONLY"] == "1" {
                 try await checkAppCleaner()
+                try await checkSmartDelete()
                 status = 0
                 return
             }
@@ -256,6 +257,7 @@ extension AppDelegate {
             try await checkCleanup(in: folder)
             try await checkProtectedApplication(in: folder)
             try await checkAppCleaner()
+            try await checkSmartDelete()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -569,6 +571,124 @@ extension AppDelegate {
         }
         try snapshot("cleaner-activity")
         print("PASS · App Cleaner keyboard navigation → search → shared-data protection → reviewed selection → cancel → confirm → synthetic Trash and Activity")
+    }
+
+    private func checkSmartDelete() async throws {
+        let cleaner = model.appCleaner
+        guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing SmartDelete fixture") }
+        let files = FileManager.default
+        let installedDirectory = fixture.appending(path: "Applications/Utilities")
+        let app = installedDirectory.appending(component: "Monitor Notes.app")
+        let contents = app.appending(component: "Contents")
+        let executable = contents.appending(path: "MacOS/Sample")
+        let bundleID = "org.fixture.monitor-notes"
+        try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListEncoder().encode(["CFBundleIdentifier": bundleID, "CFBundleName": "Monitor Notes",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "CFBundleExecutable": "Sample"])
+            .write(to: contents.appending(component: "Info.plist"))
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let library = fixture.appending(path: "Home/Library")
+        let preference = library.appending(path: "Preferences/\(bundleID).plist")
+        let bytes = Data("Synthetic SmartDelete preference".utf8)
+        try bytes.write(to: preference)
+        let trash = fixture.appending(component: ".Trash")
+        let trashedDirectory = trash.appending(component: "Utilities")
+        let trashedApp = trashedDirectory.appending(component: "Monitor Notes.app")
+
+        guard !cleaner.preferences.smartDeleteEnabled, !cleaner.smartDeleteMonitoring else {
+            throw TestFailure(message: "SmartDelete was enabled by default")
+        }
+        try await closeWindow()
+        try files.moveItem(at: installedDirectory, to: trashedDirectory)
+        try await Task.sleep(for: .milliseconds(800))
+        guard cleaner.smartDeleteProposals.isEmpty, try Data(contentsOf: preference) == bytes else {
+            throw TestFailure(message: "Monitoring off produced a proposal or modified data")
+        }
+        try files.moveItem(at: trashedDirectory, to: installedDirectory)
+        show()
+        try await settle()
+        try key(",", 43, .command)
+        try await settle()
+        guard model.destination == .settings else { throw TestFailure(message: "Could not open SmartDelete settings") }
+        var preferences = cleaner.preferences
+        preferences.approvedTrashRoots = [trash]
+        preferences.smartDeleteEnabled = true
+        model.saveCleanerPreferences(preferences)
+        try await waitForCleaner("SmartDelete opt-in") { cleaner.smartDeleteMonitoring && !cleaner.isBusy }
+        guard let persisted = try await model.cleanerJournal?.record(), persisted.preferences.smartDeleteEnabled,
+              persisted.preferences.approvedTrashRoots == [trash] else { throw TestFailure(message: "SmartDelete settings did not persist") }
+        try snapshot("smartdelete-settings")
+        model.closeSettings()
+        try await settle()
+        try await closeWindow()
+        try files.moveItem(at: installedDirectory, to: trashedDirectory)
+        try await waitForSmartDelete("nested removal while closed") { cleaner.smartDeleteProposals.count == 1 }
+        guard window == nil, let proposal = cleaner.smartDeleteProposals.first,
+              proposal.target.bundleID == bundleID, proposal.trash.identity == ApplicationFileIdentity.read(at: trashedApp),
+              try Data(contentsOf: preference) == bytes else {
+            throw TestFailure(message: "SmartDelete did not preserve the exact nested app proof and support data")
+        }
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
+        guard menu.items.contains(where: { $0.title == "Review Leftovers (1)" && $0.isEnabled }) else {
+            throw TestFailure(message: "Pending SmartDelete offer was missing from the menu bar")
+        }
+        show()
+        try await settle()
+        try await searchAndRun([("l", 37), ("e", 14), ("f", 3), ("t", 17), ("o", 31), ("v", 9), ("e", 14), ("r", 15), ("s", 1)])
+        try await waitForCleaner("Leftovers list") { model.destination == .appCleaner && cleaner.mode == .leftovers && !cleaner.isBusy }
+        try snapshot("smartdelete-leftovers")
+        try key("\r", 36, .command)
+        try await waitForCleaner("Leftovers review") { cleaner.smartDeleteReview?.id == proposal.id && !cleaner.isBusy }
+        guard cleaner.review?.candidates.isEmpty == true else {
+            throw TestFailure(message: "SmartDelete exposed related files before Library authorization")
+        }
+        model.beginSmartDeleteReview(proposal, library: library)
+        try await waitForCleaner("authorized Leftovers review") { cleaner.review?.authorizedLibrary != nil && !cleaner.isBusy }
+        guard cleaner.selectedCandidates.map(\.id) == [preference.path] ||
+            cleaner.selectedCandidates.map(\.id) == [preference.resolvingSymlinksInPath().path] else {
+            throw TestFailure(message: "Leftovers review did not preselect exactly the exclusively owned preference")
+        }
+        try snapshot("smartdelete-review")
+        try key("\r", 36, .command)
+        try await waitForCleaner("Leftovers confirmation") { self.window?.attachedSheet != nil && cleaner.confirmation != nil }
+        try files.moveItem(at: trashedDirectory, to: installedDirectory)
+        try await waitForSmartDelete("restore withdraws review") {
+            cleaner.smartDeleteProposals.isEmpty && cleaner.smartDeleteReview == nil && cleaner.confirmation == nil
+        }
+        try await settle()
+        guard files.fileExists(atPath: app.path), try Data(contentsOf: preference) == bytes else {
+            throw TestFailure(message: "Restoring an app did not prevent leftover cleanup")
+        }
+
+        try files.moveItem(at: installedDirectory, to: trashedDirectory)
+        try await waitForSmartDelete("new removal episode") { cleaner.smartDeleteProposals.count == 1 }
+        guard let next = cleaner.smartDeleteProposals.first, next.id != proposal.id else {
+            throw TestFailure(message: "A new independent removal should start a new proposal")
+        }
+        model.beginSmartDeleteReview(next, library: library)
+        try await waitForCleaner("new authorized review") { cleaner.smartDeleteReview?.id == next.id && !cleaner.isBusy }
+        try key("\r", 36, .command)
+        try await waitForCleaner("confirmed Leftovers sheet") { self.window?.attachedSheet != nil && cleaner.confirmation != nil }
+        guard let sheet = window?.attachedSheet else { throw TestFailure(message: "Missing SmartDelete confirmation sheet") }
+        try key("\r", 36, .command, target: sheet)
+        try await waitForCleaner("Leftovers cleanup") { !cleaner.isBusy && cleaner.history.first?.kind == .leftovers }
+        guard cleaner.history.first?.status == .completed, !files.fileExists(atPath: preference.path), files.fileExists(atPath: trashedApp.path) else {
+            throw TestFailure(message: "Confirmed leftover cleanup did not preserve the already trashed application")
+        }
+        preferences.smartDeleteEnabled = false
+        model.saveCleanerPreferences(preferences)
+        try await waitForCleaner("SmartDelete opt-out") { !cleaner.preferences.smartDeleteEnabled && !cleaner.smartDeleteMonitoring && !cleaner.isBusy }
+        guard cleaner.smartDeleteProposals.isEmpty else { throw TestFailure(message: "Disabling monitoring retained a pending proposal") }
+        await model.stopSmartDelete()
+        print("PASS · SmartDelete opt-in → nested removal while window closed → menu bar → review → restore invalidates confirmation → later confirmed leftovers → opt-out")
+    }
+
+    private func waitForSmartDelete(_ description: String, condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        guard condition() else { throw TestFailure(message: "Timed out in SmartDelete (\(description)). \(model.appCleaner.smartDeleteWarning ?? model.appCleaner.message ?? "No feedback.")") }
     }
 
     private func waitForCleaner(_ description: String, condition: () -> Bool) async throws {

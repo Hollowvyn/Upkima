@@ -37,6 +37,7 @@ package enum ApplicationCleanerError: LocalizedError {
     case managedConfirmationRequired
     case manualRemovalRequired
     case operationFailed(String)
+    case smartDeleteUnavailable(String)
     case quitProtected(String)
     case didNotQuit
     case recoveryRequired(String)
@@ -49,6 +50,7 @@ package enum ApplicationCleanerError: LocalizedError {
         case .managedConfirmationRequired: "Review and separately confirm the verified Homebrew removal."
         case .manualRemovalRequired: "Use the application's verified removal instructions before reviewing leftover data."
         case .operationFailed(let reason): reason
+        case .smartDeleteUnavailable(let reason): reason
         case .quitProtected(let reason): reason
         case .didNotQuit: "The application or its helper stayed open. Save your work and close it before reviewing again."
         case .recoveryRequired(let reason): "The operation needs review before another removal. \(reason)"
@@ -150,9 +152,23 @@ package actor ApplicationCleanerService {
 
     package func review(_ app: InstalledApplication, authorizedLibrary: URL? = nil,
                         intent: ApplicationDataIntent = .uninstall) async throws -> ApplicationDataReview {
+        if case .leftovers = intent {
+            throw ApplicationCleanerError.smartDeleteUnavailable("Review leftovers from a verified SmartDelete proposal.")
+        }
         let library = try await verifiedLibrary(authorizedLibrary)
         let evidence = try await evidence(for: app, library: library)
         return try makeReview(app, intent: intent, library: library, evidence: evidence)
+    }
+
+    /// A notification or detected event is only an offer to review. Start
+    /// with fresh exact-copy evidence, current Trash authorization and a
+    /// separately approved Library before selecting any related data.
+    package func reviewSmartDelete(_ proposal: SmartDeleteProposal,
+                                   authorizedLibrary: URL? = nil) async throws -> ApplicationDataReview {
+        let library = try await verifiedLibrary(authorizedLibrary)
+        let evidence = try await evidence(for: proposal.target, library: library)
+        try await validateSmartDelete(proposal, evidence: evidence)
+        return try makeReview(proposal.target, intent: .leftovers(.smartDelete(proposal)), library: library, evidence: evidence)
     }
 
     /// Invoked only by an explicit Quit & Review action, when the user has
@@ -160,7 +176,8 @@ package actor ApplicationCleanerService {
     /// Quitting does not confirm removal or retain a prior data selection.
     package func quitAndReview(_ review: ApplicationDataReview) async throws -> ApplicationDataReview {
         guard review.intent == .uninstall || review.intent == .duplicate else { throw ApplicationCleanerError.invalidSelection }
-        guard let ticket = await registry.reserve(kind: .removal, url: review.target.url, bundleID: review.target.bundleID) else {
+        guard let ticket = await registry.reserve(kind: .removal, url: review.target.url, bundleID: review.target.bundleID,
+                                                  copyIdentity: review.target.identity?.token) else {
             throw ApplicationCleanerError.busy
         }
         do {
@@ -225,7 +242,8 @@ package actor ApplicationCleanerService {
                          managedRemoval: ApplicationCleanerManagedReview? = nil,
                          progress: @escaping Progress = { _ in }) async throws -> ApplicationCleanupActivity {
         let (kind, ordered) = try executionPlan(review, selection: selectedIDs, managed: managedRemoval)
-        guard let ticket = await registry.reserve(kind: .removal, url: review.target.url, bundleID: review.target.bundleID) else {
+        guard let ticket = await registry.reserve(kind: .removal, url: review.target.url, bundleID: review.target.bundleID,
+                                                  copyIdentity: review.target.identity?.token) else {
             throw ApplicationCleanerError.busy
         }
         do {
@@ -243,7 +261,8 @@ package actor ApplicationCleanerService {
 
     package func recover() async throws -> ApplicationCleanupActivity? {
         guard let pending = try await journal.record().pending else { return nil }
-        guard let ticket = await registry.reserve(kind: .recovery, url: pending.target.url, bundleID: pending.target.bundleID) else {
+        guard let ticket = await registry.reserve(kind: .recovery, url: pending.target.url, bundleID: pending.target.bundleID,
+                                                  copyIdentity: pending.target.identity?.token) else {
             throw ApplicationCleanerError.busy
         }
         do {
@@ -265,7 +284,8 @@ package actor ApplicationCleanerService {
               pending.status == .needsReview else {
             throw ApplicationCleanerError.invalidSelection
         }
-        guard let ticket = await registry.reserve(kind: .recovery, url: pending.target.url, bundleID: pending.target.bundleID) else {
+        guard let ticket = await registry.reserve(kind: .recovery, url: pending.target.url, bundleID: pending.target.bundleID,
+                                                  copyIdentity: pending.target.identity?.token) else {
             throw ApplicationCleanerError.busy
         }
         do {
@@ -286,7 +306,8 @@ package actor ApplicationCleanerService {
               let item = activity.items.first(where: { $0.candidate.id == candidateID }), item.canRestore else {
             throw ApplicationCleanerError.invalidSelection
         }
-        guard let ticket = await registry.reserve(kind: .recovery, url: activity.target.url, bundleID: activity.target.bundleID) else {
+        guard let ticket = await registry.reserve(kind: .recovery, url: activity.target.url, bundleID: activity.target.bundleID,
+                                                  copyIdentity: activity.target.identity?.token) else {
             throw ApplicationCleanerError.busy
         }
         do {
@@ -312,8 +333,9 @@ package actor ApplicationCleanerService {
             throw ApplicationCleanerError.invalidSelection
         }
         switch review.intent {
-        case .leftovers:
-            guard managed == nil, !selected.isEmpty, selected.allSatisfy({ $0.category != .applicationBundle }) else {
+        case .leftovers(let proof):
+            guard case .smartDelete(let proposal) = proof, review.target.matchesReviewedCopy(proposal.target),
+                  managed == nil, !selected.isEmpty, selected.allSatisfy({ $0.category != .applicationBundle }) else {
                 throw ApplicationCleanerError.invalidSelection
             }
             return (.leftovers, selected)
@@ -345,12 +367,16 @@ package actor ApplicationCleanerService {
                                  ticket: UUID, progress: @escaping Progress) async throws -> ApplicationCleanupActivity {
         try Task.checkCancellation()
         let before = try await evidence(for: review.target, library: review.authorizedLibrary, ticket: ticket)
+        try await validateSmartDeleteIfNeeded(review, evidence: before)
         try ApplicationDataProtection.validateSelection(selectedIDs, from: review, in: before.snapshot,
             activeApplicationPaths: before.activePaths, activeBundleIDs: before.activeIDs, openPaths: before.openPaths,
             userProtectedDirectories: before.protection.userProtectedDirectories, personalProtectionReason: before.reason)
         if managed != nil { _ = try validateManaged(review, evidence: before) }
         try Task.checkCancellation()
         let batchID = try await journal.begin(target: review.target, kind: kind, candidates: ordered)
+        let smartDeleteRoot: URL?
+        if case .leftovers(.smartDelete(let proposal)) = review.intent { smartDeleteRoot = proposal.trash.root }
+        else { smartDeleteRoot = nil }
         var removalProof: ApplicationRemovalEvidence?
         var stopped: String?
         var completed = 0
@@ -371,7 +397,8 @@ package actor ApplicationCleanerService {
                     let proof = removalProof
                     let directories = try await validate(candidate, review: review, removal: proof, ticket: ticket)
                     let receipt = try await journal.move(candidate: candidate, batchID: batchID, mutation: trash,
-                                                         userProtectedDirectories: directories, validate: {
+                                                         userProtectedDirectories: directories,
+                                                         smartDeleteTrashRoot: smartDeleteRoot, validate: {
                         _ = try await self.validate(candidate, review: review, removal: proof, ticket: ticket)
                     })
                     if candidate.category == .applicationBundle {
@@ -452,6 +479,7 @@ package actor ApplicationCleanerService {
     private func validate(_ candidate: ApplicationDataCandidate, review: ApplicationDataReview,
                           removal: ApplicationRemovalEvidence?, ticket: UUID) async throws -> [String] {
         let evidence = try await evidence(for: review.target, library: review.authorizedLibrary, ticket: ticket)
+        try await validateSmartDeleteIfNeeded(review, evidence: evidence)
         _ = try ApplicationDataProtection.revalidate(candidate, from: review, in: evidence.snapshot, afterRemoval: removal,
             activeApplicationPaths: evidence.activePaths, activeBundleIDs: evidence.activeIDs, openPaths: evidence.openPaths,
             userProtectedDirectories: evidence.protection.userProtectedDirectories, personalProtectionReason: evidence.reason)
@@ -470,6 +498,8 @@ package actor ApplicationCleanerService {
         let protection: ApplicationCleanerProtection
         let activePaths: Set<URL>
         let activeIDs: Set<String>
+        let activeOperation: ApplicationOperationRegistry.Operation?
+        let ownedTicket: UUID?
         let openPaths: Set<URL>
         let reason: String?
     }
@@ -500,7 +530,60 @@ package actor ApplicationCleanerService {
         let exact = current.applications.first(where: { app.matchesReviewedCopy($0) })
         let reason = settings.persistentReason(for: app) ?? exact.flatMap { settings.protectionReason(for: $0) }
         return Evidence(snapshot: current, protection: settings, activePaths: Set(other.map { [$0.url] } ?? []),
-                        activeIDs: Set(other.map { [$0.bundleID] } ?? []), openPaths: openPaths, reason: reason)
+                        activeIDs: Set(other.map { [$0.bundleID] } ?? []), activeOperation: other,
+                        ownedTicket: ticket, openPaths: openPaths, reason: reason)
+    }
+
+    private func validateSmartDeleteIfNeeded(_ review: ApplicationDataReview, evidence: Evidence) async throws {
+        guard case .leftovers(let proof) = review.intent else { return }
+        guard case .smartDelete(let proposal) = proof, review.target.matchesReviewedCopy(proposal.target) else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("Review leftovers from a verified SmartDelete proposal.")
+        }
+        try await validateSmartDelete(proposal, evidence: evidence)
+    }
+
+    private func validateSmartDelete(_ proposal: SmartDeleteProposal, evidence: Evidence) async throws {
+        guard proposal.observedAt >= proposal.target.discoveredAt, proposal.confirmedAt >= proposal.observedAt,
+              Date().timeIntervalSince(proposal.confirmedAt) >= -2 else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("The SmartDelete observation could not be confirmed.")
+        }
+        let record = try await journal.record()
+        guard record.preferences.smartDeleteEnabled else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("SmartDelete is disabled. No leftover data was moved.")
+        }
+        guard record.preferences.approvedTrashRoots.contains(where: { Self.samePath($0, proposal.trash.root) }) else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("The application's Trash location is no longer approved.")
+        }
+        // The same volume-specific resolver used for actual Trash moves also
+        // verifies the approved observation root. A replaced or redirected
+        // root cannot inherit the proposal's exact directory identity.
+        let mutation = trash
+        guard let approved = try? SmartDeleteTrashRoot.approve(proposal.trash.root, resolver: {
+            try mutation.resolvedTrash(for: $0)
+        }), approved.identity.matchesDirectoryLocation(proposal.trash.rootIdentity),
+              let current = SmartDeleteTrashCopy.inspect(url: proposal.trash.url, root: approved.url,
+                                                       rootIdentity: proposal.trash.rootIdentity),
+              current.sameEvidence(as: proposal.trash) else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("The reviewed Trash copy or its location changed. Review the application again.")
+        }
+        guard !SmartDeleteEligibility.originatedInUpkima(target: proposal.target, trash: current, record: record) else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("This application removal belongs to an existing Upkima Activity entry.")
+        }
+        // Debounced inventory events may arrive after a related mutation's
+        // reservation is released. Recheck this bounded session evidence too;
+        // the exact current cleanup ticket is not an external removal signal.
+        let operations = await registry.operations(since: proposal.target.discoveredAt)
+        guard !operations.contains(where: { operation in
+            operation.id != evidence.ownedTicket && SmartDeleteEligibility.operationMayBeRelated(operation, target: proposal.target)
+        }) else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("A related Upkima application operation invalidated this SmartDelete proposal.")
+        }
+        guard SmartDeleteEligibility.canPropose(target: proposal.target, trash: current, snapshot: evidence.snapshot,
+                                                protection: evidence.protection, activeOperation: evidence.activeOperation,
+                                                now: Date()) else {
+            throw ApplicationCleanerError.smartDeleteUnavailable("The application's removal or exclusive ownership could not be confirmed. It may have been restored, replaced, protected or updated.")
+        }
+        try Task.checkCancellation()
     }
 
     private func makeReview(_ app: InstalledApplication, intent: ApplicationDataIntent,

@@ -54,6 +54,12 @@ struct Sidebar: View {
                     Image(systemName: "sparkles.rectangle.stack")
                     Text("App Cleaner").fontWeight(selected ? .medium : .regular)
                     Spacer()
+                    if !model.appCleaner.smartDeleteProposals.isEmpty {
+                        Text("\(model.appCleaner.smartDeleteProposals.count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                            .padding(.horizontal, 6).frame(minWidth: 19, minHeight: 18)
+                            .background(Color.pine.opacity(0.12), in: .capsule)
+                            .accessibilityLabel("\(model.appCleaner.smartDeleteProposals.count) pending leftover reviews")
+                    }
                     if model.appCleaner.isBusy { ProgressView().controlSize(.small) }
                 }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
                     .foregroundStyle(selected ? Color.pine : .primary)

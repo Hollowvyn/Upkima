@@ -23,7 +23,7 @@ struct SettingsView: View {
                     Divider()
                     AppUpdateSettings(model: model.appUpdates)
                     Divider()
-                    AppCleanerSettings(model: model.appCleaner, save: model.saveCleanerPreferences)
+                    AppCleanerSettings(model: model.appCleaner, save: model.saveCleanerPreferences, chooseTrash: model.chooseSmartDeleteTrash)
                     Divider()
                     UpdateSettings(model: model)
                     Divider()

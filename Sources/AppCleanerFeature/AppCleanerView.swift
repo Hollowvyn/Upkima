@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 package enum AppCleanerAction {
     case refresh, select(InstalledApplication), review(InstalledApplication), chooseRelatedFiles, quitAndReview
     case drop([URL]), chooseApplications, reveal(URL), setProtection(InstalledApplication, Bool)
+    case reviewLeftovers(SmartDeleteProposal), ignoreLeftovers(UUID), refreshLeftovers
     case cancelReview, skipDropped(String), prepareRemoval, confirmRemoval(AppCleanerConfirmation), cancelConfirmation, stopOperation
     case restore(UUID, String), checkRecovery, archiveUnresolved(UUID), showSettings
 }
@@ -58,12 +59,18 @@ package struct AppCleanerView: View {
             }
             switch model.mode {
             case .applications:
-                if let review = model.review {
+                if let review = model.review, model.smartDeleteReview == nil {
                     CleanerReviewView(model: model, review: review, send: send)
                 } else {
                     applicationList
                 }
             case .dropZone: dropZone
+            case .leftovers:
+                if let review = model.review, model.smartDeleteReview != nil {
+                    CleanerReviewView(model: model, review: review, send: send)
+                } else {
+                    SmartDeleteView(model: model, send: send)
+                }
             case .activity: CleanerActivityView(model: model, send: send)
             }
             if model.isBusy {
@@ -89,7 +96,13 @@ package struct AppCleanerView: View {
             }
             Spacer()
             Button("Settings…") { send(.showSettings) }.disabled(model.isMutating)
-            Button("Scan Again") { send(.refresh) }.disabled(model.isBusy).help("Scan installed applications (⌘R)")
+            if model.mode == .leftovers {
+                Button("Check Again") { send(.refreshLeftovers) }
+                    .disabled(model.isBusy || !model.preferences.smartDeleteEnabled || model.preferences.approvedTrashRoots.isEmpty)
+                    .help("Check pending removals (⌘R)")
+            } else {
+                Button("Scan Again") { send(.refresh) }.disabled(model.isBusy).help("Scan installed applications (⌘R)")
+            }
         }
     }
 
@@ -97,7 +110,7 @@ package struct AppCleanerView: View {
         HStack(spacing: 19) {
             ForEach(AppCleanerMode.allCases, id: \.self) { mode in
                 Button { model.mode = mode } label: {
-                    Text(mode.rawValue).fontWeight(.medium)
+                    Text(mode == .leftovers && !model.smartDeleteProposals.isEmpty ? "Leftovers (\(model.smartDeleteProposals.count))" : mode.rawValue).fontWeight(.medium)
                         .foregroundStyle(model.mode == mode ? Color.pine : .secondary)
                         .frame(height: 32).contentShape(.rect)
                         .overlay(alignment: .bottom) {
@@ -106,7 +119,7 @@ package struct AppCleanerView: View {
                 }.buttonStyle(.plain).accessibilityAddTraits(model.mode == mode ? .isSelected : [])
             }
             Spacer()
-            if model.mode == .applications, model.review == nil {
+            if model.mode == .applications, model.review == nil || model.smartDeleteReview != nil {
                 HStack(spacing: 6) {
                     Button { searching = true } label: {
                         Label("Search applications", systemImage: "magnifyingglass").labelStyle(.iconOnly)
@@ -260,7 +273,7 @@ private struct CleanerReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
-                Button { send(.cancelReview) } label: { Label("Back to applications", systemImage: "chevron.left").labelStyle(.iconOnly) }
+                Button { send(.cancelReview) } label: { Label("Back to review list", systemImage: "chevron.left").labelStyle(.iconOnly) }
                     .disabled(model.isBusy)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Review \(review.target.name)").font(.headline)
@@ -291,6 +304,16 @@ private struct CleanerReviewView: View {
             }
             ForEach(review.warnings, id: \.self) { warning in
                 Text(warning).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            if let proposal = model.smartDeleteReview {
+                Label("The exact application is already in Trash. This review is for remaining files only.", systemImage: "trash")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Show Trashed Application in Finder") { send(.reveal(proposal.trash.url)) }
+                if review.authorizedLibrary == nil {
+                    Text("Authorize your Library to review related paths.").font(.callout).foregroundStyle(.secondary)
+                } else if review.candidates.isEmpty {
+                    Text("No related files were found in the authorized Library.").font(.callout).foregroundStyle(.secondary)
+                }
             }
             if review.authorizedLibrary == nil && review.intent == .uninstall {
                 Text("Review the app alone, or authorize its related Library paths to include associated files.")

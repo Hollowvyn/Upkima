@@ -57,6 +57,56 @@ struct AppCleanerViewModelTests {
         #expect(model.confirmation == nil)
     }
 
+    @Test func withdrawingSmartDeleteProposalRevokesReviewAndConfirmation() throws {
+        let fixture = try CleanerFixture()
+        let model = AppCleanerViewModel()
+        let files = FileManager.default
+        let contents = fixture.app.url.appending(component: "Contents")
+        let executable = contents.appending(path: "MacOS/Sample")
+        try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListEncoder().encode(["CFBundleIdentifier": fixture.app.bundleID, "CFBundleName": fixture.app.name,
+            "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "CFBundleExecutable": "Sample"])
+            .write(to: contents.appending(component: "Info.plist"))
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let target = InstalledApplication(url: fixture.app.url, bundleID: fixture.app.bundleID, name: fixture.app.name,
+                                          version: "1.0", build: "1", identity: fixture.app.identity, executableURL: executable,
+                                          source: .manual, isUserControlledCopy: true)
+        let trash = fixture.root.appending(component: ".Trash")
+        try files.createDirectory(at: trash, withIntermediateDirectories: true)
+        let moved = trash.appending(component: target.url.lastPathComponent)
+        let rootIdentity = try #require(ApplicationDataIdentity.read(at: trash))
+        var tracker = SmartDeleteTracker(settlingInterval: 0)
+        let start = Date()
+        let installed = InstalledAppsSnapshot(applications: [target], discoveredAt: start)
+        _ = tracker.observe(snapshot: installed, trash: [], trashComplete: true, eligibleIdentities: [], now: start)
+        try files.moveItem(at: target.url, to: moved)
+        let copy = try #require(SmartDeleteTrashCopy.inspect(url: moved, root: trash, rootIdentity: rootIdentity))
+        let removed = InstalledAppsSnapshot(applications: [], discoveredAt: start)
+        let eligible: Set<ApplicationFileIdentity> = [try #require(target.identity)]
+        _ = tracker.observe(snapshot: removed, trash: [copy], trashComplete: true, eligibleIdentities: eligible, now: start)
+        let proposal = try #require(tracker.observe(snapshot: removed, trash: [copy], trashComplete: true,
+                                                     eligibleIdentities: eligible, now: start).proposals.first)
+        var preferences = ApplicationCleanerPreferences()
+        preferences.smartDeleteEnabled = true
+        preferences.approvedTrashRoots = [trash]
+        model.applyPreferences(preferences, protectedDirectories: [])
+        model.replaceSmartDeleteProposals([proposal], monitoring: true, warning: nil)
+        let review = try ApplicationDataProtection.review(target, in: removed, authorizedLibrary: fixture.library,
+                                                           intent: .leftovers(.smartDelete(proposal)), now: start)
+        model.setReview(review, proposal: proposal)
+        #expect(model.mode == .leftovers)
+        #expect(model.selectedCandidates.count == 1)
+        #expect(model.canSubmit)
+        model.setConfirmation(managed: false, message: "Confirm leftovers")
+        let confirmation = try #require(model.confirmation)
+        model.replaceSmartDeleteProposals([], monitoring: true, warning: nil)
+        #expect(model.review == nil)
+        #expect(model.confirmation == nil)
+        #expect(!model.accepts(confirmation))
+        #expect(!model.canSubmit)
+    }
+
     @Test func droppedCopiesAreQueuedOnceAndStartupModeIsIndependentOfSearch() throws {
         let fixture = try CleanerFixture()
         let model = AppCleanerViewModel()
