@@ -102,7 +102,7 @@ package struct ApplicationTrashMutation: Sendable {
         try Self.checkTree(at: original.url, identity: prepared.originalIdentity, fingerprint: prepared.directoryFingerprint)
         try Self.checkOriginalLocation(original.url, category: prepared.category, userProtectedDirectories: userProtectedDirectories)
         try trash.parent.verifyDirectory(prepared.trashDirectoryIdentity)
-        let observed = try rename(from: original, to: trash, expecting: prepared.originalIdentity)
+        let observed = try Self.renameExclusive(from: original, to: trash, expecting: prepared.originalIdentity)
         do { try Self.checkTree(at: trash.url, identity: observed, fingerprint: prepared.directoryFingerprint) }
         catch { throw ApplicationTrashError.requiresReview }
         var result = prepared
@@ -135,7 +135,7 @@ package struct ApplicationTrashMutation: Sendable {
         try Self.checkTree(at: trash.url, identity: expected, fingerprint: completed.directoryFingerprint)
         try Self.checkOriginalLocation(original.url, category: completed.category, userProtectedDirectories: userProtectedDirectories)
         try trash.parent.verifyDirectory(completed.trashDirectoryIdentity)
-        let restored = try rename(from: trash, to: original, expecting: expected)
+        let restored = try Self.renameExclusive(from: trash, to: original, expecting: expected)
         do { try Self.checkTree(at: original.url, identity: restored, fingerprint: completed.directoryFingerprint) }
         catch { throw ApplicationTrashError.requiresReview }
         return restored
@@ -177,7 +177,7 @@ package struct ApplicationTrashMutation: Sendable {
         return (original, trash)
     }
 
-    private func rename(from: Endpoint, to: Endpoint, expecting expected: ApplicationDataIdentity) throws -> ApplicationDataIdentity {
+    static func renameExclusive(from: Endpoint, to: Endpoint, expecting expected: ApplicationDataIdentity) throws -> ApplicationDataIdentity {
         // Path and exact metadata checks are repeated at the mutation boundary
         // with the same directory descriptors used by renameatx_np.
         try from.parent.verifyCurrentLocation()
@@ -254,17 +254,17 @@ package struct ApplicationTrashMutation: Sendable {
         category == .applicationBundle || category == .componentBundle
     }
 
-    fileprivate static func validName(_ name: String) -> Bool {
+    static func validName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.utf8.contains(0) && name.utf8.count <= 255
     }
 
-    fileprivate static func posixError(_ operation: String) -> ApplicationTrashError {
+    static func posixError(_ operation: String) -> ApplicationTrashError {
         let detail = NSError(domain: NSPOSIXErrorDomain, code: Int(errno)).localizedDescription
         return .unavailable("\(operation). \(detail)")
     }
 }
 
-private extension ApplicationDataIdentity {
+extension ApplicationDataIdentity {
     /// Rename updates ctime and containing directory identity. The object,
     /// permissions, ownership, file size and last modification must agree.
     func matchesAfterRename(_ other: Self) -> Bool {
@@ -274,7 +274,7 @@ private extension ApplicationDataIdentity {
     }
 }
 
-private final class DirectoryPin {
+final class DirectoryPin {
     let fd: Int32
     let url: URL
     private let identity: ApplicationFileIdentity
@@ -350,7 +350,7 @@ private final class DirectoryPin {
     }
 }
 
-private struct Endpoint {
+struct Endpoint {
     let url: URL
     let name: String
     let parent: DirectoryPin

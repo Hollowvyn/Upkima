@@ -14,13 +14,13 @@ extension AppSession {
         notice = nil
         work = "Checking file names…"
         let request = router.version
-        let protected = config.protectedDirectoryPaths
+        let protected = config.effectiveProtectedDirectoryPaths
         Task {
             defer { completed() }
             do {
                 let result = await PreviewSelection.prepare(try await readPreview(folder, protectedDirectories: protected))
                 guard request == router.version, self.folder == folder,
-                      config.protectedDirectoryPaths == protected else { return }
+                      config.effectiveProtectedDirectoryPaths == protected else { return }
                 review = result
             } catch { fail(error) }
         }

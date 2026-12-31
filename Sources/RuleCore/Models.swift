@@ -1,15 +1,105 @@
 import FileSafety
 import Foundation
 
+/// The configured archive directory has a stable location approval token.
+/// Historical archive paths remain protected when the user chooses another root.
+package struct ApplicationBackupLocation: Codable, Equatable, Sendable {
+    package let path: String
+    package let approvalToken: String
+
+    package init(path: String, approvalToken: String) {
+        self.path = path
+        self.approvalToken = approvalToken
+    }
+}
+
+package struct ApplicationBackupLocations: Codable, Equatable, Sendable {
+    let current: ApplicationBackupLocation?
+    let protectedRoots: [String]
+}
+
 public struct Configuration: Codable, Equatable, Sendable {
     public var folders: [WatchedFolder] = []
     public var checkUpdates = false
     public var protectedDirectories: [String]?
+    package private(set) var applicationBackupLocations: ApplicationBackupLocations?
+
     public var protectedDirectoryPaths: [String] {
         get { protectedDirectories ?? [] }
         set { protectedDirectories = newValue.isEmpty ? nil : newValue }
     }
+
+    package var currentApplicationBackupLocation: ApplicationBackupLocation? {
+        applicationBackupLocations?.current
+    }
+
+    package var applicationBackupProtectedRoots: [String] {
+        guard let locations = applicationBackupLocations else { return [] }
+        let current = locations.current.map { [$0.path] } ?? []
+        return Set(locations.protectedRoots + current).sorted()
+    }
+
+    package var effectiveProtectedDirectoryPaths: [String] {
+        let archiveRoots = applicationBackupProtectedRoots
+        guard !archiveRoots.isEmpty else { return protectedDirectoryPaths }
+        return Set(protectedDirectoryPaths + archiveRoots).sorted()
+    }
+
     public init() {}
+
+    package mutating func setApplicationBackupLocation(_ location: ApplicationBackupLocation?) {
+        let roots = Set(applicationBackupProtectedRoots + (location.map { [$0.path] } ?? [])).sorted()
+        applicationBackupLocations = roots.isEmpty ? nil : ApplicationBackupLocations(current: location, protectedRoots: roots)
+    }
+
+    package func validateBackupLocations() throws {
+        guard applicationBackupProtectedRoots.allSatisfy(Engine.validDirectoryPath),
+              currentApplicationBackupLocation.map({ !$0.approvalToken.isEmpty && $0.approvalToken.utf8.count < 1024 }) ?? true else {
+            throw RuleError("Choose a verified application backup directory.")
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case folders, checkUpdates, protectedDirectories, manualProtectedDirectories, applicationBackupLocations
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        folders = try values.decode([WatchedFolder].self, forKey: .folders)
+        checkUpdates = try values.decode(Bool.self, forKey: .checkUpdates)
+        let legacy = try values.decodeIfPresent([String].self, forKey: .protectedDirectories)
+        applicationBackupLocations = try values.decodeIfPresent(ApplicationBackupLocations.self, forKey: .applicationBackupLocations)
+        if applicationBackupLocations != nil, let manual = try values.decodeIfPresent([String].self, forKey: .manualProtectedDirectories) {
+            let archived = Set(applicationBackupProtectedRoots)
+            // Keep any extra legacy protections, including paths from a
+            // client that did not distinguish manual and archive protections.
+            protectedDirectoryPaths = manual + (legacy ?? []).filter { !archived.contains($0) && !manual.contains($0) }
+        } else {
+            protectedDirectories = legacy
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(folders, forKey: .folders)
+        try values.encode(checkUpdates, forKey: .checkUpdates)
+        if applicationBackupLocations != nil {
+            // An older folder client still sees the effective protections.
+            // Only the current client may interpret the archive setting itself.
+            try values.encode(effectiveProtectedDirectoryPaths, forKey: .protectedDirectories)
+            try values.encode(protectedDirectoryPaths, forKey: .manualProtectedDirectories)
+            try values.encodeIfPresent(applicationBackupLocations, forKey: .applicationBackupLocations)
+        } else {
+            try values.encodeIfPresent(protectedDirectories, forKey: .protectedDirectories)
+        }
+    }
+
+    package func rulesExportConfiguration() -> Configuration {
+        var export = self
+        export.protectedDirectoryPaths = effectiveProtectedDirectoryPaths
+        export.applicationBackupLocations = nil
+        return export
+    }
 }
 
 public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
@@ -130,7 +220,8 @@ extension Configuration {
     /// existing protected route can still be reviewed, disabled or removed,
     /// and cannot prevent edits to an unrelated folder after an upgrade.
     package func validateProtectedLocations(replacing previous: Configuration) throws {
-        guard protectedDirectoryPaths.allSatisfy(Engine.validDirectoryPath) else {
+        try validateBackupLocations()
+        guard effectiveProtectedDirectoryPaths.allSatisfy(Engine.validDirectoryPath) else {
             throw RuleError("Select valid absolute folders in Protected Directories.")
         }
         for folder in folders {
@@ -139,12 +230,12 @@ extension Configuration {
             let activating = folder.watching && prior?.watching != true
             for rule in folder.rules where rule.enabled && rule.ignore != true {
                 guard selectedAgain || activating || prior?.rules.contains(rule) != true else { continue }
-                if let reason = ApplicationPathProtection.reason(for: folder.path, userProtectedDirectories: protectedDirectoryPaths) {
+                if let reason = ApplicationPathProtection.reason(for: folder.path, userProtectedDirectories: effectiveProtectedDirectoryPaths) {
                     throw RuleError(reason)
                 }
                 if rule.trash == true { continue }
                 let target = rule.externalDestination?.path ?? folder.path + "/" + rule.destination
-                if let reason = ApplicationPathProtection.reason(for: target, userProtectedDirectories: protectedDirectoryPaths) {
+                if let reason = ApplicationPathProtection.reason(for: target, userProtectedDirectories: effectiveProtectedDirectoryPaths) {
                     throw RuleError(reason)
                 }
             }

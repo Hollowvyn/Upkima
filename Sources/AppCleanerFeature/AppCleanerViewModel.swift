@@ -8,6 +8,7 @@ package enum AppCleanerMode: String, CaseIterable, Hashable, Sendable {
     case leftovers = "Leftovers"
     case components = "Widgets & Plug-ins"
     case duplicates = "Duplicates"
+    case backups = "Backups"
     case activity = "Activity"
 }
 
@@ -32,8 +33,16 @@ package enum DuplicateSizeDisplay: Equatable, Sendable {
 
 package enum AppCleanerWork: Equatable, Sendable {
     case scanning, reviewing, confirming, removing, restoring, recovering
+    case backingUp, restoringArchive, removingArchive, verifyingArchive
 
-    var isMutation: Bool { self == .removing || self == .restoring || self == .recovering }
+    var isMutation: Bool {
+        switch self {
+        case .removing, .restoring, .recovering, .backingUp, .restoringArchive, .removingArchive, .verifyingArchive: true
+        default: false
+        }
+    }
+
+    var canCancelArchiveWork: Bool { self == .backingUp || self == .restoringArchive || self == .verifyingArchive }
 }
 
 package struct AppCleanerConfirmation: Identifiable, Equatable, Sendable {
@@ -87,6 +96,10 @@ package final class AppCleanerViewModel {
     package private(set) var smartDeleteMonitoring = false
     package private(set) var smartDeleteWarning: String?
     package private(set) var smartDeleteReview: SmartDeleteProposal?
+    package private(set) var backupCatalog: ApplicationBackupCatalog?
+    package private(set) var backupLocationPath: String?
+    package private(set) var backupLocationWarning: String?
+    package private(set) var backupReview: AppCleanerBackupReview?
     package private(set) var history: [ApplicationCleanupActivity] = []
     package private(set) var pending: ApplicationCleanupActivity?
     package private(set) var work: AppCleanerWork?
@@ -100,6 +113,8 @@ package final class AppCleanerViewModel {
 
     package var isBusy: Bool { work != nil }
     package var isMutating: Bool { work?.isMutation == true }
+    package var hasPendingApplicationOperation: Bool { pending != nil || backupCatalog?.pending != nil }
+    package var isArchiveWorkCancellable: Bool { work?.canCancelArchiveWork == true }
     package var selectedApp: InstalledApplication? { apps.first { $0.id == selectedPath } }
     package var selectedComponent: InstalledComponent? { components.first { $0.id == selectedComponentPath } }
 
@@ -303,6 +318,36 @@ package final class AppCleanerViewModel {
         applyPreferences(record.preferences, protectedDirectories: protectedDirectories)
         history = record.history
         pending = record.pending
+        replaceBackupCatalog(record.backups)
+    }
+
+    package func replaceBackupCatalog(_ catalog: ApplicationBackupCatalog?) {
+        backupCatalog = catalog
+        if catalog?.pending != nil && !isMutating { backupReview = nil }
+    }
+
+    package func setBackupLocation(_ path: String?) {
+        if backupLocationPath != path {
+            backupReview = nil
+            backupLocationWarning = nil
+        }
+        backupLocationPath = path
+    }
+
+    package func setBackupLocationWarning(_ warning: String?) { backupLocationWarning = warning }
+
+    package func setBackupReview(_ action: AppCleanerBackupReview.Action) {
+        guard !hasPendingApplicationOperation else { return }
+        backupReview = AppCleanerBackupReview(action: action)
+        confirmation = nil
+        duplicateRetention = nil
+        mode = .backups
+    }
+
+    package func dismissBackupReview() { backupReview = nil }
+
+    package func acceptsBackupReview(_ id: UUID) -> Bool {
+        !isBusy && !hasPendingApplicationOperation && backupReview?.id == id
     }
 
     package func applyPreferences(_ next: ApplicationCleanerPreferences, protectedDirectories: [String]) {
@@ -442,7 +487,7 @@ package final class AppCleanerViewModel {
     }
 
     package var canSubmit: Bool {
-        guard !isBusy, pending == nil else { return false }
+        guard !isBusy, !hasPendingApplicationOperation else { return false }
         if let component = componentReview { return componentWarning == nil && component.canRemove && selectedIDs == [component.candidate.id] }
         guard warning == nil, let review else { return false }
         switch review.intent {
@@ -466,7 +511,7 @@ package final class AppCleanerViewModel {
     package func dismissConfirmation() { confirmation = nil }
 
     package func accepts(_ value: AppCleanerConfirmation) -> Bool {
-        confirmation == value && reviewID == value.reviewID && Set(selectedCandidates.map(\.id)) == value.selectedIDs
+        !hasPendingApplicationOperation && confirmation == value && reviewID == value.reviewID && Set(selectedCandidates.map(\.id)) == value.selectedIDs
     }
 
     package func begin(_ work: AppCleanerWork) -> Bool {

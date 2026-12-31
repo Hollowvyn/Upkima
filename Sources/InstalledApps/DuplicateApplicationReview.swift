@@ -434,6 +434,10 @@ struct DuplicateApplicationReview: Sendable {
         backupOrDevelopmentRole(app)?.1
     }
 
+    static func isHistoricalBackup(_ app: InstalledApplication) -> Bool {
+        backupOrDevelopmentRole(app)?.0 == .possibleBackup
+    }
+
     private static func backupOrDevelopmentRole(_ app: InstalledApplication) -> (DuplicateCopyRole, String)? {
         let components = app.url.pathComponents.map { $0.lowercased() }
         let parent = app.url.deletingLastPathComponent()

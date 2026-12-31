@@ -24,6 +24,15 @@ struct SettingsView: View {
                     AppUpdateSettings(model: model.appUpdates)
                     Divider()
                     AppCleanerSettings(model: model.appCleaner, save: model.saveCleanerPreferences, chooseTrash: model.chooseSmartDeleteTrash)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Application backups").font(.headline)
+                            Text(model.config.currentApplicationBackupLocation?.path ?? "Default: ~/Library/Backups/Upkima/Applications")
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button("Manage Backups…", action: model.showBackups).disabled(model.appCleaner.isBusy)
+                    }
                     Divider()
                     UpdateSettings(model: model)
                     Divider()
@@ -75,8 +84,15 @@ private struct ProtectedDirectorySettings: View {
             }
             Text("Upkima keeps files in these locations in place, even when they match a rule.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if model.config.protectedDirectoryPaths.isEmpty {
+            if model.config.effectiveProtectedDirectoryPaths.isEmpty {
                 Text("No additional protected folders.").foregroundStyle(.secondary)
+            }
+            ForEach(model.config.applicationBackupProtectedRoots, id: \.self) { path in
+                HStack {
+                    Label(path, systemImage: "archivebox").font(.callout).lineLimit(2).truncationMode(.middle).help(path)
+                    Spacer()
+                    Text("Archive location").font(.caption).foregroundStyle(.secondary)
+                }
             }
             ForEach(model.config.protectedDirectoryPaths, id: \.self) { path in
                 HStack(spacing: 12) {

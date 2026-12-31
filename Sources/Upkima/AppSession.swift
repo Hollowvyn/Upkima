@@ -43,8 +43,9 @@ final class AppSession {
     var config = Configuration() {
         didSet {
             activityModel.show(folder)
-            appCleaner.updateProtectedDirectories(config.protectedDirectoryPaths)
-            if oldValue.protectedDirectoryPaths != config.protectedDirectoryPaths { refreshSmartDelete() }
+            appCleaner.updateProtectedDirectories(config.effectiveProtectedDirectoryPaths)
+            appCleaner.setBackupLocation(config.currentApplicationBackupLocation?.path)
+            if oldValue.effectiveProtectedDirectoryPaths != config.effectiveProtectedDirectoryPaths { refreshSmartDelete() }
         }
     }
     var runtime: AutomationRuntime?
@@ -55,6 +56,8 @@ final class AppSession {
     @ObservationIgnored var smartDeleteRevision: UInt64 = 0
     @ObservationIgnored var cleanerJournal: ApplicationCleanupJournal?
     @ObservationIgnored var cleanerService: ApplicationCleanerService?
+    @ObservationIgnored var backupService: ApplicationBackupService?
+    @ObservationIgnored var backupJournal: ApplicationBackupJournal?
     @ObservationIgnored var cleanerTask: Task<Void, Never>?
     @ObservationIgnored var cleanerManagedReview: ApplicationCleanerManagedReview?
     @ObservationIgnored var store: Store?
@@ -91,9 +94,9 @@ final class AppSession {
     var active: Set<UUID> { runtime?.active ?? [] }
     var issues: [UUID: String] { runtime?.issues ?? [:] }
     var busy: Bool { work != nil || failure != nil }
-    var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling && !appCleaner.isMutating && appCleaner.pending == nil }
+    var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling && !appCleaner.isMutating && !appCleaner.hasPendingApplicationOperation }
     var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling && !appCleaner.isMutating }
-    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil }
+    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
     var history: [Activity] {
@@ -131,7 +134,7 @@ final class AppSession {
             let (connection, recovered) = try await Self.bootstrap(directory: directory, testing: testing)
             let repository = FolderRepository(connection)
             let readProtectedDirectories: @Sendable () throws -> [String] = {
-                try repository.load().protectedDirectoryPaths
+                try repository.load().effectiveProtectedDirectoryPaths
             }
             let effects = files ?? LiveFileOperations(userProtectedDirectories: readProtectedDirectories)
             let coordinator = FileCoordinator(repository: repository, files: effects)
@@ -221,6 +224,7 @@ final class AppSession {
         cancelSmartDeleteForTermination()
         cancelDuplicateSize()
         cleanerTask?.cancel()
+        appCleaner.dismissBackupReview()
         appUpdateRuntime.detachStorage()
         repository = nil
         rules = nil

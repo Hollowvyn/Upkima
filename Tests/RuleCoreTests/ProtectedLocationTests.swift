@@ -72,4 +72,38 @@ import Testing
         #expect(backup.configuration.protectedDirectoryPaths == protected.protectedDirectoryPaths)
         #expect(backup.rules(forIndex: 0).allSatisfy { !$0.enabled })
     }
+    @Test func archiveLocationsRemainProtectedAfterRelocationAndLegacyExport() throws {
+        let manual = "/Users/fixture/Documents/Private"
+        let first = "/Users/fixture/External Backups/Applications"
+        let second = "/Volumes/Fixture/Upkima Backups/Applications"
+        var config = Configuration()
+        config.protectedDirectoryPaths = [manual, first]
+        config.setApplicationBackupLocation(ApplicationBackupLocation(path: first, approvalToken: "first"))
+        config.setApplicationBackupLocation(ApplicationBackupLocation(path: second, approvalToken: "second"))
+        config.protectedDirectoryPaths.removeAll { $0 == first }
+        #expect(Set(config.effectiveProtectedDirectoryPaths) == [manual, first, second])
+        #expect(config.protectedDirectoryPaths == [manual])
+        #expect(config.currentApplicationBackupLocation?.path == second)
+        config.setApplicationBackupLocation(nil)
+        #expect(config.currentApplicationBackupLocation == nil)
+        #expect(Set(config.applicationBackupProtectedRoots) == [first, second])
+
+        var watched = WatchedFolder(path: first)
+        watched.rules = [Rule(name: "Zip archive", extensions: ["zip"], destination: "Filed")]
+        config.folders = [watched]
+        #expect(throws: RuleError.self) { try config.validateProtectedLocations(replacing: Configuration()) }
+        let encoded = try JSONEncoder().encode(config)
+        let decodedObject = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        let object = try #require(decodedObject)
+        #expect(Set(object["protectedDirectories"] as? [String] ?? []) == [manual, first, second])
+        #expect(object["manualProtectedDirectories"] as? [String] == [manual])
+        let reopened = try JSONDecoder().decode(Configuration.self, from: encoded)
+        #expect(reopened == config)
+
+        let exported = try Backup.decode(Backup(reopened).encoded())
+        #expect(exported.version == 3)
+        #expect(exported.configuration.applicationBackupLocations == nil)
+        #expect(Set(exported.configuration.protectedDirectoryPaths) == [manual, first, second])
+    }
+
 }

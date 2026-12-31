@@ -6,6 +6,9 @@ struct AppUpdateRow: View {
     let app: InstalledApp
     let model: AppUpdatesViewModel
     let showSettings: () -> Void
+    let reviewBackup: (InstalledApp) -> Void
+    let applicationOperationsAvailable: Bool
+    let backupReviewAvailable: Bool
 
     @State private var reviewing = false
     @Environment(\.colorScheme) private var colorScheme
@@ -38,6 +41,10 @@ struct AppUpdateRow: View {
                 Text(app.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(versions).font(.callout).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(2).textSelection(.enabled)
+                if app.isMajor && canReviewBackup {
+                    Button("Create Backup Before Update…") { reviewBackup(app) }
+                        .buttonStyle(.link).font(.caption).disabled(model.isBusy || !backupReviewAvailable)
+                }
                 if let issue {
                     Text(issue).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -49,10 +56,17 @@ struct AppUpdateRow: View {
         .padding(.vertical, 9).frame(minHeight: 58)
         .contextMenu {
             Button("Show Details") { reviewing = true }
+            if canReviewBackup {
+                Button("Create Verified Backup…") { reviewBackup(app) }.disabled(model.isBusy || !backupReviewAvailable)
+            }
         }
         .popover(isPresented: $reviewing) {
             AppUpdateDetails(app: app, issue: issue) { model.send(.open(app)) }
         }
+    }
+
+    private var canReviewBackup: Bool {
+        app.copyIdentity != nil && app.route != .selfUpdate && !app.bundleID.isEmpty && !app.id.hasPrefix("/System/")
     }
 
     private var versions: String {
@@ -64,7 +78,7 @@ struct AppUpdateRow: View {
     @ViewBuilder private var action: some View {
         if let issue, model.canUpdate(app) {
             Button(retryTitle) { model.send(.install([app])) }
-                .disabled(model.isBusy).help(issue)
+                .disabled(model.isBusy || !applicationOperationsAvailable).help(issue)
         } else if issue != nil {
             Button("Review…") { reviewing = true }
         } else {

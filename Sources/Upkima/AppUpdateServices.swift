@@ -19,11 +19,11 @@ final class ApplicationProtectionSource {
         let records = try store.read()
         if let management = records.applicationManagement {
             let appRecord = try JSONDecoder().decode(ApplicationManagementRecord.self, from: management)
-            guard appRecord.pending == nil else {
+            guard !appRecord.hasPendingOperation else {
                 throw StorageError("Review the interrupted application operation in App Cleaner before updating.")
             }
         }
-        let protected = records.configuration.protectedDirectoryPaths
+        let protected = records.configuration.effectiveProtectedDirectoryPaths
         return !ApplicationPathProtection.overlapsUserProtectedDirectory(path, protectedDirectories: protected)
     }
 }
@@ -37,7 +37,19 @@ enum AppUpdateServices {
     static func makeRuntime(testing: Bool, inventory: InstalledAppsService,
                             registry: ApplicationOperationRegistry, protection: ApplicationProtectionSource) -> UpdateRuntime {
         if testing || AppBuild.isDebug {
-            return UpdateRuntime(operations: AppUpdateDemo(registry: registry).operations, notificationOption: false)
+            let archiveOffer: (@Sendable () async -> InstalledApp?)?
+            if testing {
+                archiveOffer = {
+                    guard let snapshot = await inventory.cachedSnapshot(),
+                          let app = snapshot.applications.first(where: { $0.bundleID == "org.fixture.archive" }),
+                          let identity = app.identity else { return nil }
+                    let offer = CaskOffer(brew: URL(fileURLWithPath: "/Demo/brew"), token: "archive-probe",
+                                          installed: app.version, release: "2.0")
+                    return InstalledApp(url: app.url, bundleID: app.bundleID, name: app.name, version: app.version, build: app.build,
+                                        available: offer.release, route: .homebrew(offer), isMajor: true, copyIdentity: identity.token)
+                }
+            } else { archiveOffer = nil }
+            return UpdateRuntime(operations: AppUpdateDemo(registry: registry, archiveOffer: archiveOffer).operations, notificationOption: false)
         }
         let discovery = AppDiscovery(inventory: inventory)
         return UpdateRuntime(
@@ -262,8 +274,12 @@ private final class AppUpdateNotifications: NSObject, UNUserNotificationCenterDe
 @MainActor
 private final class AppUpdateDemo {
     private let registry: ApplicationOperationRegistry
+    private let archiveOffer: (@Sendable () async -> InstalledApp?)?
 
-    init(registry: ApplicationOperationRegistry) { self.registry = registry }
+    init(registry: ApplicationOperationRegistry, archiveOffer: (@Sendable () async -> InstalledApp?)? = nil) {
+        self.registry = registry
+        self.archiveOffer = archiveOffer
+    }
 
     private let initial: [InstalledApp] = [
         app("Notion", "7.46.1", "7.48.0", token: "notion"),
@@ -284,8 +300,9 @@ private final class AppUpdateDemo {
                             version: installed, build: "", available: release, route: .homebrew(offer), isMajor: major)
     }
 
-    private func apps() -> ScanResult {
-        ScanResult(apps: initial.map { app in
+    private func apps() async -> ScanResult {
+        let archive = await archiveOffer?()
+        return ScanResult(apps: (initial + [archive].compactMap { $0 }).map { app in
             guard updated.contains(app.id), let version = app.available else { return app }
             return InstalledApp(url: app.url, bundleID: app.bundleID, name: app.name, version: version, build: "", route: .current)
         })

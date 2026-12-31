@@ -87,6 +87,7 @@ extension AppSession {
             Command("App Cleaner", "sparkles.rectangle.stack") { self.showAppCleaner() },
             Command("Widgets & Plug-ins", "puzzlepiece.extension") { self.showAppComponents() },
             Command("Duplicates", "square.on.square") { self.showDuplicates() },
+            Command("Application Backups", "archivebox") { self.showBackups() },
             Command("Settings", "gearshape", "⌘,") { self.showSettings() },
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
@@ -160,10 +161,16 @@ extension AppSession {
         case "n" where destination == .folder: newRule()
         case "r" where destination == .appUpdates:
             if !appUpdates.isBusy { appUpdates.send(.checkNow) }
+        case "b" where destination == .appCleaner && appCleaner.mode == .applications:
+            if let app = appCleaner.selectedApp, appCleaner.visibleApps.contains(where: { $0.id == app.id }),
+               appCleaner.canReviewBackup(app) && !appCleaner.isBusy && !appCleaner.hasPendingApplicationOperation {
+                beginBackupReview(app)
+            }
         case "r" where destination == .appCleaner:
             if appCleaner.mode == .leftovers { refreshSmartDelete() }
             else if appCleaner.mode == .components { refreshComponents() }
             else if appCleaner.mode == .duplicates { refreshDuplicates() }
+            else if appCleaner.mode == .backups { refreshBackups() }
             else { refreshAppCleaner() }
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
@@ -178,6 +185,8 @@ extension AppSession {
                     }
                 } else if appCleaner.mode == .duplicates {
                     if appCleaner.review?.intent == .duplicate && appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
+                } else if appCleaner.mode == .backups {
+                    return false
                 } else if appCleaner.review != nil && ((appCleaner.mode == .applications && appCleaner.smartDeleteReview == nil && appCleaner.review?.intent != .duplicate) ||
                     (appCleaner.mode == .leftovers && appCleaner.smartDeleteReview != nil)) {
                     if appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }

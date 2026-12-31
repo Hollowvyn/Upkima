@@ -186,6 +186,9 @@ package actor ApplicationCleanerService {
             throw ApplicationCleanerError.busy
         }
         do {
+            guard try await journal.record().hasPendingOperation == false else {
+                throw ApplicationCleanerError.recoveryRequired("Inspect the interrupted operation in Activity first.")
+            }
             let directories = try await validateComponent(review, ticket: ticket)
             try Task.checkCancellation()
             let batch = try await journal.beginComponent(target: review.target, candidate: review.candidate)
@@ -379,7 +382,7 @@ package actor ApplicationCleanerService {
             throw ApplicationCleanerError.busy
         }
         do {
-            guard try await journal.record().pending == nil else {
+            guard try await journal.record().hasPendingOperation == false else {
                 throw ApplicationCleanerError.recoveryRequired("Inspect the interrupted operation in Activity first.")
             }
             try await prepareDuplicateIfNeeded(review)
@@ -504,7 +507,7 @@ package actor ApplicationCleanerService {
     @discardableResult
     package func undo(activityID: UUID, candidateID: String) async throws -> ApplicationCleanupActivity {
         let record = try await journal.record()
-        guard record.pending == nil,
+        guard !record.hasPendingOperation,
               let activity = record.history.first(where: { $0.id == activityID }),
               let item = activity.items.first(where: { $0.candidate.id == candidateID }), item.canRestore else {
             throw ApplicationCleanerError.invalidSelection
@@ -572,6 +575,9 @@ package actor ApplicationCleanerService {
                                  ordered: [ApplicationDataCandidate], managed: ApplicationCleanerManagedReview?,
                                  ticket: UUID, progress: @escaping Progress) async throws -> ApplicationCleanupActivity {
         try Task.checkCancellation()
+        guard try await journal.record().hasPendingOperation == false else {
+            throw ApplicationCleanerError.recoveryRequired("Inspect the interrupted operation in Activity first.")
+        }
         try await prepareDuplicateIfNeeded(review)
         let before = try await evidence(for: review.target, library: review.authorizedLibrary, ticket: ticket)
         try await validateDuplicateIfNeeded(review, evidence: before)

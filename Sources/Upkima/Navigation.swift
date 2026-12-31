@@ -91,7 +91,7 @@ extension AppSession {
     }
 
     func showAppUpdates() {
-        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil
+        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil
         guard !router.pendingAppUpdates else { return }
         router.updates()
         notice = nil
@@ -102,14 +102,18 @@ extension AppSession {
         let enteringCleaner = destination != .appCleaner
         router.cleaner()
         notice = nil
-        if !appCleaner.hasScanned || (enteringCleaner && appCleaner.review == nil) { refreshAppCleaner() }
+        if appCleaner.mode == .backups {
+            if enteringCleaner { refreshBackups() }
+        } else if !appCleaner.hasScanned || (enteringCleaner && appCleaner.review == nil) {
+            refreshAppCleaner()
+        }
     }
 
     func screen(for folder: WatchedFolder) -> FolderScreen {
         let token = editSession?.id
         let preview = review
         let sheetID = presentedSheet?.id
-        let protected = config.protectedDirectoryPaths
+        let protected = config.effectiveProtectedDirectoryPaths
         return FolderScreen(folder: folder, page: page, watching: active.contains(folder.id),
                             issue: issues[folder.id], loading: work != nil, review: review,
                             activityModel: activityModel, send: { [weak self] action in

@@ -14,6 +14,7 @@ extension AppSession {
         await stopSmartDelete()
         cleanerTask?.cancel()
         appCleaner.end()
+        appCleaner.dismissBackupReview()
         cleanerManagedReview = nil
         let journal = ApplicationCleanupJournal(read: { [weak connection] in
             guard let connection else { throw StorageError("Local storage is unavailable.") }
@@ -26,7 +27,7 @@ extension AppSession {
             guard let connection else { throw StorageError("Local storage is unavailable.") }
             let preferences = try await journal.record().preferences
             let config = try connection.read().configuration
-            return ApplicationCleanerProtection(userProtectedDirectories: config.protectedDirectoryPaths,
+            return ApplicationCleanerProtection(userProtectedDirectories: config.effectiveProtectedDirectoryPaths,
                                                 lockedBundleIDs: preferences.protectedBundleIDs,
                                                 lockedPaths: preferences.protectedPaths,
                                                 protectRunningApplications: preferences.protectRunningApps)
@@ -45,14 +46,16 @@ extension AppSession {
         }
         cleanerJournal = journal
         cleanerService = service
+        attachApplicationBackups(connection, cleanupJournal: journal)
         do {
             let record = try await journal.record()
-            appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
+            appCleaner.loadRecord(record, protectedDirectories: config.effectiveProtectedDirectoryPaths)
             // Legacy path-only records are hints until the user approves the exact directory again.
             await installedApps.applyDiscoveryApprovals(record.preferences.additionalDiscoveryApprovals ?? [],
                                                         unapprovedHints: record.preferences.additionalDiscoveryRoots)
             await attachSmartDelete(journal: journal, protection: protection)
             if record.pending != nil { recoverAppCleaner(service) }
+            else if record.backups?.pending != nil { recoverBackups() }
         } catch {
             appCleaner.report("Couldn’t verify Cleaner activity. \(error.localizedDescription)")
         }
@@ -124,6 +127,19 @@ extension AppSession {
         case .removeDiscoveryRoot(let url): removeDiscoveryRoot(url)
         case .estimateDuplicateSize(let app): estimateDuplicateSize(app)
         case .cancelDuplicateSize: cancelDuplicateSize()
+        case .refreshBackups: refreshBackups()
+        case .chooseBackupLocation: chooseBackupLocation()
+        case .useDefaultBackupLocation: useDefaultBackupLocation()
+        case .reviewBackupCreate(let app): beginBackupReview(app)
+        case .reviewBackupRestore(let id): beginBackupRestoreReview(id)
+        case .reviewBackupRemoval(let id): beginBackupRemovalReview(id)
+        case .reviewLooseBackupSourceRemoval(let id): beginLooseBackupRemovalReview(id)
+        case .verifyBackup(let id): verifyBackup(id)
+        case .setBackupRetention(let count): setBackupRetention(count)
+        case .confirmBackupReview(let id): performBackupReview(id)
+        case .cancelBackupReview: cancelBackupReview()
+        case .recoverBackup: recoverBackups()
+        case .closeUnresolvedBackup(let id): closeUnresolvedBackup(id)
         case .reveal(let url):
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             else { NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()]) }
@@ -356,7 +372,7 @@ extension AppSession {
                 try await journal.updatePreferences(preferences)
                 let current = try await journal.record()
                 guard cleanerJournal === journal else { return }
-                appCleaner.loadRecord(current, protectedDirectories: config.protectedDirectoryPaths)
+                appCleaner.loadRecord(current, protectedDirectories: config.effectiveProtectedDirectoryPaths)
                 let next = current.preferences
                 let changedProtection = previous.protectedBundleIDs != next.protectedBundleIDs ||
                     previous.protectedPaths != next.protectedPaths || previous.protectRunningApps != next.protectRunningApps
@@ -398,7 +414,7 @@ extension AppSession {
     func loadCleanerRecord(_ service: ApplicationCleanerService) async throws {
         let record = try await service.record()
         guard cleanerService === service else { return }
-        appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
+        appCleaner.loadRecord(record, protectedDirectories: config.effectiveProtectedDirectoryPaths)
     }
 
     nonisolated static func prepareCleanerFixture(_ root: URL) async throws {

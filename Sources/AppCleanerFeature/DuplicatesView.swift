@@ -42,7 +42,7 @@ struct DuplicatesView: View {
             HStack {
                 Text("Discovery locations").font(.callout.weight(.medium))
                 Spacer()
-                Button("Add Folder…") { send(.chooseDiscoveryRoots) }.disabled(model.isBusy || model.pending != nil)
+                Button("Add Folder…") { send(.chooseDiscoveryRoots) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
             }
             if !approvals.isEmpty || !hints.isEmpty {
                 DisclosureGroup("\(approvals.count + hints.count) additional \(approvals.count + hints.count == 1 ? "location" : "locations")") {
@@ -66,7 +66,7 @@ struct DuplicatesView: View {
             }
             Spacer()
             if needsApproval {
-                Button("Reapprove…") { send(.reapproveDiscoveryRoot(url)) }.disabled(model.isBusy || model.pending != nil)
+                Button("Reapprove…") { send(.reapproveDiscoveryRoot(url)) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
             }
             Button("Remove") { send(.removeDiscoveryRoot(url)) }.disabled(model.isBusy)
         }.padding(.vertical, 3)
@@ -92,7 +92,7 @@ struct DuplicatesView: View {
     private func copyRow(_ copy: DuplicateApplicationCopy, group: DuplicateApplicationGroup) -> some View {
         let app = copy.application
         let protection = model.protectionReason(for: app) ?? copy.protectionReason
-        let canReview = group.complete && model.duplicateWarning == nil && model.pending == nil && copy.canReviewRemoval && protection == nil &&
+        let canReview = group.complete && model.duplicateWarning == nil && !model.hasPendingApplicationOperation && copy.canReviewRemoval && protection == nil &&
             group.copies.contains { $0.application.id != app.id && $0.isViableRetainedCopy }
         return HStack(alignment: .top, spacing: 10) {
             if let image = icon(app.url) {
@@ -117,6 +117,9 @@ struct DuplicatesView: View {
                 Text(app.version.isEmpty ? "Version unknown" : app.version).font(.callout).monospacedDigit()
                 if !app.build.isEmpty { Text("Build \(app.build)").font(.caption).foregroundStyle(.secondary) }
                 sizeView(app)
+                if copy.role == .possibleBackup && model.canReviewBackup(app) {
+                    Button("Archive Copy…") { send(.reviewBackupCreate(app)) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
+                }
                 if canReview {
                     Button("Review Removal…") { send(.chooseDuplicateRetention(groupID: group.id, targetID: copy.application.id)) }
                         .disabled(model.isBusy)
@@ -127,6 +130,9 @@ struct DuplicatesView: View {
             }
         }.padding(.vertical, 8).contentShape(.rect).contextMenu {
             Button("Show in Finder") { send(.reveal(app.url)) }
+            if model.canReviewBackup(app) {
+                Button("Create Verified Archive…") { send(.reviewBackupCreate(app)) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
+            }
             Button("Estimate Bundle Size") { send(.estimateDuplicateSize(app)) }.disabled(model.isBusy || !canEstimate(app))
             Button("Review Duplicate Removal…") { send(.chooseDuplicateRetention(groupID: group.id, targetID: copy.application.id)) }
                 .disabled(!canReview || model.isBusy)

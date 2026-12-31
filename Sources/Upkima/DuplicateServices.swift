@@ -64,7 +64,7 @@ extension AppSession {
     }
 
     func chooseDiscoveryRoots() {
-        guard !appCleaner.isBusy, appCleaner.pending == nil else { return }
+        guard !appCleaner.isBusy, !appCleaner.hasPendingApplicationOperation else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -77,7 +77,7 @@ extension AppSession {
     }
 
     func approveDiscoveryRoots(_ urls: [URL]) {
-        guard !urls.isEmpty, appCleaner.pending == nil, appCleaner.begin(.reviewing) else { return }
+        guard !urls.isEmpty, !appCleaner.hasPendingApplicationOperation, appCleaner.begin(.reviewing) else { return }
         let inventory = installedApps
         cleanerTask = Task { [weak self] in
             guard let self else { return }

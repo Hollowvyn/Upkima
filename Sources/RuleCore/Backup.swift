@@ -7,9 +7,9 @@ public struct Backup: Codable, Sendable {
     public static let maximumBytes = 8 * 1024 * 1024
 
     public init(_ configuration: Configuration) {
-        self.configuration = configuration
+        self.configuration = configuration.rulesExportConfiguration()
         // An old client must not silently drop a retention limit or protection.
-        if !configuration.protectedDirectoryPaths.isEmpty {
+        if !self.configuration.protectedDirectoryPaths.isEmpty {
             version = 3
         } else {
             version = configuration.folders.contains { folder in
@@ -32,6 +32,7 @@ public struct Backup: Codable, Sendable {
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
         guard [1, 2, 3].contains(archive.version),
+              archive.configuration.applicationBackupLocations == nil,
               archive.configuration.protectedDirectoryPaths.isEmpty || archive.version == 3,
               archive.configuration.protectedDirectoryPaths.allSatisfy(Engine.validDirectoryPath) else { throw Invalid.format }
         let folders = archive.configuration.folders

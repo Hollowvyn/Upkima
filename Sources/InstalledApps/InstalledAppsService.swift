@@ -292,6 +292,92 @@ package actor InstalledAppsService {
         }
     }
 
+    /// Restoration is a new explicit effect at the original vacant address.
+    /// A saved archive grants no discovery access or authority to create a
+    /// different parent, follow a redirect, or overwrite an installed bundle.
+    package func authorizedArchiveRestoreParent(originalURL: URL, location: ApplicationLocation,
+                                                originalParent: ApplicationFileIdentity,
+                                                expectedRestoredIdentity: ApplicationFileIdentity? = nil) -> ApplicationDataIdentity? {
+        guard originalURL.pathExtension.lowercased() == "app", originalURL.isFileURL,
+              canonicalMetadataURL(originalURL)?.path == originalURL.path else { return nil }
+        switch ApplicationDataIdentity.probe(originalURL) {
+        case .missing: guard expectedRestoredIdentity == nil else { return nil }
+        case .found(let current): guard current.isDirectory, current.file == expectedRestoredIdentity else { return nil }
+        case .unsafe: return nil
+        }
+        let parent = originalURL.deletingLastPathComponent()
+        let kind = ApplicationPathProtection.kind(of: parent.path)
+        guard kind == nil || (location == .additional && kind == .applicationBackup),
+              !parent.pathComponents.contains(where: { component in
+                  let protected = ApplicationPathProtection.kind(of: component)
+                  return protected == .applicationBundle || protected == .applicationComponent
+              }) else { return nil }
+        guard let stamp = ApplicationDataIdentity.read(at: parent), stamp.isDirectory, stamp.file == originalParent,
+              access(parent.path, W_OK | X_OK) == 0 else { return nil }
+        if location == .approvedDrop {
+            guard stamp.owner == geteuid(), let drop = approvedDrops[originalURL.path],
+                  drop.parentIdentity == stamp.file,
+                  ApplicationPathProtection.kind(of: parent.path) == nil,
+                  ApplicationPathProtection.repositoryReason(in: parent.path) == nil else { return nil }
+            return stamp
+        }
+        guard location == .applicationRoot || location == .additional else { return nil }
+        if location == .additional && stamp.owner != geteuid() { return nil }
+        guard ApplicationPathProtection.repositoryReason(in: parent.path) == nil,
+              (roots + additionalRoots).contains(where: { root in
+                  guard root.location == location, let canonical = canonicalMetadataURL(root.url),
+                        originalURL.path.hasPrefix(canonical.path + "/"),
+                        let current = ApplicationDataIdentity.read(at: canonical), current.isDirectory else { return false }
+                  return root.approval.map { $0.identity.matchesDirectoryLocation(current) } ?? true
+              }) else { return nil }
+        return stamp
+    }
+
+    /// Targeted live ownership evidence for an original installation address.
+    /// An absent app can still have a package receipt or a Caskroom claim.
+    package func archiveRestoreOwnership(originalURL: URL, executableName: String, bundleID: String? = nil) async throws -> ComponentReceiptStatus {
+        guard originalURL.pathExtension.lowercased() == "app", ApplicationBundleMetadata.safeComponent(executableName),
+              canonicalMetadataURL(originalURL)?.path == originalURL.path,
+              let parent = ApplicationDataIdentity.read(at: originalURL.deletingLastPathComponent()), parent.isDirectory else { return .unavailable }
+        let original: ApplicationDataIdentity?
+        switch ApplicationDataIdentity.probe(originalURL) {
+        case .found(let current): guard current.isDirectory else { return .unavailable }; original = current
+        case .missing: original = nil
+        case .unsafe: return .unavailable
+        }
+        let first = try await freshSnapshot()
+        guard !first.incomplete else { return .unavailable }
+        if archiveHasManagedClaim(originalURL, bundleID: bundleID, in: first) { return .claimed }
+        let addresses = [originalURL, originalURL.appendingPathComponent("Contents/Info.plist"),
+                         originalURL.appendingPathComponent("Contents/MacOS/" + executableName)]
+        let status: ComponentReceiptStatus
+        do { status = try await componentReceiptCheck(addresses) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return .unavailable }
+        try Task.checkCancellation()
+        guard status == .unclaimed else { return status }
+        let latest = try await freshSnapshot()
+        guard !latest.incomplete, let freshParent = ApplicationDataIdentity.read(at: originalURL.deletingLastPathComponent()),
+              parent.matchesDirectoryLocation(freshParent) else { return .unavailable }
+        switch ApplicationDataIdentity.probe(originalURL) {
+        case .found(let current): guard current == original else { return .unavailable }
+        case .missing: guard original == nil else { return .unavailable }
+        case .unsafe: return .unavailable
+        }
+        return archiveHasManagedClaim(originalURL, bundleID: bundleID, in: latest) ? .claimed : .unclaimed
+    }
+
+    private func archiveHasManagedClaim(_ url: URL, bundleID: String?, in snapshot: InstalledAppsSnapshot) -> Bool {
+        if !(snapshot.caskLinks[url.lastPathComponent] ?? []).isEmpty ||
+            snapshot.caskLinks.values.contains(where: { $0.contains(where: { $0.path == url.path }) }) { return true }
+        if let copy = snapshot.applications.first(where: { $0.url.path == url.path }) {
+            if let bundleID, copy.bundleID != bundleID { return true }
+            return copy.fromStore || copy.hasUpdater || !copy.homebrewLinks.isEmpty || copy.source == .conflicting ||
+                copy.source == .homebrew || copy.source == .appStore || copy.source == .vendorUpdater
+        }
+        return false
+    }
+
     package func duplicateGroups() async throws -> DuplicateReviewSnapshot {
         let snapshot = try await freshSnapshot()
         let scanGeneration = generation

@@ -228,6 +228,9 @@ package struct ApplicationManagementRecord: Codable, Equatable, Sendable {
     package fileprivate(set) var pending: ApplicationCleanupActivity?
     package fileprivate(set) var history: [ApplicationCleanupActivity] = []
     package fileprivate(set) var preferences = ApplicationCleanerPreferences()
+    package fileprivate(set) var backups: ApplicationBackupCatalog?
+
+    package var hasPendingOperation: Bool { pending != nil || backups?.pending != nil }
 
     package init() {}
 }
@@ -268,11 +271,29 @@ package actor ApplicationCleanupJournal {
 
     package func record() throws -> ApplicationManagementRecord { try load().record }
 
+    func backupCatalog() throws -> ApplicationBackupCatalog {
+        try load().record.backups ?? ApplicationBackupCatalog()
+    }
+
+    /// Merge one exact archive transition into the current encrypted record.
+    /// Concurrent presentation/preference changes are not overwritten.
+    func saveBackupCatalog(_ next: ApplicationBackupCatalog, replacing expected: ApplicationBackupCatalog) throws {
+        try change { record in
+            guard (record.backups ?? ApplicationBackupCatalog()) == expected else {
+                throw ApplicationBackupError.changed
+            }
+            guard next.pending == nil || record.pending == nil else { throw ApplicationBackupError.busy }
+            guard next.isValid else { throw ApplicationBackupError.invalidRecord }
+            record.backups = next
+            record.version = 2
+        }
+    }
+
     package func updatePreferences(_ preferences: ApplicationCleanerPreferences) throws {
         try change { record in
             // Presentation preferences may change while a batch is active;
             // changes to its authorization and discovery policy must wait.
-            if record.pending != nil {
+            if record.hasPendingOperation {
                 var available = record.preferences
                 available.startupMode = preferences.startupMode
                 available.showProtectedApps = preferences.showProtectedApps
@@ -348,7 +369,7 @@ package actor ApplicationCleanupJournal {
             }) { throw ApplicationCleanupJournalError.invalidSelection }
         }
         return try change { record in
-            guard record.pending == nil else { throw ApplicationCleanupJournalError.needsReview }
+            guard !record.hasPendingOperation else { throw ApplicationCleanupJournalError.needsReview }
             let batch = ApplicationCleanupActivity(target: target, kind: kind, candidates: candidates)
             record.pending = batch
             return batch.id
@@ -519,7 +540,7 @@ package actor ApplicationCleanupJournal {
                          validate: @escaping @Sendable () async throws -> Void = {}) async throws -> ApplicationCleanupActivity {
         guard !awaitingEffect else { throw ApplicationCleanupJournalError.busy }
         let batch = try change { record in
-            guard record.pending == nil else { throw ApplicationCleanupJournalError.needsReview }
+            guard !record.hasPendingOperation else { throw ApplicationCleanupJournalError.needsReview }
             guard let original = record.history.first(where: { $0.id == activityID }),
                   let item = original.items.first(where: { $0.id == candidateID }), item.canRestore,
                   let receipt = item.receipt else { throw ApplicationCleanupJournalError.changed }
@@ -703,7 +724,10 @@ package actor ApplicationCleanupJournal {
         let record: ApplicationManagementRecord
         do { record = try JSONDecoder().decode(ApplicationManagementRecord.self, from: data) }
         catch { throw ApplicationCleanupJournalError.invalidRecord }
-        guard record.version == 1, record.history.count <= Self.historyLimit,
+        guard (record.version == 1 && record.backups == nil || record.version == 2 && record.backups != nil),
+              record.backups?.isValid ?? true,
+              record.pending == nil || record.backups?.pending == nil,
+              record.history.count <= Self.historyLimit,
               record.history.allSatisfy(Self.validArchivedActivity),
               record.pending?.finishedAt == nil,
               record.pending?.acknowledgedUnresolved != true,

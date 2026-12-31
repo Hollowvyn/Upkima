@@ -208,6 +208,18 @@ Open **App Cleaner → Duplicates** to compare exact application copies. Groups 
 
 For a verified eligible duplicate, choose **Review Removal…**, explicitly select the exact installed copy to retain, then independently select the removal target and confirm. Recommendations use running state and verified installation evidence. Associated support files and preferences stay protected. The selected eligible duplicate bundle moves to Trash, with the retained copy rechecked before the move and the result recorded in Cleaner Activity.
 
+### Application backups
+
+Select an exact application in **App Cleaner → Applications** and choose **Create Backup…** (⌘B). A significant verified update also offers **Create Backup Before Update…** in App Updates. Quit the selected application and its helpers before archiving. The review shows the precise source and archive location. Upkima keeps the original application in place and creates a ZIP archive plus manifest only after verifying the bundle contents and metadata, including file permissions, symbolic links, extended attributes, resource forks and supported ACLs. Unsupported links, special files, privileged mode bits, or metadata that fails round-trip verification block a successful archive. macOS supplies system-managed provenance for restored files.
+
+Open **App Cleaner → Backups** to see the original path, version and build, installation source, date, recorded archive size, integrity digest and last verification result. The default location is `~/Library/Backups/Upkima/Applications`. Use **Location…** to choose a dedicated custom archive folder. A location change applies to future backups, and both current and former archive roots remain protected from ordinary folder rules and cleanup. Upkima leaves existing archive files at their recorded locations.
+
+**Verify** checks the exact archive and its extracted bundle against the saved integrity information. **Preview Restore…** checks the original path, ownership, current permissions and other application state. In-app restoration is limited to verified, eligible user-controlled copies and explicitly approved historical copies at vacant, authorized original paths. Managed or ambiguous installations receive guidance to use their supported installer or recovery process. Restoration retains the archive and never replaces an existing destination.
+
+Retention defaults to three verified archives per original installation. Change the preference in Backups to mark older archives for individual review. **Remove…** presents a separate confirmation before moving the exact archive and manifest to Trash. Storage totals reflect recorded archive sizes. If an archive or its volume is unavailable, review the location and verify again before relying on it.
+
+For a loose historical `.app` discovered in an approved backup folder, choose **Archive Copy…** in Duplicates. Once the archive is verified, eligible historical bundles offer **Review Loose Copy Removal…**. The separate review rechecks the complete original bundle, archive, ownership and running state before moving the loose copy to Trash. Application support data and preferences stay in place. Backup and recovery operations appear in Cleaner Activity; interrupted operations can require explicit review of preserved staging paths.
+
 ## App Updates
 
 Open **App Updates** above Settings or from the menu bar. **All Apps** lists the apps in Applications and your personal Applications folder. **Updates** shows verified offers and any action needed. Use the available shortcut to check apps managed by the App Store or a vendor.

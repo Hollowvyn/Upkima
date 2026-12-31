@@ -21,7 +21,7 @@ struct ComponentsView: View {
                 Spacer()
                 Button("Choose Locations…") { choosingLocations = true }
                     .keyboardShortcut("l", modifiers: .command).help("Choose approved component locations (⌘L)")
-                    .disabled(model.isBusy || model.pending != nil || model.componentDirectories.isEmpty)
+                    .disabled(model.isBusy || model.hasPendingApplicationOperation || model.componentDirectories.isEmpty)
             }
             if let warning = model.componentWarning {
                 Banner(notice: Notice(text: warning, error: true))

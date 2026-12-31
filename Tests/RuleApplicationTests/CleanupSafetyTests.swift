@@ -130,6 +130,41 @@ import Testing
         #expect(try repository.records.read().intent == nil)
     }
 
+    @Test @MainActor func registeredArchiveRootBlocksStaleFolderPlansUndoAndProtectionRetirement() async throws {
+        let fixture = try Fixture()
+        let store = try Store(directory: fixture.root.appending(component: "ArchiveProtectionStore"), testing: true)
+        let repository = FolderRepository(store)
+        var config = Configuration()
+        config.folders = [fixture.folder]
+        try repository.commit(config, replacing: Configuration())
+        let coordinator = FileCoordinator(repository: repository, files: LiveFileOperations(userProtectedDirectories: {
+            try repository.load().effectiveProtectedDirectoryPaths
+        }))
+        let plan = try fixture.plan()
+        let entry = Activity(folderID: fixture.folder.id, ruleName: plan.ruleName, source: fixture.file, destination: plan.displayDestination)
+        try coordinator.stage(entry, source: plan.original, expected: fixture.folder)
+        var protected = config
+        protected.setApplicationBackupLocation(ApplicationBackupLocation(path: fixture.inbox.path, approvalToken: "fixture"))
+        #expect(throws: StorageError.self) { try repository.commit(protected, replacing: config) }
+        _ = try coordinator.reconcile()
+
+        // Complete an old receipt before selecting that directory for archive
+        // storage, then ensure both new moves and Undo respect current policy.
+        let moved = try await coordinator.move(plan, in: fixture.folder, batchID: UUID(), automatic: false)
+        #expect(moved.canUndo)
+        try repository.commit(protected, replacing: config)
+        var relocated = protected
+        relocated.setApplicationBackupLocation(nil)
+        try repository.commit(relocated, replacing: protected)
+        #expect(throws: StorageError.self) { try repository.commit(config, replacing: relocated) }
+        let undone = try await coordinator.undo(moved.id, in: fixture.folder)
+        #expect(undone.undoError?.contains("Protected by your settings") == true)
+        #expect(try Data(contentsOf: plan.destination) == fixture.bytes)
+        #expect(!fixture.manager.fileExists(atPath: fixture.source.path))
+        let preview = try Engine.review(fixture.folder, userProtectedDirectories: repository.load().effectiveProtectedDirectoryPaths)
+        #expect(preview.plans.isEmpty)
+    }
+
     // Opt in only. Use a single unique, disposable file and return it with
     // the normal undo path. Never list, purge or retry anything in Trash.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TEST_SYSTEM_TRASH"] == "1"))
