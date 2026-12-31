@@ -66,6 +66,7 @@ package struct WatchQueue: Codable, Sendable, Equatable {
 package struct WorkLedger: Codable, Sendable, Equatable {
     package var queues: [UUID: WatchQueue] = [:]
     var revisions: [UUID: UInt64] = [:]
+    var archives: [UUID: ArchiveMember]?
 }
 
 struct WatchCapacityExceeded: LocalizedError {
@@ -145,6 +146,7 @@ package struct FolderRepository: Sendable {
                 guard new != old else { continue }
                 guard old.id != pending else { throw StorageError("Wait for this folder’s current operation to finish.") }
                 let sameRoot = new?.hasSameSelection(as: old) == true
+                if !sameRoot { ledger.archives = ledger.archives?.filter { $0.value.folderID != old.id } }
                 state.checkpoints.removeAll { $0.folderID == old.id }
                 state.exclusions.removeAll {
                     $0.folderID == old.id && (!sameRoot || (!$0.restored && new?.rules != old.rules))
@@ -235,6 +237,7 @@ package struct FolderRepository: Sendable {
     /// These entries suppress replay of a manual batch tail even in a folder
     /// configured to process existing files. They cannot authorize an effect.
     package func protectManualBatch(_ plans: [Plan], in folder: WatchedFolder) throws {
+        let plans = plans.filter { $0.archiveSource == nil }
         guard folder.watching, !plans.isEmpty else { return }
         try records.transaction { state in
             guard state.configuration.folders.contains(folder),

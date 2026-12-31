@@ -6,6 +6,7 @@ import InstalledApps
 import LocalStore
 import RuleApplication
 import MacAppUpdates
+import RuleApplication
 import UserNotifications
 
 /// Reads the currently committed protection list without capturing an incompletely
@@ -102,8 +103,11 @@ enum AppUpdateServices {
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-            ) { [weak runtime] _ in
-                Task { @MainActor in runtime?.send(.checkIfDue) }
+            ) { [weak runtime, weak session] _ in
+                Task { @MainActor in
+                    runtime?.send(.checkIfDue)
+                    session?.runtime?.reviewArchivesAfterWake()
+                }
             }
         }
     }

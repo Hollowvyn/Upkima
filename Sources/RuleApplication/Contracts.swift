@@ -50,4 +50,13 @@ package protocol FileEffects: Sendable {
     func exclusion(_ folder: WatchedFolder, name: String, restored: Bool) throws -> WatchExclusion?
     func isCurrent(_ exclusion: WatchExclusion, in folder: WatchedFolder) throws -> Bool
     func preview(_ folder: WatchedFolder, only names: Set<String>) throws -> [Plan]
+    func archivePreview(_ folder: WatchedFolder, members: [ArchiveMember], now: Date) throws -> PreviewReport
+    func archiveSourceMatches(_ member: ArchiveMember, in folder: WatchedFolder) -> Bool
+}
+
+extension FileEffects {
+    package func archivePreview(_ folder: WatchedFolder, members: [ArchiveMember], now: Date) throws -> PreviewReport {
+        PreviewReport(plans: [], unmatched: [])
+    }
+    package func archiveSourceMatches(_ member: ArchiveMember, in folder: WatchedFolder) -> Bool { false }
 }

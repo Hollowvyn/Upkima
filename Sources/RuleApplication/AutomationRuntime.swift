@@ -88,6 +88,9 @@ package final class AutomationRuntime {
     @ObservationIgnored private var ready: [UUID: Set<String>] = [:]
     @ObservationIgnored private var order: [UUID] = []
     @ObservationIgnored private var consumer: Task<Void, Never>?
+    @ObservationIgnored private var archiveFolders: Set<UUID> = []
+    @ObservationIgnored private var archiveDue: Set<UUID> = []
+    @ObservationIgnored private var archiveAlarm: Task<Void, Never>?
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var finishing = false
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -140,6 +143,7 @@ package final class AutomationRuntime {
             }
             active.insert(id)
             issues[id] = nil
+            if !activating { updateArchiveSchedule(folder) }
         } catch {
             watcher.stop(id)
             throw error
@@ -152,18 +156,69 @@ package final class AutomationRuntime {
         ready[id] = nil
         order.removeAll { $0 == id }
         issues[id] = nil
+        archiveFolders.remove(id)
+        archiveDue.remove(id)
+        scheduleArchiveAlarm()
     }
 
     package func shutdown() {
         stopped = true
         pendingIssue = nil
         consumer?.cancel()
+        archiveAlarm?.cancel()
+        archiveAlarm = nil
         for id in active { stop(id) }
     }
 
     package func didSave(_ folder: WatchedFolder) {
         if !folder.watching { stop(folder.id) }
-        else { watcher.updateRules(folder) }
+        else {
+            watcher.updateRules(folder)
+            updateArchiveSchedule(folder)
+        }
+    }
+
+    package func didActivate(_ folder: WatchedFolder) {
+        updateArchiveSchedule(folder)
+    }
+
+    private func updateArchiveSchedule(_ folder: WatchedFolder) {
+        guard active.contains(folder.id) else { return }
+        if folder.archiveRetentionDays != nil {
+            archiveFolders.insert(folder.id)
+            archiveDue.insert(folder.id)
+        } else {
+            archiveFolders.remove(folder.id)
+            archiveDue.remove(folder.id)
+        }
+        scheduleArchiveAlarm()
+        schedule()
+    }
+
+    /// One clock for all enabled archive policies. Continuous time advances
+    /// across sleep, and a fresh watch always reviews after restart.
+    private func scheduleArchiveAlarm() {
+        guard !stopped, !archiveFolders.isEmpty else {
+            archiveAlarm?.cancel()
+            archiveAlarm = nil
+            return
+        }
+        guard archiveAlarm == nil else { return }
+        archiveAlarm = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(86_400), tolerance: .seconds(60), clock: .continuous) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.archiveAlarm = nil
+            self.archiveDue.formUnion(self.archiveFolders)
+            self.schedule()
+            self.scheduleArchiveAlarm()
+        }
+    }
+
+    package func reviewArchivesAfterWake() {
+        guard !stopped, !archiveFolders.isEmpty else { return }
+        archiveDue.formUnion(archiveFolders)
+        schedule()
     }
 
     package func prepareForQuit() throws {
@@ -225,13 +280,19 @@ package final class AutomationRuntime {
 
     private func schedule() {
         guard !stopped, !finishing, manual == nil, consumer == nil,
-              order.contains(where: { holds[$0] == nil }) else { return }
+              order.contains(where: { holds[$0] == nil }) || archiveDue.contains(where: { holds[$0] == nil }) else { return }
         consumer = Task { [weak self] in await self?.drain() }
     }
 
     private func drain() async {
         defer { consumer = nil }
-        while !stopped, !finishing, manual == nil, let index = order.firstIndex(where: { holds[$0] == nil }) {
+        while !stopped, !finishing, manual == nil {
+            if let id = archiveDue.first(where: { holds[$0] == nil }) {
+                archiveDue.remove(id)
+                await drainArchive(id)
+                continue
+            }
+            guard let index = order.firstIndex(where: { holds[$0] == nil }) else { break }
             let id = order.remove(at: index)
             guard let names = ready.removeValue(forKey: id), active.contains(id) else { continue }
             do {
@@ -306,12 +367,39 @@ package final class AutomationRuntime {
         for continuation in waiting { continuation.resume() }
     }
 
+    private func drainArchive(_ id: UUID) async {
+        guard archiveFolders.contains(id), active.contains(id) else { return }
+        do {
+            guard let folder = try repository.load().folders.first(where: { $0.id == id && $0.watching }),
+                  folder.archiveRetentionDays != nil else { return }
+            let revision = try repository.revision(id)
+            let plans = try await coordinator.archivePlans(folder)
+            let batchID = UUID()
+            var results: [Activity] = []
+            for plan in plans {
+                guard !stopped, active.contains(id), archiveFolders.contains(id) else { break }
+                guard !finishing, manual == nil, holds[id] == nil, try repository.revision(id) == revision else {
+                    archiveDue.insert(id)
+                    break
+                }
+                do {
+                    let result = try await performFileOperation(in: id) {
+                        try await coordinator.move(plan, in: folder, batchID: batchID, automatic: true)
+                    }
+                    results.append(result)
+                } catch is RuleError { continue }
+            }
+            if !stopped, !results.isEmpty { report(.changed(id, results)) }
+        } catch { failStore(error) }
+    }
+
     private func failStore(_ error: Error) {
         shutdown()
         report(.recovery(error.localizedDescription))
     }
 
     private func notifyWatcher(_ result: Activity) {
+        guard result.archiveMemberID == nil else { return }
         if result.error == nil { watcher.didMove(folderID: result.folderID, names: [result.source]) }
         else { watcher.didFail(folderID: result.folderID, names: [result.source]) }
     }
@@ -359,7 +447,7 @@ package final class AutomationRuntime {
                 results.append(skipped)
                 continue
             }
-            if result.undoneAt != nil { watcher.didRestore(folderID: folder.id, names: [result.source]) }
+            if result.undoneAt != nil, result.archiveMemberID == nil { watcher.didRestore(folderID: folder.id, names: [result.source]) }
             results.append(result)
         }
         return results
@@ -369,5 +457,9 @@ package final class AutomationRuntime {
 extension FileCoordinator {
     func plans(_ folder: WatchedFolder, names: Set<String>) async throws -> [Plan] {
         try files.preview(folder, only: names)
+    }
+
+    func archivePlans(_ folder: WatchedFolder) async throws -> [Plan] {
+        try archivePreview(in: folder).plans
     }
 }

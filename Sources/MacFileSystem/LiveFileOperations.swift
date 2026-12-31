@@ -1,3 +1,4 @@
+import Foundation
 import RuleApplication
 import RuleCore
 
@@ -30,6 +31,12 @@ package struct LiveFileOperations: FileEffects {
     }
     package func preview(_ folder: WatchedFolder, only names: Set<String>) throws -> [Plan] {
         try Engine.preview(folder, only: names, userProtectedDirectories: userProtectedDirectories())
+    }
+    package func archivePreview(_ folder: WatchedFolder, members: [ArchiveMember], now: Date) throws -> PreviewReport {
+        try Engine.reviewArchive(folder, members: members, now: now, userProtectedDirectories: userProtectedDirectories())
+    }
+    package func archiveSourceMatches(_ member: ArchiveMember, in folder: WatchedFolder) -> Bool {
+        Engine.archiveSourceMatches(member, folder: folder)
     }
 }
 

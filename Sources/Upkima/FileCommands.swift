@@ -18,7 +18,7 @@ extension AppSession {
         Task {
             defer { completed() }
             do {
-                let result = await PreviewSelection.prepare(try await readPreview(folder, protectedDirectories: protected))
+                let result = await PreviewSelection.prepare(try await readPreview(folder, protectedDirectories: protected, repository: repository))
                 guard request == router.version, self.folder == folder,
                       config.effectiveProtectedDirectoryPaths == protected else { return }
                 review = result
@@ -32,7 +32,7 @@ extension AppSession {
         guard batch.first?.folderID == folder.id else { return }
         let count = batch.lazy.filter(\.trash).count
         if count > 0 {
-            let message = "This selection contains \(count) file\(count == 1 ? "" : "s") for macOS Trash and \(batch.count - count) for other folders."
+            let message = "This selection contains \(count) file\(count == 1 ? "" : "s") for macOS Trash and \(batch.count - count) for other file actions."
             guard approveTrash("Move selected files?", message, "Move Selected Files") else { return }
         }
         work = "Moving \(batch.count) file\(batch.count == 1 ? "" : "s")…"
@@ -63,8 +63,12 @@ extension AppSession {
         }
     }
 
-    private nonisolated func readPreview(_ folder: WatchedFolder, protectedDirectories: [String]) async throws -> PreviewReport {
-        try Engine.review(folder, userProtectedDirectories: protectedDirectories)
+    private nonisolated func readPreview(_ folder: WatchedFolder, protectedDirectories: [String], repository: FolderRepository?) async throws -> PreviewReport {
+        let direct = try Engine.review(folder, userProtectedDirectories: protectedDirectories)
+        guard let repository, folder.archiveRetentionDays != nil else { return direct }
+        let coordinator = FileCoordinator(repository: repository, files: LiveFileOperations(userProtectedDirectories: { protectedDirectories }))
+        let archive = try coordinator.archivePreview(in: folder)
+        return direct.mergingArchive(archive)
     }
 
     func undoLast() {

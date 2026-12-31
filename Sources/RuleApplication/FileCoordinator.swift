@@ -54,6 +54,13 @@ package struct FileCoordinator: Sendable {
         return current
     }
 
+    package func archivePreview(in folder: WatchedFolder, now: Date = Date()) throws -> PreviewReport {
+        guard folder.archiveRetentionDays != nil else { return PreviewReport(plans: [], unmatched: []) }
+        let state = try repository.records.read()
+        let tracked = (state.work?.archives ?? [:]).values.filter { $0.folderID == folder.id }
+        return try files.archivePreview(folder, members: Array(tracked), now: now)
+    }
+
     func stage(_ entry: Activity, source: Snapshot? = nil, reversing: Bool = false,
                expected: WatchedFolder? = nil, candidate: UUID? = nil) throws {
         try repository.records.transaction { state in
@@ -63,6 +70,16 @@ package struct FileCoordinator: Sendable {
             }
             if reversing {
                 guard state.history.contains(entry), entry.canUndo else { throw StorageError("Undo is no longer available.") }
+            }
+            if !reversing, let memberID = entry.archiveMemberID {
+                guard candidate == nil, let expected, let days = expected.archiveRetentionDays,
+                      let member = state.work?.archives?[memberID], member.folderID == expected.id,
+                      member.relativePath == entry.source, member.transfer.result == source,
+                      member.isDue(days: days, now: Date()), (entry.automatic != true || expected.watching),
+                      expected.rules.contains(where: { $0.enabled && $0.id == member.ruleID && $0.datedArchive == true
+                          && $0.destination == member.transfer.datedArchiveBase }) else {
+                    throw RuleError("The archive review is no longer authorized. Preview again.")
+                }
             }
             if let candidate {
                 let queue = state.work?.queues[entry.folderID]
@@ -90,8 +107,8 @@ package struct FileCoordinator: Sendable {
     /// Do the live inspection outside the writer. The final transaction either
     /// publishes every consequence of the effect or leaves its intent intact.
     private func finish(_ entry: Activity, folder: WatchedFolder, reversing: Bool,
-                        pause: Bool = false, retryAutomatic: Bool = false) throws {
-        let protect = !pause && !retryAutomatic && (reversing ? entry.undoneAt != nil : entry.error != nil)
+                        pause: Bool = false, retryAutomatic: Bool = false, archiveCompletedAt: Date? = nil) throws {
+        let protect = entry.archiveMemberID == nil && !pause && !retryAutomatic && (reversing ? entry.undoneAt != nil : entry.error != nil)
         let exclusion = protect ? try? files.exclusion(folder, name: entry.source, restored: reversing) : nil
         if protect && reversing && exclusion == nil {
             throw StorageError("Cannot verify the restored file. Reopen Upkima to reconcile it.")
@@ -126,15 +143,26 @@ package struct FileCoordinator: Sendable {
                     throw StorageError("The original activity is no longer available.")
                 }
                 state.history[index] = entry
+                if entry.undoneAt != nil, entry.archiveRuleID != nil { work.archives?[entry.id] = nil }
             } else if !retryAutomatic {
                 state.history.insert(entry, at: 0)
                 if state.history.count > 500 { state.history.removeLast(state.history.count - 500) }
+                if entry.error == nil {
+                    if let memberID = entry.archiveMemberID { work.archives?[memberID] = nil }
+                    if let ruleID = entry.archiveRuleID, let receipt = entry.receipt,
+                       receipt.datedArchiveBase != nil, receipt.result != nil {
+                        let member = ArchiveMember(id: entry.id, folderID: id, ruleID: ruleID,
+                                                   archivedAt: archiveCompletedAt ?? Date(), transfer: receipt)
+                        work.archives = work.archives ?? [:]
+                        work.archives?[entry.id] = member
+                    }
+                }
             }
             if let candidate = prior.candidate, !retryAutomatic,
                work.queues[id]?[entry.source]?.id == candidate {
                 work.queues[id]?[entry.source] = nil
             }
-            if prior.candidate != nil || pause { state.work = work }
+            if prior.candidate != nil || pause || entry.archiveMemberID != nil || entry.archiveRuleID != nil { state.work = work }
             state.intent = nil
         }
     }
@@ -147,7 +175,10 @@ package struct FileCoordinator: Sendable {
         var entry = intent.entry
         let folder = try intent.recoveryFolder(in: state)
         if let original = intent.stagingSource {
-            let unchanged = files.matches(original, entry.source, in: folder)
+            let unchanged: Bool
+            if let memberID = entry.archiveMemberID, let member = state.work?.archives?[memberID] {
+                unchanged = files.archiveSourceMatches(member, in: folder)
+            } else { unchanged = files.matches(original, entry.source, in: folder) }
             entry.error = unchanged ? "Stopped before moving. An empty folder may remain."
                                     : "The source changed during preparation. Review both locations."
             try finish(entry, folder: folder, reversing: false, pause: !unchanged,
@@ -177,7 +208,8 @@ package struct FileCoordinator: Sendable {
             entry.error = "Review both locations in Finder. \(error.localizedDescription)"
             entry.receipt = nil
         }
-        try finish(entry, folder: folder, reversing: intent.reversing, pause: pause, retryAutomatic: retry)
+        try finish(entry, folder: folder, reversing: intent.reversing, pause: pause, retryAutomatic: retry,
+                   archiveCompletedAt: recoveredArchiveTime(entry))
         return entry
     }
 
@@ -186,11 +218,13 @@ package struct FileCoordinator: Sendable {
     package func move(_ plan: Plan, in folder: WatchedFolder, batchID: UUID,
                       automatic: Bool, candidate: UUID? = nil) async throws -> Activity {
         guard plan.folderID == folder.id else { throw StorageError("Select the matching folder.") }
-        var entry = Activity(folderID: folder.id, ruleName: plan.ruleName, source: plan.source.lastPathComponent,
+        var entry = Activity(folderID: folder.id, ruleName: plan.ruleName, source: plan.displaySource,
                              destination: plan.displayDestination)
         entry.batchID = batchID
         entry.automatic = automatic
         entry.trashed = plan.trash ? true : nil
+        entry.archiveRuleID = plan.datedArchiveBase == nil ? nil : plan.ruleID
+        entry.archiveMemberID = plan.archiveSource?.id
         try stage(entry, source: plan.original, expected: folder, candidate: candidate)
         let prepared: MoveReceipt
         do {
@@ -208,8 +242,19 @@ package struct FileCoordinator: Sendable {
             entry.error = error.localizedDescription
             entry.receipt = nil
         }
-        try finish(entry, folder: folder, reversing: false)
+        try finish(entry, folder: folder, reversing: false, archiveCompletedAt: Date())
         return entry
+    }
+
+    /// A recovered move may predate a restart by days. An advanced ctime at
+    /// the verified endpoint is filesystem evidence of the rename or a later
+    /// change. If it is unavailable, start the interval at recovery instead.
+    private func recoveredArchiveTime(_ entry: Activity) -> Date? {
+        guard let receipt = entry.receipt, receipt.datedArchiveBase != nil,
+              let result = receipt.result, result.changed > receipt.original.changed else { return nil }
+        let changed = Date(timeIntervalSince1970: Double(result.changed.seconds) + Double(result.changed.nanoseconds) / 1_000_000_000)
+        guard changed >= entry.date, changed <= Date() else { return nil }
+        return changed
     }
 
     package func undo(_ id: UUID, in folder: WatchedFolder) async throws -> Activity {
