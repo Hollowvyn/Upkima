@@ -20,6 +20,7 @@ struct StoreFiles {
     }
 
     static let markerVersion = 4
+    let rootIdentity: FileIdentity
     let legacy: URL
     let generations: URL
     let lock: URL
@@ -34,6 +35,11 @@ struct StoreFiles {
         }
         defer { free(path) }
         let root = URL(fileURLWithFileSystemRepresentation: path, isDirectory: true, relativeTo: nil)
+        var info = stat()
+        guard lstat(root.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else {
+            throw StorageError("The storage folder changed. Check permissions and retry.")
+        }
+        rootIdentity = FileIdentity(device: info.st_dev, inode: info.st_ino)
         legacy = root.appendingPathComponent(filename)
         generations = root.appendingPathComponent("\(filename).stores", isDirectory: true)
         lock = root.appendingPathComponent("\(filename).owner")
@@ -160,18 +166,62 @@ struct StoreFiles {
 }
 
 final class StoreOwnership {
-    private let descriptor: Int32
+    private var descriptor: Int32?
+    private let url: URL
+    let identity: StoreFiles.FileIdentity
 
     init(_ url: URL) throws {
         let fd = open(url.path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR | O_NONBLOCK, 0o600)
         guard fd >= 0 else { throw StorageError("Couldn’t reserve the Upkima store.") }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
             close(fd)
-            throw StorageError("Upkima data is open in another process. Quit the other copy and try again.")
+            throw StorageError("The Upkima store reservation file is unavailable.")
+        }
+        let result = Self.flockRetryingInterrupts(fd, LOCK_EX | LOCK_NB)
+        guard result == 0 else {
+            let failure = errno
+            close(fd)
+            if failure == EWOULDBLOCK || failure == EAGAIN {
+                throw StorageError("Upkima data is open in another process. Quit the other copy and try again.")
+            }
+            throw StorageError("Couldn’t reserve the Upkima store (\(NSError(domain: NSPOSIXErrorDomain, code: Int(failure)).localizedDescription)).")
         }
         descriptor = fd
+        self.url = url
+        identity = StoreFiles.FileIdentity(device: info.st_dev, inode: info.st_ino)
+        do { try verifyCurrentLocation() }
+        catch {
+            release()
+            throw error
+        }
     }
 
-    deinit { close(descriptor) }
+    func verifyCurrentLocation() throws {
+        guard let descriptor, try StoreFiles.fileIdentity(url) == identity else {
+            throw StorageError("The Upkima store reservation file was removed or replaced. Quit and restore the saved data before continuing.")
+        }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              StoreFiles.FileIdentity(device: info.st_dev, inode: info.st_ino) == identity else {
+            throw StorageError("The Upkima store reservation could not be verified.")
+        }
+    }
+
+    /// Unlock explicitly, then close once. In particular, a delayed ARC
+    /// release or an interrupted close cannot retain the file lock.
+    func release() {
+        guard let fd = descriptor else { return }
+        descriptor = nil
+        _ = Self.flockRetryingInterrupts(fd, LOCK_UN)
+        close(fd)
+    }
+
+    deinit { release() }
+
+    private static func flockRetryingInterrupts(_ fd: Int32, _ operation: Int32) -> Int32 {
+        var result: Int32
+        repeat { result = flock(fd, operation) } while result == -1 && errno == EINTR
+        return result
+    }
 }

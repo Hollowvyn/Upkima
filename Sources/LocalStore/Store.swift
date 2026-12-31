@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import RuleApplication
 
-/// The private queue owns the SwiftData contexts and the weak owner registry. Only snapshots cross it.
+/// The private queue owns the SwiftData contexts, owner lifetimes and file locks. Only snapshots cross it.
 package final class Store: RecordStore {
     private static let queueIdentity = QueueIdentity()
     private static let queue: DispatchQueue = {
@@ -12,12 +12,16 @@ package final class Store: RecordStore {
     }()
     private static let owners = Owners()
     private static let session = UUID()
-    private let handle: OwnerHandle
+    private let key: String
 
     private var owner: Owner {
         dispatchPrecondition(condition: .onQueue(Self.queue))
-        // A live Store owns one handle. Its value is released only in deinit.
-        return handle.owner!
+        // A live Store holds one reference count for this canonical key.
+        // The owner itself never leaves the queue.
+        guard let entry = Self.owners.entries[key] else {
+            preconditionFailure("A live store has no registered owner.")
+        }
+        return entry.owner
     }
 
     package convenience init(directory: URL, testing: Bool = false) throws {
@@ -45,31 +49,73 @@ package final class Store: RecordStore {
         let job = DispatchWorkItem {
             opening.result = Result {
                 let files = try StoreFiles(directory: directory, filename: filename)
-                Self.owners.entries = Self.owners.entries.filter { $0.value.owner != nil }
-                if let open = Self.owners.entries[files.legacy]?.owner {
-                    try open.verifyActiveFile()
-                    try open.database.authenticate(StoreCodec(key: resolveKey(false)))
-                    return OwnerHandle(open)
+                if let (key, entry) = try Self.registeredOwner(for: files) {
+                    try entry.owner.verifyActiveFile()
+                    try entry.owner.database.authenticate(StoreCodec(key: resolveKey(false)))
+                    entry.references += 1
+                    return key
                 }
-                let open = try Self.open(files: files, resolveKey: resolveKey, verifyFresh: verifyFresh)
-                Self.owners.entries[files.legacy] = WeakOwner(open)
-                return OwnerHandle(open)
+                let key = files.legacy.path
+                let owner = try Self.open(files: files, resolveKey: resolveKey, verifyFresh: verifyFresh)
+                Self.owners.entries[key] = RegistryEntry(owner: owner, rootIdentity: files.rootIdentity)
+                return key
             }
         }
         Self.queue.async(execute: job)
         job.wait()
         guard let result = opening.result else { throw StorageError("Couldn’t open the Upkima store.") }
-        handle = try result.get()
+        key = try result.get()
+    }
+
+    /// realpath normalizes symlinks, but macOS can also expose the same
+    /// directory via a Data-volume alias or a differently cased filename.
+    /// Reuse the canonical owner only when the actual directory, lock,
+    /// marker and active database are the same objects.
+    private static func registeredOwner(for files: StoreFiles) throws -> (String, RegistryEntry)? {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let key = files.legacy.path
+        if let entry = owners.entries[key] {
+            guard entry.rootIdentity == files.rootIdentity else {
+                throw StorageError("The local storage directory was replaced. Restore the saved data before continuing.")
+            }
+            return (key, entry)
+        }
+        guard !owners.entries.isEmpty, let lock = try StoreFiles.fileIdentity(files.lock),
+              let match = owners.entries.first(where: { $0.value.owner.ownership.identity == lock }) else {
+            return nil
+        }
+        let entry = match.value
+        guard entry.rootIdentity == files.rootIdentity,
+              let marker = try StoreFiles.fileIdentity(files.legacy),
+              try StoreFiles.fileIdentity(URL(fileURLWithPath: match.key)) == marker,
+              let generation = entry.owner.database.identity,
+              try StoreFiles.fileIdentity(files.validate(generation).appending(component: "Records.store")) == entry.owner.identity else {
+            throw StorageError("The Upkima reservation belongs to a different local store.")
+        }
+        return (match.key, entry)
     }
 
     deinit {
-        // Releasing the last Owner on the same queue as open() prevents the
-        // weak registry from becoming empty before its file lock is closed.
-        let handle = handle
+        let key = key
         if DispatchQueue.getSpecific(key: Self.queueIdentity.key) == true {
-            handle.owner = nil
+            Self.release(key)
         } else {
-            Self.queue.sync { handle.owner = nil }
+            Self.queue.sync { Self.release(key) }
+        }
+    }
+
+    private static func release(_ key: String) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let entry = owners.entries[key], entry.references > 0 else {
+            preconditionFailure("A store handle was released without a registered owner.")
+        }
+        entry.references -= 1
+        if entry.references == 0 {
+            // Explicitly tear down the database and release its lock before
+            // another open can observe an empty registry. ARC may extend
+            // temporary Owner lifetimes beyond the dispatch closure.
+            entry.owner.close()
+            owners.entries.removeValue(forKey: key)
         }
     }
 
@@ -130,6 +176,18 @@ package final class Store: RecordStore {
     private static func open(files: StoreFiles, resolveKey: (Bool) throws -> SymmetricKey,
                              verifyFresh: () throws -> Void) throws -> Owner {
         let ownership = try StoreOwnership(files.lock)
+        do {
+            return try open(files: files, ownership: ownership, resolveKey: resolveKey, verifyFresh: verifyFresh)
+        } catch {
+            // Failed key checks, incomplete installations and migration
+            // errors must also relinquish the lock before the next opener.
+            ownership.release()
+            throw error
+        }
+    }
+
+    private static func open(files: StoreFiles, ownership: StoreOwnership,
+                             resolveKey: (Bool) throws -> SymmetricKey, verifyFresh: () throws -> Void) throws -> Owner {
         if try StoreFiles.fileExists(files.legacy) {
             let db = try StoreDatabase(url: files.legacy, create: false)
             if let marker = try files.marker(in: db) {
@@ -232,20 +290,19 @@ package final class Store: RecordStore {
     // These objects are confined to the store queue. DispatchWorkItem.wait synchronizes the single
     // result handoff from Opening to the synchronous initializer. No model objects escape the queue.
     private final class Opening: @unchecked Sendable {
-        var result: Result<OwnerHandle, any Error>?
-    }
-
-    private final class OwnerHandle: @unchecked Sendable {
-        var owner: Owner?
-        init(_ owner: Owner) { self.owner = owner }
+        var result: Result<String, any Error>?
     }
 
     private final class QueueIdentity: @unchecked Sendable {
         let key = DispatchSpecificKey<Bool>()
     }
 
-    private final class Owner: @unchecked Sendable {
-        let database: SwiftDataStore
+    private final class Owner {
+        private var storage: SwiftDataStore?
+        var database: SwiftDataStore {
+            guard let storage else { preconditionFailure("A closed store owner cannot be used.") }
+            return storage
+        }
         let url: URL
         let identity: StoreFiles.FileIdentity
         let archive: URL?
@@ -254,7 +311,7 @@ package final class Store: RecordStore {
 
         init(database: SwiftDataStore, url: URL, identity: StoreFiles.FileIdentity, archive: URL?,
              archiveCanRetire: Bool, ownership: StoreOwnership) {
-            self.database = database
+            storage = database
             self.url = url
             self.identity = identity
             self.archive = archive
@@ -262,7 +319,14 @@ package final class Store: RecordStore {
             self.ownership = ownership
         }
 
+        func close() {
+            dispatchPrecondition(condition: .onQueue(Store.queue))
+            storage = nil
+            ownership.release()
+        }
+
         func verifyActiveFile() throws {
+            try ownership.verifyCurrentLocation()
             guard try StoreFiles.fileIdentity(url) == identity else {
                 throw StorageError("The Upkima database was removed or replaced. Restore the saved data before continuing.")
             }
@@ -273,12 +337,18 @@ package final class Store: RecordStore {
         }
     }
 
-    private final class WeakOwner {
-        weak var owner: Owner?
-        init(_ owner: Owner) { self.owner = owner }
+    private final class RegistryEntry {
+        let owner: Owner
+        let rootIdentity: StoreFiles.FileIdentity
+        var references = 1
+
+        init(owner: Owner, rootIdentity: StoreFiles.FileIdentity) {
+            self.owner = owner
+            self.rootIdentity = rootIdentity
+        }
     }
 
     private final class Owners: @unchecked Sendable {
-        var entries: [URL: WeakOwner] = [:]
+        var entries: [String: RegistryEntry] = [:]
     }
 }

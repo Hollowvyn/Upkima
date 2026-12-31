@@ -191,6 +191,63 @@ import Testing
         #expect(try fixture.open().loadAppUpdates() == payload)
     }
 
+    @Test func finalHandleUnlocksSynchronouslyAndFailedAuthenticationDoesNotRetainOwnership() throws {
+        let fixture = try Fixture()
+        let payload = Data("Synthetic application history".utf8)
+        let lockURL = try fixture.files.lock
+        func exerciseHandles() throws {
+            var first: Store? = try fixture.open()
+            var second: Store? = try fixture.open()
+            try first?.saveAppUpdates(payload)
+            #expect(try second?.loadAppUpdates() == payload)
+            #expect(throws: StorageError.self) { try StoreOwnership(lockURL) }
+
+            // Failed authentication on a shared handle must not increment
+            // its reference count.
+            #expect(throws: StorageError.self) {
+                try Store(directory: fixture.directory, filename: fixture.filename) { _ in SymmetricKey(size: .bits256) }
+            }
+            first = nil
+            #expect(throws: StorageError.self) { try StoreOwnership(lockURL) }
+            #expect(try second?.loadAppUpdates() == payload)
+            second = nil
+        }
+        try exerciseHandles()
+        // No retry or delay. An independently opened file descriptor must
+        // be able to acquire the exclusive ownership lock immediately.
+        let independent = try StoreOwnership(lockURL)
+        independent.release()
+
+        // A failed open with no shared owner must also release that lock.
+        #expect(throws: StorageError.self) {
+            try Store(directory: fixture.directory, filename: fixture.filename) { _ in SymmetricKey(size: .bits256) }
+        }
+        let afterFailure = try StoreOwnership(lockURL)
+        afterFailure.release()
+        #expect(try fixture.open().loadAppUpdates() == payload)
+    }
+
+    @Test func theSameStoreThroughADataVolumeAliasSharesOneOwner() throws {
+        let fixture = try Fixture()
+        let files = try fixture.files
+        let canonical = files.legacy.deletingLastPathComponent()
+        let alias = URL(fileURLWithPath: "/System/Volumes/Data" + canonical.path, isDirectory: true)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: alias.path, isDirectory: &isDirectory), isDirectory.boolValue else { return }
+        let aliasedFiles = try StoreFiles(directory: alias, filename: fixture.filename)
+        #expect(aliasedFiles.rootIdentity == files.rootIdentity)
+
+        let original = try fixture.open()
+        let payload = Data("Same physical store".utf8)
+        try original.saveAppUpdates(payload)
+        let key = fixture.codec.key
+        let another = try Store(directory: alias, filename: fixture.filename) { _ in key }
+        #expect(try another.loadAppUpdates() == payload)
+        let second = Data("Updated through the alias".utf8)
+        try another.saveAppUpdates(second)
+        #expect(try original.loadAppUpdates() == second)
+    }
+
     @Test func interruptedFreshInstallCanContinueWithTheSameGeneration() throws {
         let fixture = try Fixture()
         let id = UUID()
