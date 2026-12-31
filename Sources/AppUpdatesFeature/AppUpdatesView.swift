@@ -5,17 +5,13 @@ import SwiftUI
 package struct AppUpdatesView: View {
     let model: AppUpdatesViewModel
     let showSettings: () -> Void
-    let reviewBackup: (InstalledApp) -> Void
     let applicationOperationsAvailable: Bool
-    let backupReviewAvailable: Bool
 
     package init(model: AppUpdatesViewModel, showSettings: @escaping () -> Void,
-                 applicationOperationsAvailable: Bool, backupReviewAvailable: Bool, reviewBackup: @escaping (InstalledApp) -> Void) {
+                 applicationOperationsAvailable: Bool) {
         self.model = model
         self.showSettings = showSettings
         self.applicationOperationsAvailable = applicationOperationsAvailable
-        self.backupReviewAvailable = backupReviewAvailable
-        self.reviewBackup = reviewBackup
     }
 
     package var body: some View {
@@ -27,10 +23,9 @@ package struct AppUpdatesView: View {
                 Banner(notice: Notice(text: warning, error: true)).padding(.top, 10)
             }
             if !applicationOperationsAvailable && !model.isInstalling {
-                Banner(notice: Notice(text: "Review the application operation in App Cleaner before updating or creating another archive.", error: false)).padding(.top, 10)
+                Banner(notice: Notice(text: "Review the application operation in App Cleaner before updating.", error: false)).padding(.top, 10)
             }
-            AppList(model: model, showSettings: showSettings, reviewBackup: reviewBackup,
-                    applicationOperationsAvailable: applicationOperationsAvailable, backupReviewAvailable: backupReviewAvailable)
+            AppList(model: model, showSettings: showSettings, applicationOperationsAvailable: applicationOperationsAvailable)
             UpdateFooter(model: model, applicationOperationsAvailable: applicationOperationsAvailable)
         }.padding(.horizontal, 28).padding(.top, 42).padding(.bottom, 18)
     }
@@ -107,9 +102,7 @@ private struct UpdateTabs: View {
 private struct AppList: View {
     let model: AppUpdatesViewModel
     let showSettings: () -> Void
-    let reviewBackup: (InstalledApp) -> Void
     let applicationOperationsAvailable: Bool
-    let backupReviewAvailable: Bool
 
     var body: some View {
         let query = model.search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,8 +138,7 @@ private struct AppList: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { app in
-                        AppUpdateRow(app: app, model: model, showSettings: showSettings, reviewBackup: reviewBackup,
-                                     applicationOperationsAvailable: applicationOperationsAvailable, backupReviewAvailable: backupReviewAvailable)
+                        AppUpdateRow(app: app, model: model, showSettings: showSettings, applicationOperationsAvailable: applicationOperationsAvailable)
                         Divider()
                     }
                 }

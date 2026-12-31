@@ -18,15 +18,6 @@ package struct ApplicationBackupRootAccess: Sendable {
     }
 }
 
-package struct ApplicationBackupCreateReview: Sendable {
-    package let application: InstalledApplication
-    package var source: ApplicationBackupSource { plan.source }
-    package var root: ApplicationBackupRoot { plan.root }
-    package var destination: URL { plan.destinationURL }
-    package let warning: String
-    fileprivate let plan: ApplicationBackupCreatePlan
-}
-
 package struct ApplicationBackupRestoreReview: Sendable {
     package let entry: ApplicationBackupEntry
     package var destination: URL { entry.manifest.source.originalURL }
@@ -43,26 +34,18 @@ package struct ApplicationBackupRemovalReview: Sendable {
     fileprivate let plan: ApplicationBackupRemovalPlan
 }
 
-package struct ApplicationBackupLooseRemovalReview: Sendable {
-    package var entry: ApplicationBackupEntry { plan.entry }
-    package var sourceURL: URL { plan.entry.manifest.source.originalURL }
-    package var trashURL: URL { plan.trashURL }
-    package let warning: String
-    fileprivate let plan: ApplicationBackupLooseRemovalPlan
-}
-
 package struct ApplicationBackupProgress: Sendable {
     package enum Phase: String, Sendable {
-        case validating, archiving, verifying, publishing, extracting, restoring, removing, recovering
+        case validating, verifying, extracting, restoring, removing, recovering
     }
 
     package let phase: Phase
     package let message: String
 }
 
-/// One explicit backup operation at a time shares the same reservation as
-/// Cleaner and App Updates. A verified archive is its own durable artifact;
-/// creating or restoring it never authorizes cleanup of related app data.
+/// Manage existing verified archives under the shared application operation
+/// reservation. Restoration, explicit archive removal and observation of an
+/// earlier interrupted operation retain their exact destination authority.
 package actor ApplicationBackupService {
     package typealias ReadProtection = ApplicationCleanerService.ReadProtection
     package typealias ReadRoots = @Sendable () async throws -> ApplicationBackupRootAccess
@@ -76,14 +59,12 @@ package actor ApplicationBackupService {
     private let readRoots: ReadRoots
     private let mutation: ApplicationBackupMutation
     private let codec: ApplicationArchiveCodec
-    private let inspectOpenFiles: ApplicationCleanerService.InspectOpenFiles
 
     package init(inventory: InstalledAppsService, registry: ApplicationOperationRegistry,
                  cleanupJournal: ApplicationCleanupJournal, journal: ApplicationBackupJournal,
                  readProtection: @escaping ReadProtection, readRoots: @escaping ReadRoots,
                  mutation: ApplicationBackupMutation = ApplicationBackupMutation(),
-                 codec: ApplicationArchiveCodec = ApplicationArchiveCodec(),
-                 inspectOpenFiles: ApplicationCleanerService.InspectOpenFiles? = nil) {
+                 codec: ApplicationArchiveCodec = ApplicationArchiveCodec()) {
         self.inventory = inventory
         self.registry = registry
         self.cleanupJournal = cleanupJournal
@@ -92,71 +73,9 @@ package actor ApplicationBackupService {
         self.readRoots = readRoots
         self.mutation = mutation
         self.codec = codec
-        self.inspectOpenFiles = inspectOpenFiles ?? {
-            try await ApplicationOpenFileInspector.inspect(processIDs: $0, authorizedRoots: $1)
-        }
     }
 
     package func catalog() async throws -> ApplicationBackupCatalog { try await journal.catalog() }
-
-    package func setRetention(_ count: Int?) async throws -> ApplicationBackupCatalog {
-        _ = try await journal.setRetention(count)
-        return try await journal.catalog()
-    }
-
-    package func reviewCreate(_ app: InstalledApplication) async throws -> ApplicationBackupCreateReview {
-        let current = try await currentApplication(app)
-        guard let identity = ApplicationDataIdentity.read(at: current.url) else { throw ApplicationBackupError.changed }
-        let source = try ApplicationBackupSource(application: current, identity: identity)
-        let access = try await readRoots()
-        let root = try activeRoot(in: access)
-        try validateOutsideBackupRoots(source.originalURL, in: access)
-        let protection = try await readProtection()
-        let plan = try mutation.prepareCreate(source: source, root: root, userProtectedDirectories: protection.userProtectedDirectories)
-        let warning: String
-        if Self.canRestoreSource(source) {
-            warning = "Create a verified archive of this exact application bundle. The source and its personal data stay in place."
-        } else {
-            warning = "Create a verified archive of this exact application bundle. The original stays in place. Restoration of this installation requires its supported installer or manual review."
-        }
-        return ApplicationBackupCreateReview(application: current, warning: warning, plan: plan)
-    }
-
-    package func create(_ review: ApplicationBackupCreateReview, progress: @escaping Progress = { _ in }) async throws -> ApplicationBackupEntry {
-        let source = review.source
-        return try await reserved(kind: .backup, source: source) {
-            try await self.requireIdle()
-            await progress(.init(phase: .validating, message: "Checking the reviewed application and backup location."))
-            let directories = try await self.validateCreate(review)
-            try Task.checkCancellation()
-            let plan = review.plan
-            try await self.journal.beginCreate(plan)
-            var stagingAttempted = false
-            do {
-                try Task.checkCancellation()
-                stagingAttempted = true
-                let workspace = try self.mutation.makeCreateWorkspace(plan, userProtectedDirectories: directories)
-                await progress(.init(phase: .archiving, message: "Archiving and checking the application bundle."))
-                let archive = try await self.codec.create(source: source.originalURL, identity: source.identity,
-                                                         workspace: workspace.url, workspaceIdentity: workspace.identity)
-                try Task.checkCancellation()
-                let verified = try self.mutation.verifyCreateStage(plan, workspace: workspace, archive: archive)
-                try await self.journal.markCreateVerified(verified)
-                await progress(.init(phase: .publishing, message: "Publishing the verified archive."))
-                // Publication follows the durable verified-stage record. A
-                // changed source, location approval or cancellation preserves
-                // the staged artifact for explicit recovery instead.
-                let latest = try await self.validateCreate(review)
-                try Task.checkCancellation()
-                let entry = try self.mutation.publishCreate(verified, userProtectedDirectories: latest)
-                try await self.journal.commitCreate(entry, operationID: plan.id)
-                return entry
-            } catch {
-                try await self.recordFailure(plan.id, error: error, attemptedEffect: stagingAttempted)
-                throw error
-            }
-        }
-    }
 
     package func verify(_ entryID: UUID, progress: @escaping Progress = { _ in }) async throws -> ApplicationBackupEntry {
         let reviewed = try await activeEntry(entryID)
@@ -294,57 +213,6 @@ package actor ApplicationBackupService {
         }
     }
 
-    package func reviewLooseSourceRemoval(_ entryID: UUID) async throws -> ApplicationBackupLooseRemovalReview {
-        let entry = try await activeEntry(entryID)
-        let directories = try await validateLooseSource(entry, verifyIntegrity: true)
-        let plan = try mutation.prepareLooseRemoval(entry: entry, userProtectedDirectories: directories)
-        return ApplicationBackupLooseRemovalReview(
-            warning: "Move only the verified historical application bundle to Trash. Its archive and all support data stay available.", plan: plan)
-    }
-
-    package func removeLooseSource(_ review: ApplicationBackupLooseRemovalReview,
-                                   progress: @escaping Progress = { _ in }) async throws -> ApplicationBackupLooseRemovalReceipt {
-        let plan = review.plan
-        let source = plan.entry.manifest.source
-        let receipt: ApplicationBackupLooseRemovalReceipt
-        do {
-            receipt = try await reserved(kind: .removal, source: source) {
-                try await self.requireIdle()
-                await progress(.init(phase: .validating, message: "Checking the approved historical source and its archive."))
-                _ = try await self.validateLooseSource(plan.entry, verifyIntegrity: false)
-                try Task.checkCancellation()
-                try await self.journal.beginLooseRemoval(plan)
-                var removalAttempted = false
-                do {
-                    await progress(.init(phase: .verifying, message: "Verifying the complete source bundle still matches its archive."))
-                    let directories = try await self.validateLooseSource(plan.entry, verifyIntegrity: true)
-                    await progress(.init(phase: .removing, message: "Rechecking the exact historical bundle before moving it to Trash."))
-                    // The source is being removed, not just copied. Verify
-                    // its complete contents after the asynchronous ownership,
-                    // settings and process checks, then perform the synchronous
-                    // pinned move without another suspension.
-                    let fingerprint = try await self.codec.fingerprint(bundle: source.originalURL, identity: source.identity)
-                    guard fingerprint == plan.entry.manifest.integrity.bundleFingerprint else {
-                        throw ApplicationBackupError.protected("The historical application's complete contents changed before removal.")
-                    }
-                    try Task.checkCancellation()
-                    removalAttempted = true
-                    let moved = try self.mutation.removeLooseSource(plan, userProtectedDirectories: directories)
-                    try await self.journal.commitLooseRemoval(moved, operationID: plan.id)
-                    return moved
-                } catch {
-                    try await self.recordFailure(plan.id, error: error, attemptedEffect: removalAttempted)
-                    throw error
-                }
-            }
-        } catch {
-            await refreshInventory()
-            throw error
-        }
-        await refreshInventory()
-        return receipt
-    }
-
     package func recover() async throws -> ApplicationBackupCatalog {
         guard let pending = try await journal.catalog().pending else { return try await journal.catalog() }
         let result: ApplicationBackupCatalog
@@ -427,51 +295,10 @@ package actor ApplicationBackupService {
                                                 unapprovedHints: preferences.additionalDiscoveryRoots)
     }
 
-    private func currentApplication(_ reviewed: InstalledApplication) async throws -> InstalledApplication {
-        try await applyDiscoveryApprovals()
-        let snapshot = try await inventory.freshSnapshot()
-        guard !snapshot.incomplete, let app = snapshot.applications.first(where: { reviewed.matchesReviewedCopy($0) }),
-              app.metadataComplete, app.hasExecutable, ApplicationDataDiscovery.validIdentifier(app.bundleID),
-              app.location == .applicationRoot || app.location == .additional || app.location == .approvedDrop,
-              !["local.folderrules.app", "local.folderrules.debug.app"].contains(app.bundleID.lowercased()),
-              await inventory.mayEstimateBundleSize(app) else { throw ApplicationBackupError.changed }
-        let kind = ApplicationPathProtection.kind(of: app.url.path)
-        guard kind == .applicationBundle || kind == .applicationBackup,
-              !app.url.pathComponents.dropLast().contains(where: { $0.lowercased().hasSuffix(".app") }) else {
-            throw ApplicationBackupError.protected("Choose a standalone installed application or an explicitly approved loose backup.")
-        }
-        let running = await inventory.currentRunningApplications()
-        guard !app.running, !running.contains(where: { Self.relatedProcess($0, url: app.url, bundleID: app.bundleID,
-                                  helpers: app.helperBundleIDs, allCopies: false) }) else {
-            throw ApplicationBackupError.protected("Close the selected application and its helpers before creating this backup.")
-        }
-        try Task.checkCancellation()
-        return app
-    }
-
-    private func validateCreate(_ review: ApplicationBackupCreateReview) async throws -> [String] {
-        let app = try await currentApplication(review.application)
-        guard review.source.matches(app), review.source.isCurrent() else { throw ApplicationBackupError.changed }
-        let access = try await readRoots()
-        let root = try activeRoot(in: access)
-        guard Self.sameRoot(root, review.root), review.source.isCurrent() else { throw ApplicationBackupError.changed }
-        try validateOutsideBackupRoots(review.source.originalURL, in: access)
-        let protection = try await readProtection()
-        try Task.checkCancellation()
-        return protection.userProtectedDirectories
-    }
-
     private func validateOutsideBackupRoots(_ applicationURL: URL, in access: ApplicationBackupRootAccess) throws {
         guard !ApplicationPathProtection.overlapsUserProtectedDirectory(applicationURL.path, protectedDirectories: access.protectedPaths) else {
             throw ApplicationBackupError.protected("Choose an application location separate from current and historical application archive directories.")
         }
-    }
-
-    private func activeRoot(in access: ApplicationBackupRootAccess) throws -> ApplicationBackupRoot {
-        guard let current = access.current, Self.currentRoot(current) else {
-            throw ApplicationBackupError.unavailable("Choose or reconnect the configured application backup location.")
-        }
-        return current
     }
 
     private func authorizeRoot(_ root: ApplicationBackupRoot, in access: ApplicationBackupRootAccess) throws {
@@ -586,80 +413,6 @@ package actor ApplicationBackupService {
         try authorizeRoot(plan.entry.root, in: try await readRoots())
         try Task.checkCancellation()
         return settings.userProtectedDirectories
-    }
-
-    private func validateLooseSource(_ entry: ApplicationBackupEntry, verifyIntegrity: Bool) async throws -> [String] {
-        try await validateEntry(entry)
-        let source = entry.manifest.source
-        guard entry.isVerified, source.location == .additional, source.isHistoricalBackup, !source.hasManagedClaims,
-              source.identity.owner == geteuid(), source.identity.parentOwner == geteuid(),
-              source.identity.file.device == source.identity.parent.device, source.isCurrent() else {
-            throw ApplicationBackupError.protected("Only an exact verified, user-owned historical application without managed installation claims can be moved to Trash.")
-        }
-        try await applyDiscoveryApprovals()
-        let snapshot = try await inventory.freshSnapshot()
-        guard !snapshot.incomplete, let app = snapshot.applications.first(where: { source.matches($0) }),
-              app.homebrewLinks.isEmpty, await inventory.mayEstimateBundleSize(app),
-              !app.running, DuplicateApplicationReview.isHistoricalBackup(app) else { throw ApplicationBackupError.changed }
-        let ownership = try await inventory.archiveRestoreOwnership(originalURL: source.originalURL,
-            executableName: source.executableURL.lastPathComponent, bundleID: source.bundleID)
-        guard ownership == .unclaimed else {
-            throw ApplicationBackupError.protected("The historical application's independent ownership could not be verified.")
-        }
-        try await validateLooseQuiescence(app, snapshot: snapshot)
-        if verifyIntegrity {
-            try await codec.verifyArchiveFile(archive: entry.archiveURL, identity: entry.archiveIdentity,
-                                              integrity: entry.manifest.integrity)
-            let fingerprint = try await codec.fingerprint(bundle: source.originalURL, identity: source.identity)
-            guard fingerprint == entry.manifest.integrity.bundleFingerprint else {
-                throw ApplicationBackupError.protected("The historical application's complete contents changed since this archive was created.")
-            }
-        }
-        try await applyDiscoveryApprovals()
-        guard await inventory.mayEstimateBundleSize(app), source.isCurrent() else { throw ApplicationBackupError.changed }
-        if verifyIntegrity {
-            // A digest and complete source-tree fingerprint may take time.
-            // Renew targeted installer ownership before the migration effect.
-            guard try await inventory.archiveRestoreOwnership(originalURL: source.originalURL,
-                executableName: source.executableURL.lastPathComponent, bundleID: source.bundleID) == .unclaimed else {
-                throw ApplicationBackupError.protected("Installer ownership of the historical application changed during verification.")
-            }
-        }
-        try await validateLooseQuiescence(app, snapshot: snapshot)
-        let access = try await readRoots()
-        try authorizeRoot(entry.root, in: access)
-        try validateOutsideBackupRoots(source.originalURL, in: access)
-        let settings = try await readProtection()
-        if let reason = settings.personalReason(bundleID: source.bundleID, url: source.originalURL) {
-            throw ApplicationBackupError.protected(reason)
-        }
-        try mutation.validateEntry(entry)
-        try Task.checkCancellation()
-        return settings.userProtectedDirectories + access.protectedPaths
-    }
-
-    private func validateLooseQuiescence(_ app: InstalledApplication, snapshot: InstalledAppsSnapshot) async throws {
-        let running = await inventory.currentRunningApplications()
-        guard !running.contains(where: { Self.relatedProcess($0, url: app.url, bundleID: app.bundleID,
-                                  helpers: app.helperBundleIDs, allCopies: true) }) else {
-            throw ApplicationBackupError.protected("Close the application and related helpers before moving this historical copy.")
-        }
-        let current = InstalledAppsSnapshot(applications: snapshot.applications, runningApplications: running,
-            incomplete: snapshot.incomplete, discoveredAt: snapshot.discoveredAt, unreadableRoots: snapshot.unreadableRoots,
-            caskLinks: snapshot.caskLinks)
-        let related = ApplicationDataProtection.relatedProcessIDs(for: app, in: current)
-        if !related.isEmpty {
-            let evidence = try await inspectOpenFiles(related, [app.url])
-            guard evidence.paths.isEmpty else {
-                throw ApplicationBackupError.protected("A related running process has files open inside this historical copy.")
-            }
-            guard evidence.status == .complete else {
-                throw ApplicationBackupError.protected("Open-file information for related running processes is incomplete. Close those processes before moving this historical copy.")
-            }
-        }
-        let latest = await inventory.currentRunningApplications()
-        guard !latest.contains(where: { Self.relatedProcess($0, url: app.url, bundleID: app.bundleID,
-                                  helpers: app.helperBundleIDs, allCopies: true) }) else { throw ApplicationBackupError.changed }
     }
 
     /// Verify the observed completed artifact before permitting journal

@@ -117,9 +117,6 @@ struct DuplicatesView: View {
                 Text(app.version.isEmpty ? "Version unknown" : app.version).font(.callout).monospacedDigit()
                 if !app.build.isEmpty { Text("Build \(app.build)").font(.caption).foregroundStyle(.secondary) }
                 sizeView(app)
-                if copy.role == .possibleBackup && model.canReviewBackup(app) {
-                    Button("Archive Copy…") { send(.reviewBackupCreate(app)) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
-                }
                 if canReview {
                     Button("Review Removal…") { send(.chooseDuplicateRetention(groupID: group.id, targetID: copy.application.id)) }
                         .disabled(model.isBusy)
@@ -130,9 +127,6 @@ struct DuplicatesView: View {
             }
         }.padding(.vertical, 8).contentShape(.rect).contextMenu {
             Button("Show in Finder") { send(.reveal(app.url)) }
-            if model.canReviewBackup(app) {
-                Button("Create Verified Archive…") { send(.reviewBackupCreate(app)) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
-            }
             Button("Estimate Bundle Size") { send(.estimateDuplicateSize(app)) }.disabled(model.isBusy || !canEstimate(app))
             Button("Review Duplicate Removal…") { send(.chooseDuplicateRetention(groupID: group.id, targetID: copy.application.id)) }
                 .disabled(!canReview || model.isBusy)

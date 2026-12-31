@@ -8,7 +8,7 @@ package enum AppCleanerMode: String, CaseIterable, Hashable, Sendable {
     case leftovers = "Leftovers"
     case components = "Widgets & Plug-ins"
     case duplicates = "Duplicates"
-    case backups = "Backups"
+    case backups = "Archives"
     case activity = "Activity"
 }
 
@@ -33,16 +33,16 @@ package enum DuplicateSizeDisplay: Equatable, Sendable {
 
 package enum AppCleanerWork: Equatable, Sendable {
     case scanning, reviewing, confirming, removing, restoring, recovering
-    case backingUp, restoringArchive, removingArchive, verifyingArchive
+    case restoringArchive, removingArchive, verifyingArchive
 
     var isMutation: Bool {
         switch self {
-        case .removing, .restoring, .recovering, .backingUp, .restoringArchive, .removingArchive, .verifyingArchive: true
+        case .removing, .restoring, .recovering, .restoringArchive, .removingArchive, .verifyingArchive: true
         default: false
         }
     }
 
-    var canCancelArchiveWork: Bool { self == .backingUp || self == .restoringArchive || self == .verifyingArchive }
+    var canCancelArchiveWork: Bool { self == .restoringArchive || self == .verifyingArchive }
 }
 
 package struct AppCleanerConfirmation: Identifiable, Equatable, Sendable {
@@ -97,8 +97,6 @@ package final class AppCleanerViewModel {
     package private(set) var smartDeleteWarning: String?
     package private(set) var smartDeleteReview: SmartDeleteProposal?
     package private(set) var backupCatalog: ApplicationBackupCatalog?
-    package private(set) var backupLocationPath: String?
-    package private(set) var backupLocationWarning: String?
     package private(set) var backupReview: AppCleanerBackupReview?
     package private(set) var history: [ApplicationCleanupActivity] = []
     package private(set) var pending: ApplicationCleanupActivity?
@@ -114,6 +112,12 @@ package final class AppCleanerViewModel {
     package var isBusy: Bool { work != nil }
     package var isMutating: Bool { work?.isMutation == true }
     package var hasPendingApplicationOperation: Bool { pending != nil || backupCatalog?.pending != nil }
+    package var archiveSectionAvailable: Bool {
+        backupCatalog?.pending != nil || backupCatalog?.entries.contains { !$0.isRemoved } == true
+    }
+    package var availableModes: [AppCleanerMode] {
+        AppCleanerMode.allCases.filter { $0 != .backups || archiveSectionAvailable }
+    }
     package var isArchiveWorkCancellable: Bool { work?.canCancelArchiveWork == true }
     package var selectedApp: InstalledApplication? { apps.first { $0.id == selectedPath } }
     package var selectedComponent: InstalledComponent? { components.first { $0.id == selectedComponentPath } }
@@ -324,20 +328,13 @@ package final class AppCleanerViewModel {
     package func replaceBackupCatalog(_ catalog: ApplicationBackupCatalog?) {
         backupCatalog = catalog
         if catalog?.pending != nil && !isMutating { backupReview = nil }
-    }
-
-    package func setBackupLocation(_ path: String?) {
-        if backupLocationPath != path {
-            backupReview = nil
-            backupLocationWarning = nil
+        if mode == .backups && !archiveSectionAvailable {
+            mode = catalog?.history.isEmpty == false ? .activity : .applications
         }
-        backupLocationPath = path
     }
-
-    package func setBackupLocationWarning(_ warning: String?) { backupLocationWarning = warning }
 
     package func setBackupReview(_ action: AppCleanerBackupReview.Action) {
-        guard !hasPendingApplicationOperation else { return }
+        guard archiveSectionAvailable, !hasPendingApplicationOperation else { return }
         backupReview = AppCleanerBackupReview(action: action)
         confirmation = nil
         duplicateRetention = nil

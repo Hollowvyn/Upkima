@@ -24,15 +24,6 @@ struct SettingsView: View {
                     AppUpdateSettings(model: model.appUpdates)
                     Divider()
                     AppCleanerSettings(model: model.appCleaner, save: model.saveCleanerPreferences, chooseTrash: model.chooseSmartDeleteTrash)
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Application backups").font(.headline)
-                            Text(model.config.currentApplicationBackupLocation?.path ?? "Default: ~/Library/Backups/Upkima/Applications")
-                                .font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                        }
-                        Spacer()
-                        Button("Manage Backups…", action: model.showBackups).disabled(model.appCleaner.isBusy)
-                    }
                     Divider()
                     UpdateSettings(model: model)
                     Divider()

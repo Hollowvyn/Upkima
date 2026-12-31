@@ -5,6 +5,17 @@ import Testing
 
 @MainActor
 struct AppCleanerViewModelTests {
+    @Test func archiveSectionIsUnavailableWithoutAnExistingArchiveOrPendingOperation() {
+        let model = AppCleanerViewModel()
+        #expect(!model.archiveSectionAvailable)
+        #expect(!model.availableModes.contains(.backups))
+        model.mode = .backups
+        model.replaceBackupCatalog(ApplicationBackupCatalog())
+        #expect(!model.archiveSectionAvailable)
+        #expect(!model.availableModes.contains(.backups))
+        #expect(model.mode == .applications)
+    }
+
     @Test func duplicateReviewNeverInheritsPreviouslySelectedApplicationBundle() throws {
         let fixture = try CleanerFixture()
         let model = AppCleanerViewModel()

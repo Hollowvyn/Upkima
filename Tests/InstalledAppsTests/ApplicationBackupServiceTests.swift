@@ -24,22 +24,17 @@ private actor BackupFixtureAccess {
     private var protection = ApplicationCleanerProtection()
     private var running: [RunningApplicationFact] = []
     private var receipt: ComponentReceiptStatus = .unclaimed
-    private var receiptSequence: [ComponentReceiptStatus] = []
     private(set) var quitCount = 0
 
     init(root: ApplicationBackupRoot) { roots = .init(current: root, approved: [root]) }
     func currentRoots() -> ApplicationBackupRootAccess { roots }
     func settings() -> ApplicationCleanerProtection { protection }
     func processes() -> [RunningApplicationFact] { running }
-    func receiptStatus() -> ComponentReceiptStatus {
-        if !receiptSequence.isEmpty { return receiptSequence.removeFirst() }
-        return receipt
-    }
+    func receiptStatus() -> ComponentReceiptStatus { receipt }
     func useRoots(_ access: ApplicationBackupRootAccess) { roots = access }
     func setProtection(_ value: ApplicationCleanerProtection) { protection = value }
     func setRunning(_ value: [RunningApplicationFact]) { running = value }
     func setReceipt(_ value: ComponentReceiptStatus) { receipt = value }
-    func setReceiptSequence(_ values: [ComponentReceiptStatus]) { receiptSequence = values }
     func quit(_ app: InstalledApplication) -> Bool {
         quitCount += 1
         running.removeAll { $0.bundleID == app.bundleID }
@@ -92,8 +87,7 @@ private final class BackupServiceFixture {
         let journal = ApplicationBackupJournal(cleanup: cleanup)
         self.journal = journal
         service = ApplicationBackupService(inventory: inventory, registry: registry, cleanupJournal: cleanup,
-            journal: journal, readProtection: { await state.settings() }, readRoots: { await state.currentRoots() }, mutation: mutation,
-            inspectOpenFiles: { _, _ in .init(paths: [], status: .unavailable) })
+            journal: journal, readProtection: { await state.settings() }, readRoots: { await state.currentRoots() }, mutation: mutation)
     }
 
     deinit { try? files.removeItem(at: root) }
@@ -137,10 +131,34 @@ private final class BackupServiceFixture {
         await inventory.applyDiscoveryApprovals([approval])
     }
 
-    func createBackup(_ url: URL) async throws -> ApplicationBackupEntry {
+    /// Seed the exact durable archive format previously created by v2.7.0.
+    /// The production service now operates only on these existing archives.
+    func stageLegacyArchive(_ url: URL) async throws -> ApplicationBackupVerifiedCreate {
         let app = try await fact(url)
-        let review = try await service.reviewCreate(app)
-        return try await service.create(review)
+        let identity = try #require(ApplicationDataIdentity.read(at: url))
+        let source = try ApplicationBackupSource(application: app, identity: identity)
+        let plan = try mutation.prepareCreate(source: source, root: backupRoot)
+        try await journal.beginCreate(plan)
+        let workspace = try mutation.makeCreateWorkspace(plan)
+        let archive = try await ApplicationArchiveCodec().create(source: url, identity: identity,
+            workspace: workspace.url, workspaceIdentity: workspace.identity)
+        let verified = try mutation.verifyCreateStage(plan, workspace: workspace, archive: archive)
+        try await journal.markCreateVerified(verified)
+        return verified
+    }
+
+    func seedExistingArchive(_ url: URL) async throws -> ApplicationBackupEntry {
+        let verified = try await stageLegacyArchive(url)
+        let entry = try mutation.publishCreate(verified)
+        try await journal.commitCreate(entry, operationID: verified.plan.id)
+        return entry
+    }
+
+    func reopenService() -> ApplicationBackupService {
+        let resumed = ApplicationBackupJournal(cleanup: cleanup)
+        let state = access
+        return ApplicationBackupService(inventory: inventory, registry: registry, cleanupJournal: cleanup,
+            journal: resumed, readProtection: { await state.settings() }, readRoots: { await state.currentRoots() }, mutation: mutation)
     }
 
     func park(_ app: URL) throws -> URL {
@@ -160,7 +178,7 @@ private final class BackupServiceFixture {
         let preferences = f.library.appendingPathComponent("Preferences/org.fixture.backup.plist")
         try FileManager.default.createDirectory(at: preferences.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data([8, 2]).write(to: preferences)
-        let entry = try await f.createBackup(app)
+        let entry = try await f.seedExistingArchive(app)
         #expect(entry.manifest.source.originalURL.path == app.path && entry.manifest.source.identity == original)
         #expect(entry.manifest.source.bundleID == "org.fixture.backup" && entry.manifest.source.build == "17")
         #expect(entry.isVerified && entry.manifest.integrity.archiveBytes > 0)
@@ -190,7 +208,7 @@ private final class BackupServiceFixture {
     @Test func restoreReviewCannotOverwriteReplacementOrNewManagedClaim() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install()
-        let entry = try await f.createBackup(app)
+        let entry = try await f.seedExistingArchive(app)
         let parked = try f.park(app)
         let review = try await f.service.reviewRestore(entry.id)
         #expect(review.canRestore)
@@ -210,7 +228,7 @@ private final class BackupServiceFixture {
     @Test func changedNestedPrivateExtractionIsNeverPublished() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install()
-        let entry = try await f.createBackup(app)
+        let entry = try await f.seedExistingArchive(app)
         _ = try f.park(app)
         let review = try await f.service.reviewRestore(entry.id)
         #expect(review.canRestore)
@@ -231,13 +249,16 @@ private final class BackupServiceFixture {
         #expect(closed.pending == nil && closed.history.first?.outcome == .acknowledgedUnresolved)
     }
 
-    @Test func retentionOnlyOffersExactTrashRemovalAndRespectsUserProtection() async throws {
+    @Test func existingArchivesRemainAvailableAndExplicitTrashRespectsUserProtection() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install()
-        let first = try await f.createBackup(app)
-        let second = try await f.createBackup(app)
-        let retention = try await f.service.setRetention(1)
-        #expect(retention.retentionCandidateIDs == [first.id])
+        let first = try await f.seedExistingArchive(app)
+        let second = try await f.seedExistingArchive(app)
+        // Old retention metadata still decodes and remains untouched. It
+        // confers no new service effect or automatic deletion authority.
+        try await f.journal.setRetention(1)
+        let legacy = try await f.service.catalog()
+        #expect(legacy.retentionCount == 1 && legacy.entries.count == 2)
         #expect(f.exists(first.archiveURL) && f.exists(second.archiveURL) && f.exists(app))
         let review = try await f.service.reviewRemoval(first.id)
         await f.access.setProtection(ApplicationCleanerProtection(userProtectedDirectories: [first.directoryURL.path]))
@@ -253,114 +274,44 @@ private final class BackupServiceFixture {
         #expect(after.history.first?.kind == .removal && after.pending == nil)
     }
 
-    @Test func approvedHistoricalCopyIsArchivedWithoutRelocatingOrRemovingIt() async throws {
+    @Test func existingHistoricalArchiveRemainsAvailableWithoutRelocatingItsSource() async throws {
         let f = try BackupServiceFixture()
         let history = f.root.appendingPathComponent("Documents/Maintenance Backups", isDirectory: true)
         let old = try f.install("Editor 5", bundleID: "org.fixture.editor", version: "5.0", parent: history)
         let active = try f.install("Editor 6", bundleID: "org.fixture.editor", version: "6.0")
         try await f.approveDiscovery(history)
-        let oldFact = try await f.fact(old)
-        #expect(oldFact.location == .additional)
         let original = try #require(ApplicationFileIdentity.read(at: old))
-        let entry = try await f.createBackup(old)
+        let entry = try await f.seedExistingArchive(old)
         #expect(entry.manifest.source.isHistoricalBackup && entry.manifest.source.originalURL.path == old.path)
-        #expect(ApplicationFileIdentity.read(at: old) == original && f.exists(active) && f.exists(entry.archiveURL))
+        let verified = try await f.service.verify(entry.id)
+        #expect(verified.isVerified && ApplicationFileIdentity.read(at: old) == original)
+        #expect(f.exists(active) && f.exists(entry.archiveURL))
         #expect(try await f.service.catalog().history.map(\.kind) == [.create])
         #expect(try FileManager.default.contentsOfDirectory(atPath: f.trash.path).isEmpty)
-        let preference = f.library.appendingPathComponent("Preferences/org.fixture.editor.plist")
-        try FileManager.default.createDirectory(at: preference.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data([7, 2]).write(to: preference)
-        // A related active application must be closed before separately
-        // approving a historical source move, even with a verified archive.
-        await f.access.setRunning([.init(processID: 999, bundleID: "org.fixture.editor", url: active)])
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.reviewLooseSourceRemoval(entry.id) }
-        await f.access.setRunning([])
-        let removal = try await f.service.reviewLooseSourceRemoval(entry.id)
-        #expect(f.exists(old) && removal.sourceURL.path == old.path)
-        let moved = try await f.service.removeLooseSource(removal)
-        #expect(!f.exists(old) && f.exists(moved.trashURL) && f.exists(active) && f.exists(entry.archiveURL))
-        #expect(try Data(contentsOf: preference) == Data([7, 2]))
-        let catalog = try await f.service.catalog()
-        #expect(catalog.entries.first?.isVerified == true && catalog.history.map(\.kind) == [.sourceRemoval, .create])
     }
 
-    @Test func changedNestedHistoricalResourceBlocksSeparatelyReviewedMigration() async throws {
-        let f = try BackupServiceFixture()
-        let history = f.root.appendingPathComponent("Documents/Maintenance Backups", isDirectory: true)
-        let old = try f.install("Editor 5", bundleID: "org.fixture.editor", version: "5.0", parent: history)
-        try await f.approveDiscovery(history)
-        let entry = try await f.createBackup(old)
-        let removal = try await f.service.reviewLooseSourceRemoval(entry.id)
-        let resource = old.appendingPathComponent("Contents/Resources/asset.bin")
-        try Data([4, 7, 2, 9]).write(to: resource)
-        #expect(ApplicationDataIdentity.read(at: old) == entry.manifest.source.identity)
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.removeLooseSource(removal) }
-        let catalog = try await f.service.catalog()
-        #expect(catalog.pending == nil && catalog.history.first?.outcome == .failed)
-        #expect(f.exists(old) && f.exists(entry.archiveURL))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: f.trash.path).isEmpty)
-    }
-
-    @Test func relatedProcessWithoutCompleteOpenFileEvidenceBlocksMigration() async throws {
-        let f = try BackupServiceFixture()
-        let directory = f.root.appendingPathComponent("Documents/Maintenance Backups", isDirectory: true)
-        let old = try f.install("Editor 5", bundleID: "org.fixture.editor", version: "5.0", parent: directory)
-        let sibling = try f.install("Sibling", bundleID: "org.fixture.sibling")
-        try await f.approveDiscovery(directory)
-        let entry = try await f.createBackup(old)
-        // Same vendor, different application identity. The injected targeted
-        // open-file inspector returns unavailable and no paths; that is not
-        // enough evidence for this optional destructive migration.
-        await f.access.setRunning([.init(processID: 997, bundleID: "org.fixture.sibling", url: sibling)])
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.reviewLooseSourceRemoval(entry.id) }
-        #expect(f.exists(old) && f.exists(sibling) && f.exists(entry.archiveURL))
-        #expect(try await f.service.catalog().pending == nil)
-    }
-
-    @Test func finalMigrationFingerprintBlocksChangeAfterOwnershipChecks() async throws {
+    @Test func interruptedLegacySourceMoveCanBeObservedWithoutStartingAnotherRemoval() async throws {
         let f = try BackupServiceFixture()
         let directory = f.root.appendingPathComponent("Documents/Maintenance Backups", isDirectory: true)
         let old = try f.install("Editor 5", bundleID: "org.fixture.editor", version: "5.0", parent: directory)
         try await f.approveDiscovery(directory)
-        let entry = try await f.createBackup(old)
-        let review = try await f.service.reviewLooseSourceRemoval(entry.id)
-        let resource = old.appendingPathComponent("Contents/Resources/asset.bin")
-        await #expect(throws: ApplicationBackupError.self) {
-            try await f.service.removeLooseSource(review, progress: { progress in
-                if progress.phase == .removing { try? Data([1, 2, 3, 4]).write(to: resource) }
-            })
-        }
-        #expect(ApplicationDataIdentity.read(at: old) == entry.manifest.source.identity)
-        #expect(f.exists(old) && f.exists(entry.archiveURL))
-        #expect(try await f.service.catalog().pending == nil)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: f.trash.path).isEmpty)
+        let entry = try await f.seedExistingArchive(old)
+        // Simulate a v2.7.0 source move completed just before its journal
+        // commit. The revised service observes the old exact receipt only.
+        let plan = try f.mutation.prepareLooseRemoval(entry: entry)
+        try await f.journal.beginLooseRemoval(plan)
+        let moved = try f.mutation.removeLooseSource(plan)
+        let resumed = f.reopenService()
+        let recovered = try await resumed.recover()
+        #expect(recovered.pending == nil && recovered.history.first?.kind == .sourceRemoval)
+        #expect(recovered.history.first?.outcome == .committed && recovered.entries.first?.isVerified == true)
+        #expect(!f.exists(old) && f.exists(moved.trashURL) && f.exists(entry.archiveURL))
     }
 
-    @Test func installerClaimAppearingDuringMigrationVerificationBlocksSourceRemoval() async throws {
-        let f = try BackupServiceFixture()
-        let directory = f.root.appendingPathComponent("Documents/Maintenance Backups", isDirectory: true)
-        let old = try f.install("Editor 5", bundleID: "org.fixture.editor", version: "5.0", parent: directory)
-        try await f.approveDiscovery(directory)
-        let entry = try await f.createBackup(old)
-        let review = try await f.service.reviewLooseSourceRemoval(entry.id)
-        // Preflight and the ownership check before fingerprinting succeed;
-        // the final independently targeted receipt check reports a new claim.
-        await f.access.setReceiptSequence([.unclaimed, .unclaimed, .claimed])
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.removeLooseSource(review) }
-        let catalog = try await f.service.catalog()
-        #expect(catalog.pending == nil && catalog.history.first?.outcome == .failed)
-        #expect(f.exists(old) && f.exists(entry.archiveURL))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: f.trash.path).isEmpty)
-    }
-
-    @Test func runningOrManagedSourceDoesNotGrantUnsafeRestore() async throws {
+    @Test func existingManagedArchiveDoesNotGrantUnsafeRestore() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install(appStore: true)
-        let fact = try await f.fact(app)
-        await f.access.setRunning([.init(processID: 987, bundleID: fact.bundleID, url: app, executableURL: fact.executableURL)])
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.reviewCreate(fact) }
-        await f.access.setRunning([])
-        let entry = try await f.createBackup(app)
+        let entry = try await f.seedExistingArchive(app)
         #expect(entry.manifest.source.source == .appStore && f.exists(app))
         _ = try f.park(app)
         let review = try await f.service.reviewRestore(entry.id)
@@ -368,37 +319,47 @@ private final class BackupServiceFixture {
         #expect(f.exists(entry.archiveURL) && !f.exists(app))
     }
 
-    @Test func changedApplicationAndConcurrentOperationInvalidateCreateReview() async throws {
+    @Test func concurrentUpdateAndRunningCopyBlockExistingArchiveRestore() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install()
-        let fact = try await f.fact(app)
-        let review = try await f.service.reviewCreate(fact)
-        let ticket = try #require(await f.registry.reserve(kind: .update, url: app, bundleID: fact.bundleID))
-        await #expect(throws: ApplicationBackupError.busy) { try await f.service.create(review) }
+        let entry = try await f.seedExistingArchive(app)
+        let parked = try f.park(app)
+        let review = try await f.service.reviewRestore(entry.id)
+        #expect(review.canRestore)
+        let ticket = try #require(await f.registry.reserve(kind: .update, url: app, bundleID: entry.manifest.source.bundleID))
+        await #expect(throws: ApplicationBackupError.busy) { try await f.service.restore(review) }
         await f.registry.release(ticket)
-        let executable = try #require(fact.executableURL)
-        try Data("#!/bin/sh\nexit 99\n".utf8).write(to: executable)
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.create(review) }
+        await f.access.setRunning([.init(processID: 987, bundleID: entry.manifest.source.bundleID)])
+        let running = try await f.service.reviewRestore(entry.id)
+        #expect(!running.canRestore)
         let catalog = try await f.service.catalog()
-        #expect(catalog.entries.isEmpty && catalog.history.isEmpty && catalog.pending == nil)
-        #expect(f.exists(app) && !f.exists(review.destination))
+        #expect(catalog.entries.count == 1 && catalog.history.map(\.kind) == [.create] && catalog.pending == nil)
+        #expect(!f.exists(app) && f.exists(parked) && f.exists(entry.archiveURL))
     }
 
-    @Test func revokedLocationAfterStagingKeepsSourceAndRequiresObservationOnlyRecovery() async throws {
+    @Test func legacyPublishedArchiveCanBeObservedAndCommittedWithoutRecreatingIt() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install()
-        let appFact = try await f.fact(app)
-        let review = try await f.service.reviewCreate(appFact)
+        let verified = try await f.stageLegacyArchive(app)
+        let entry = try f.mutation.publishCreate(verified)
+        let resumed = f.reopenService()
+        let result = try await resumed.recover()
+        #expect(result.pending == nil && result.entries.count == 1 && result.history.first?.outcome == .committed)
+        #expect(result.entries.first?.id == entry.id && f.exists(entry.archiveURL) && f.exists(app))
+        #expect(ApplicationDataIdentity.read(at: entry.archiveURL) == entry.archiveIdentity)
+    }
+
+    @Test func legacyStagingKeepsSourceAndRequiresObservationOnlyRecovery() async throws {
+        let f = try BackupServiceFixture()
+        let app = try f.install()
+        let verified = try await f.stageLegacyArchive(app)
         let access = f.access
         let backupRoot = f.backupRoot
-        await #expect(throws: ApplicationBackupError.self) {
-            try await f.service.create(review, progress: { progress in
-                if progress.phase == .publishing { await access.useRoots(.init(current: nil, approved: [backupRoot])) }
-            })
-        }
-        let pending = try #require(try await f.service.catalog().pending)
-        #expect(pending.phase == .needsReview && pending.verified != nil)
-        #expect(f.exists(app) && !f.exists(review.destination))
+        await access.useRoots(.init(current: nil, approved: [backupRoot]))
+        let resumed = f.reopenService()
+        let pending = try #require(try await resumed.catalog().pending)
+        #expect(pending.phase == .verified && pending.verified != nil)
+        #expect(f.exists(app) && !f.exists(verified.plan.destinationURL))
         // Normal Quit & Review is also an application effect. It cannot
         // bypass an unresolved archive operation through another service.
         let application = try await f.fact(app)
@@ -414,16 +375,16 @@ private final class BackupServiceFixture {
         #expect(await access.quitCount == 0)
         // Recovery cannot publish a staged archive after the user has changed
         // its location. Explicitly closing preserves unresolved evidence.
-        await #expect(throws: ApplicationBackupError.self) { try await f.service.recover() }
-        let closed = try await f.service.closeUnresolved(pending.id)
+        await #expect(throws: ApplicationBackupError.self) { try await resumed.recover() }
+        let closed = try await resumed.closeUnresolved(pending.id)
         #expect(closed.pending == nil && closed.history.first?.outcome == .acknowledgedUnresolved)
-        #expect(f.exists(app) && !f.exists(review.destination))
+        #expect(f.exists(app) && !f.exists(verified.plan.destinationURL))
     }
 
     @Test func changedArchiveVerificationIsPersistedAndRestoreRemainsBlocked() async throws {
         let f = try BackupServiceFixture()
         let app = try f.install()
-        let entry = try await f.createBackup(app)
+        let entry = try await f.seedExistingArchive(app)
         try Data([6, 1, 9]).write(to: entry.archiveURL)
         let verified = try await f.service.verify(entry.id)
         #expect(verified.lastVerification.status == .changed && verified.lastVerification.reason != nil)

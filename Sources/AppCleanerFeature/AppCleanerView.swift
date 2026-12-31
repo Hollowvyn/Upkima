@@ -14,10 +14,8 @@ package enum AppCleanerAction {
     case reviewDuplicate(groupID: String, targetID: String, retainedID: String)
     case chooseDiscoveryRoots, reapproveDiscoveryRoot(URL), removeDiscoveryRoot(URL)
     case estimateDuplicateSize(InstalledApplication), cancelDuplicateSize
-    case refreshBackups, chooseBackupLocation, useDefaultBackupLocation
-    case reviewBackupCreate(InstalledApplication), reviewBackupRestore(UUID), reviewBackupRemoval(UUID)
-    case reviewLooseBackupSourceRemoval(UUID)
-    case verifyBackup(UUID), setBackupRetention(Int?), confirmBackupReview(UUID), cancelBackupReview
+    case refreshBackups, reviewBackupRestore(UUID), reviewBackupRemoval(UUID)
+    case verifyBackup(UUID), confirmBackupReview(UUID), cancelBackupReview
     case recoverBackup, closeUnresolvedBackup(UUID)
     case cancelReview, skipDropped(String), prepareRemoval, confirmRemoval(AppCleanerConfirmation), cancelConfirmation, stopOperation
     case restore(UUID, String), checkRecovery, archiveUnresolved(UUID), showSettings
@@ -69,11 +67,11 @@ package struct AppCleanerView: View {
                 }
             }
             if model.backupCatalog?.pending != nil {
-                Banner(notice: Notice(text: "An archive operation needs recovery. Review its recorded paths and results in Backups.", error: true))
+                Banner(notice: Notice(text: "An archive operation needs recovery. Review its recorded paths and results in Archives.", error: true))
                 HStack {
                     Button("Check Archive Recovery") { send(.recoverBackup) }.disabled(model.isBusy)
                     Spacer()
-                    Button("View Backups") { model.mode = .backups }
+                    Button("View Archives") { model.mode = .backups }
                 }
             }
             switch model.mode {
@@ -148,7 +146,7 @@ package struct AppCleanerView: View {
     private var subtitle: String {
         switch model.mode {
         case .components: model.hasScannedComponents ? "\(model.components.count) components found" : "Review widgets and plug-ins on this Mac"
-        case .backups: "Verified application bundle archives"
+        case .backups: "Existing application archives"
         case .duplicates: model.hasScannedDuplicates ? "\(model.duplicateGroups.count) groups found" : "Compare installed and historical application copies"
         default: model.hasScanned ? "\(model.apps.count) copies found · Local inventory" : "Review apps and related files on this Mac"
         }
@@ -158,7 +156,7 @@ package struct AppCleanerView: View {
         VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 19) {
-                    ForEach(AppCleanerMode.allCases, id: \.self) { mode in
+                    ForEach(model.availableModes, id: \.self) { mode in
                         Button { activate(mode) } label: {
                             Text(title(for: mode)).fontWeight(.medium)
                                 .foregroundStyle(model.mode == mode ? Color.pine : .secondary)
@@ -171,7 +169,7 @@ package struct AppCleanerView: View {
                     }
                 }.fixedSize(horizontal: true, vertical: false)
                 Menu {
-                    ForEach(AppCleanerMode.allCases, id: \.self) { mode in
+                    ForEach(model.availableModes, id: \.self) { mode in
                         Button { activate(mode) } label: {
                             if model.mode == mode { Label(title(for: mode), systemImage: "checkmark") }
                             else { Text(title(for: mode)) }
@@ -251,9 +249,6 @@ package struct AppCleanerView: View {
             HStack(spacing: 12) {
                 if !model.droppedPaths.isEmpty { Text("\(model.droppedPaths.count) dropped copies to review").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
-                if let app = model.selectedApp, model.canReviewBackup(app) {
-                    Button("Create Backup…") { send(.reviewBackupCreate(app)) }.disabled(model.isBusy || model.hasPendingApplicationOperation).help("Review a verified backup (⌘B)")
-                }
                 Button("Review Selected…") {
                     if let app = model.selectedApp { send(.review(app)) }
                 }.buttonStyle(ActionStyle()).keyboardShortcut(.return, modifiers: .command)
@@ -300,9 +295,6 @@ package struct AppCleanerView: View {
             .accessibilityLabel("\(app.name), \(app.version), \(app.id)")
             .contextMenu {
                 Button("Review Removal…") { send(.review(app)) }.disabled(model.isBusy)
-                if model.canReviewBackup(app) {
-                    Button("Create Verified Backup…") { send(.reviewBackupCreate(app)) }.disabled(model.isBusy || model.hasPendingApplicationOperation)
-                }
                 Button("Show in Finder") { send(.reveal(app.url)) }
                 Button(model.isPersonallyProtected(app) ? "Remove Personal Protection" : "Protect Application") {
                     send(.setProtection(app, !model.isPersonallyProtected(app)))
@@ -386,8 +378,8 @@ private struct CleanerReviewView: View {
                     }.disabled(model.isBusy)
                 }
             }
-            if model.smartDeleteReview == nil && model.canReviewBackup(review.target) {
-                BackupAvailabilityView(model: model, application: review.target, send: send)
+            if model.smartDeleteReview == nil && !model.matchingBackups(for: review.target).isEmpty {
+                BackupAvailabilityView(model: model, application: review.target)
             }
             if let proof = review.duplicateProof {
                 VStack(alignment: .leading, spacing: 4) {

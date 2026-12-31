@@ -44,7 +44,6 @@ final class AppSession {
         didSet {
             activityModel.show(folder)
             appCleaner.updateProtectedDirectories(config.effectiveProtectedDirectoryPaths)
-            appCleaner.setBackupLocation(config.currentApplicationBackupLocation?.path)
             if oldValue.effectiveProtectedDirectoryPaths != config.effectiveProtectedDirectoryPaths { refreshSmartDelete() }
         }
     }

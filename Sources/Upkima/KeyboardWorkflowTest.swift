@@ -32,10 +32,10 @@ extension AppDelegate {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
             try snapshot("welcome")
-            if ProcessInfo.processInfo.environment["TEST_BACKUPS_ONLY"] == "1" {
+            if ProcessInfo.processInfo.environment["TEST_ARCHIVES_ONLY"] == "1" {
                 guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing backup fixture") }
                 try await AppSession.prepareCleanerFixture(fixture)
-                try await checkApplicationBackups()
+                try await checkExistingApplicationArchives()
                 status = 0
                 return
             }
@@ -58,7 +58,7 @@ extension AppDelegate {
                 try await checkSmartDelete()
                 try await checkComponents()
                 try await checkDuplicates()
-                try await checkApplicationBackups()
+                try await checkExistingApplicationArchives()
                 status = 0
                 return
             }
@@ -284,7 +284,7 @@ extension AppDelegate {
             try await checkSmartDelete()
             try await checkComponents()
             try await checkDuplicates()
-            try await checkApplicationBackups()
+            try await checkExistingApplicationArchives()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -917,28 +917,25 @@ extension AppDelegate {
         print("PASS · duplicates → approved backup location → roles and lazy size → explicit retained copy → exact reviewed removal preserves shared database and backup → revocation")
     }
 
-    private func checkApplicationBackups() async throws {
+    private func checkExistingApplicationArchives() async throws {
         let cleaner = model.appCleaner
         let files = FileManager.default
-        guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing archive fixture") }
+        guard let fixture = model.cleanerFixtureRoot else { throw TestFailure(message: "Missing legacy archive fixture") }
         let original = fixture.appending(path: "Applications/Archive Probe.app")
         let bundleID = "org.fixture.archive"
+        let contents = original.appending(component: "Contents")
+        let executable = contents.appending(path: "MacOS/ArchiveProbe")
         let executableBytes = Data("#!/bin/sh\nexit 0\n".utf8)
-        let personalBytes = Data("Separate personal database".utf8)
-        func makeBundle(_ url: URL, version: String) throws {
-            let contents = url.appending(component: "Contents")
-            let executable = contents.appending(path: "MacOS/ArchiveProbe")
-            try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try PropertyListEncoder().encode(["CFBundleIdentifier": bundleID, "CFBundleName": "Archive Probe",
-                "CFBundleShortVersionString": version, "CFBundleVersion": "7", "CFBundleExecutable": "ArchiveProbe"])
-                .write(to: contents.appending(component: "Info.plist"))
-            try executableBytes.write(to: executable)
-            try files.setAttributes([.posixPermissions: 0o750], ofItemAtPath: executable.path)
-        }
-        try makeBundle(original, version: "1.2")
+        try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListEncoder().encode(["CFBundleIdentifier": bundleID, "CFBundleName": "Archive Probe",
+            "CFBundleShortVersionString": "1.2", "CFBundleVersion": "7", "CFBundleExecutable": "ArchiveProbe"])
+            .write(to: contents.appending(component: "Info.plist"))
+        try executableBytes.write(to: executable)
+        try files.setAttributes([.posixPermissions: 0o750], ofItemAtPath: executable.path)
         let support = fixture.appending(path: "Home/Library/Application Support/" + bundleID)
         try files.createDirectory(at: support, withIntermediateDirectories: true)
         let database = support.appending(component: "History.db")
+        let personalBytes = Data("Separate personal database".utf8)
         try personalBytes.write(to: database)
         cleaner.cancelReview()
         cleaner.dismissDropWarnings()
@@ -946,177 +943,73 @@ extension AppDelegate {
         cleaner.search = ""
         model.showAppCleaner()
         model.refreshAppCleaner()
-        try await waitForCleaner("archive candidate inventory") {
+        try await waitForCleaner("archive fixture inventory") {
             !cleaner.isBusy && cleaner.apps.contains { $0.bundleID == bundleID }
         }
-        guard let application = cleaner.apps.first(where: { $0.bundleID == bundleID }) else {
-            throw TestFailure(message: "Archive probe application is missing")
+        guard !cleaner.archiveSectionAvailable, !cleaner.availableModes.contains(.backups),
+              !model.commandChoices.contains(where: { $0.title == "Existing Archives" }),
+              let application = cleaner.apps.first(where: { $0.bundleID == bundleID }) else {
+            throw TestFailure(message: "A fresh installation exposed archive management, or the synthetic app is missing")
         }
-        cleaner.select(application)
-        try await settle()
-        try key("b", 11, .command)
-        try await waitForCleaner("keyboard archive review") {
-            self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy
+        try snapshot("cleaner-without-archive-section")
+        let entry = try await model.seedLegacyArchiveFixture(application)
+        guard cleaner.archiveSectionAvailable, entry.isVerified, files.fileExists(atPath: entry.archiveURL.path),
+              model.config.applicationBackupProtectedRoots.contains(entry.root.url.path) else {
+            throw TestFailure(message: "An existing verified v2.7 archive was not recognized or protected")
         }
-        guard let initial = cleaner.backupReview, case .create(let initialReview) = initial.action,
-              initialReview.source.originalURL.path == application.id, let firstSheet = window?.attachedSheet,
-              cleaner.backupCatalog?.entries.isEmpty != false else {
-            throw TestFailure(message: "Backup keyboard review changed files or selected another application")
-        }
-        try snapshot("backup-create-preview", target: firstSheet)
-        try key("\u{1b}", 53, target: firstSheet)
-        try await waitForCleaner("backup cancellation") { self.window?.attachedSheet == nil && cleaner.backupReview == nil }
-        guard files.fileExists(atPath: original.path), cleaner.backupCatalog?.entries.isEmpty != false else {
-            throw TestFailure(message: "Cancelling the backup review changed the application or created an archive")
-        }
-
-        model.showAppUpdates()
-        try await waitForCleaner("updates idle before archive offer") { !self.model.appUpdates.isBusy }
-        model.appUpdates.send(.checkNow)
-        try await waitForCleaner("synthetic significant upgrade offer") {
-            !self.model.appUpdates.isBusy && self.model.appUpdates.apps.contains { $0.bundleID == bundleID && $0.isMajor }
-        }
-        model.appUpdates.send(.searchChanged("Archive Probe"))
-        try await settle()
-        try snapshot("backup-update-offer")
-        guard let updateWindow = window, let updateSize = updateWindow.contentView?.bounds.size else {
-            throw TestFailure(message: "Updates window is missing")
-        }
-        try click(NSPoint(x: 397, y: updateSize.height - 192.5), target: updateWindow)
-        try await waitForCleaner("archive review from major update row") {
-            self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy
-        }
-        guard let create = cleaner.backupReview, case .create(let createReview) = create.action,
-              createReview.application.matchesReviewedCopy(application), let createSheet = window?.attachedSheet,
-              let createSize = createSheet.contentView?.bounds.size else {
-            throw TestFailure(message: "Significant upgrade did not review the exact shared-inventory copy")
-        }
-        try click(NSPoint(x: createSize.width - 112, y: 34), target: createSheet)
-        try await waitForCleaner("verified archive creation") {
-            !cleaner.isBusy && cleaner.backupCatalog?.entries.count == 1 && cleaner.backupCatalog?.pending == nil
-        }
-        guard let entry = cleaner.backupCatalog?.entries.first, entry.isVerified,
-              entry.archiveURL.pathExtension == "zip", files.fileExists(atPath: entry.archiveURL.path),
-              files.fileExists(atPath: entry.manifestURL.path), files.fileExists(atPath: original.path),
-              model.config.applicationBackupProtectedRoots.contains(entry.root.url.path),
-              try Data(contentsOf: database) == personalBytes else {
-            throw TestFailure(message: "Verified backup or archive root protection is incomplete")
-        }
-        try snapshot("backups-list")
-        try await checkApplicationBackupRestoration(entry: entry, original: original, fixture: fixture,
-            database: database, personalBytes: personalBytes, executableBytes: executableBytes)
-        let historicalRoot = fixture.appending(path: "Home/Library/Backups/Archive Probe Historical")
-        let loose = historicalRoot.appending(component: "Archive Probe.app")
-        try makeBundle(loose, version: "0.9")
-        try await checkLooseBackupMigration(root: historicalRoot, loose: loose, original: original, database: database, bytes: personalBytes, bundleID: bundleID)
-        print("PASS · application backup keyboard and major-update row → cancel → verified ZIP → integrity check → occupied restore blocked → exact restore preserves mode and data → explicit archive Trash → reviewed loose-copy migration")
-    }
-
-    private func checkApplicationBackupRestoration(entry: ApplicationBackupEntry, original: URL, fixture: URL,
-                                                   database: URL, personalBytes: Data, executableBytes: Data) async throws {
-        let cleaner = model.appCleaner
-        let files = FileManager.default
-        guard let backupWindow = window, let backupSize = backupWindow.contentView?.bounds.size else {
-            throw TestFailure(message: "Missing archive list window")
-        }
-        try click(NSPoint(x: 278, y: backupSize.height - 438), target: backupWindow)
-        try await waitForCleaner("explicit archive integrity verification") {
+        try await searchAndRun([("a", 0), ("r", 15), ("c", 8), ("h", 4), ("i", 34), ("v", 9), ("e", 14), ("s", 1)])
+        try await waitForCleaner("existing archives view") { cleaner.mode == .backups && !cleaner.isBusy }
+        try snapshot("existing-archives")
+        model.sendCleanerAction(.verifyBackup(entry.id))
+        try await waitForCleaner("existing archive integrity verification") {
             !cleaner.isBusy && cleaner.backupCatalog?.entries.first?.isVerified == true && cleaner.message == "Archive verification passed."
         }
-        try click(NSPoint(x: backupSize.width - 88, y: backupSize.height - 376), target: backupWindow)
-        try await waitForCleaner("occupied restore preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
+        model.sendCleanerAction(.reviewBackupRestore(entry.id))
+        try await waitForCleaner("occupied existing archive restore preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
         guard let blocked = cleaner.backupReview, case .restore(let blockedReview) = blocked.action,
               !blockedReview.canRestore, let blockedSheet = window?.attachedSheet else {
             throw TestFailure(message: "Restoration offered to overwrite an existing application")
         }
-        try snapshot("backup-restore-conflict", target: blockedSheet)
+        try snapshot("existing-archive-restore-conflict", target: blockedSheet)
         try key("\u{1b}", 53, target: blockedSheet)
         try await waitForCleaner("close occupied restore preview") { self.window?.attachedSheet == nil && cleaner.backupReview == nil }
-
         let detached = fixture.appending(component: ".Detached Archive Probe.app")
         try files.moveItem(at: original, to: detached)
         model.sendCleanerAction(.reviewBackupRestore(entry.id))
-        try await waitForCleaner("vacant restore preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
+        try await waitForCleaner("vacant existing archive restore preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
         guard let restore = cleaner.backupReview, case .restore(let restoreReview) = restore.action,
               restoreReview.canRestore, SmartDeleteTrashRoot.sameLocation(restoreReview.destination, original),
               let restoreSheet = window?.attachedSheet, let restoreSize = restoreSheet.contentView?.bounds.size else {
-            throw TestFailure(message: "Verified archive did not offer restoration to the original vacant path. " + (cleaner.message ?? ""))
+            throw TestFailure(message: "The old archive did not offer restoration to the original vacant path")
         }
-        try snapshot("backup-restore-preview", target: restoreSheet)
+        try snapshot("existing-archive-restore", target: restoreSheet)
         try click(NSPoint(x: restoreSize.width - 98, y: 34), target: restoreSheet)
-        try await waitForCleaner("verified application restoration") {
+        try await waitForCleaner("existing application restoration") {
             !cleaner.isBusy && cleaner.backupCatalog?.history.contains { $0.kind == .restore && $0.outcome == .committed } == true
         }
-        let restoredExecutable = original.appending(path: "Contents/MacOS/ArchiveProbe")
-        let permissions = try files.attributesOfItem(atPath: restoredExecutable.path)[.posixPermissions] as? NSNumber
-        guard try Data(contentsOf: restoredExecutable) == executableBytes, permissions?.intValue == 0o750,
+        let permissions = try files.attributesOfItem(atPath: executable.path)[.posixPermissions] as? NSNumber
+        guard try Data(contentsOf: executable) == executableBytes, permissions?.intValue == 0o750,
               files.fileExists(atPath: entry.archiveURL.path), files.fileExists(atPath: detached.path),
               try Data(contentsOf: database) == personalBytes else {
-            throw TestFailure(message: "Restoration changed metadata, the retained archive or personal data")
+            throw TestFailure(message: "Restoration changed metadata, retained archive or personal data")
         }
-        model.sendCleanerAction(.setBackupRetention(1))
-        try await waitForCleaner("retention preference") { !cleaner.isBusy && cleaner.backupCatalog?.retentionCount == 1 }
-        try click(NSPoint(x: backupSize.width - 68, y: backupSize.height - 438), target: backupWindow)
-        try await waitForCleaner("archive removal preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
+        model.sendCleanerAction(.reviewBackupRemoval(entry.id))
+        try await waitForCleaner("legacy archive removal preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
         guard let removal = cleaner.backupReview, case .remove(let removeReview) = removal.action,
               removeReview.entry.id == entry.id, let removeSheet = window?.attachedSheet,
               let removeSize = removeSheet.contentView?.bounds.size else { throw TestFailure(message: "Missing exact archive removal preview") }
-        try snapshot("backup-removal-preview", target: removeSheet)
+        try snapshot("existing-archive-removal", target: removeSheet)
         try click(NSPoint(x: removeSize.width - 111, y: 34), target: removeSheet)
-        try await waitForCleaner("archive Trash and activity") { !cleaner.isBusy && cleaner.backupCatalog?.entries.first?.isRemoved == true }
-        guard !files.fileExists(atPath: entry.directoryURL.path), files.fileExists(atPath: removeReview.trashURL.path),
-              try Data(contentsOf: restoredExecutable) == executableBytes, try Data(contentsOf: database) == personalBytes else {
-            throw TestFailure(message: "Archive removal touched the restored application or personal data")
+        try await waitForCleaner("last archive removed and section closed") {
+            !cleaner.isBusy && cleaner.backupCatalog?.entries.first?.isRemoved == true && !cleaner.archiveSectionAvailable && cleaner.mode == .activity
         }
-    }
-
-    private func checkLooseBackupMigration(root: URL, loose: URL, original: URL, database: URL, bytes: Data, bundleID: String) async throws {
-        let cleaner = model.appCleaner
-        let files = FileManager.default
-        model.showDuplicates()
-        try await waitForCleaner("initial duplicate refresh for migration") { !cleaner.isBusy && cleaner.hasScannedDuplicates }
-        model.approveDiscoveryRoots([root])
-        try await waitForCleaner("explicit loose backup discovery") {
-            !cleaner.isBusy && cleaner.duplicateGroups.contains { group in group.copies.contains { $0.role == .possibleBackup && $0.application.bundleID == bundleID } }
+        guard !cleaner.availableModes.contains(.backups), !files.fileExists(atPath: entry.directoryURL.path),
+              files.fileExists(atPath: removeReview.trashURL.path), try Data(contentsOf: executable) == executableBytes,
+              try Data(contentsOf: database) == personalBytes, model.config.applicationBackupProtectedRoots.contains(entry.root.url.path) else {
+            throw TestFailure(message: "Removing the old archive affected the installed application, data, or retained root protection")
         }
-        guard let old = cleaner.duplicateGroups.flatMap(\.copies).first(where: { $0.role == .possibleBackup && $0.application.bundleID == bundleID }) else {
-            throw TestFailure(message: "The approved historical copy is missing")
-        }
-        model.sendCleanerAction(.reviewBackupCreate(old.application))
-        try await waitForCleaner("historical archive preview") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
-        guard let archiveSheet = window?.attachedSheet, let archiveSize = archiveSheet.contentView?.bounds.size else {
-            throw TestFailure(message: "Missing historical archive review")
-        }
-        try click(NSPoint(x: archiveSize.width - 112, y: 34), target: archiveSheet)
-        try await waitForCleaner("verified historical archive keeps source") {
-            !cleaner.isBusy && cleaner.backupCatalog?.entries.contains { $0.manifest.source.version == "0.9" && $0.isVerified } == true
-        }
-        guard let migrated = cleaner.backupCatalog?.entries.first(where: { $0.manifest.source.version == "0.9" }),
-              files.fileExists(atPath: loose.path), files.fileExists(atPath: migrated.archiveURL.path) else {
-            throw TestFailure(message: "Archiving a loose copy moved its source automatically")
-        }
-        try snapshot("backup-loose-list")
-        guard let looseWindow = window, let looseSize = looseWindow.contentView?.bounds.size else {
-            throw TestFailure(message: "Missing loose archive list window")
-        }
-        try click(NSPoint(x: 525, y: looseSize.height - 438), target: looseWindow)
-        try await waitForCleaner("independent loose-copy migration review") { self.window?.attachedSheet != nil && cleaner.backupReview != nil && !cleaner.isBusy }
-        guard let migration = cleaner.backupReview, case .removeLooseSource(let migrationReview) = migration.action,
-              SmartDeleteTrashRoot.sameLocation(migrationReview.sourceURL, loose), let migrationSheet = window?.attachedSheet,
-              let migrationSize = migrationSheet.contentView?.bounds.size else { throw TestFailure(message: "Missing independent loose-copy removal review") }
-        try snapshot("backup-loose-migration-preview", target: migrationSheet)
-        try click(NSPoint(x: migrationSize.width - 111, y: 34), target: migrationSheet)
-        try await waitForCleaner("exact loose backup migration") {
-            !cleaner.isBusy && cleaner.backupCatalog?.history.contains { $0.kind == .sourceRemoval && $0.outcome == .committed } == true
-        }
-        guard !files.fileExists(atPath: loose.path), files.fileExists(atPath: migrationReview.trashURL.path),
-              files.fileExists(atPath: migrated.archiveURL.path), files.fileExists(atPath: original.path),
-              try Data(contentsOf: database) == bytes else { throw TestFailure(message: "Loose migration did not preserve its archive, installed copy and support data") }
-        model.removeDiscoveryRoot(root)
-        try await waitForCleaner("historical root revocation") { !cleaner.isBusy && (cleaner.preferences.additionalDiscoveryApprovals ?? []).isEmpty }
-        cleaner.mode = .activity
-        try await settle()
-        try snapshot("backup-activity")
+        try snapshot("existing-archive-activity")
+        print("PASS · fresh Cleaner hides Archives → legacy record restores Archives → verify → occupied restore blocked → exact restore preserves metadata and personal data → reviewed removal hides empty section")
     }
 
     private func waitForSmartDelete(_ description: String, condition: () -> Bool) async throws {
