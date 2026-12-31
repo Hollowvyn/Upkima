@@ -79,11 +79,13 @@ package enum ApplicationDataProtection {
         _ target: InstalledApplication, in snapshot: InstalledAppsSnapshot,
         authorizedLibrary: URL? = nil, intent: ApplicationDataIntent = .uninstall,
         activeApplicationPaths: Set<URL> = [], activeBundleIDs: Set<String> = [],
-        openPaths: Set<URL> = [], userProtectedDirectories: [String] = [], now: Date = Date()
+        openPaths: Set<URL> = [], userProtectedDirectories: [String] = [],
+        personalProtectionReason: String? = nil, now: Date = Date()
     ) throws -> ApplicationDataReview {
         let context = Context(target: target, snapshot: snapshot, intent: intent,
                               activePaths: activeApplicationPaths, activeIDs: activeBundleIDs,
-                              openPaths: openPaths, userProtectedDirectories: userProtectedDirectories, now: now)
+                              openPaths: openPaths, userProtectedDirectories: userProtectedDirectories,
+                              personalProtectionReason: personalProtectionReason, now: now)
         var warnings = context.blockedReason.map { [$0] } ?? []
         var candidates: [ApplicationDataCandidate] = []
         switch intent {
@@ -108,6 +110,14 @@ package enum ApplicationDataProtection {
                 }
             default:
                 warnings.append("The authorized Library could not be inspected without following a redirected path.")
+            }
+        }
+        if case .uninstall = intent,
+           let bundle = candidates.first(where: { $0.category == .applicationBundle }),
+           bundle.availability != .trash, bundle.availability != .managedRemoval {
+            candidates = candidates.map { candidate in
+                guard candidate.category != .applicationBundle && candidate.canSelect else { return candidate }
+                return candidate.protected("The application requires a manual or separately verified removal before its data can be reviewed for cleanup.")
             }
         }
         // Case aliases or overlapping metadata claims may refer to a single
@@ -137,7 +147,8 @@ package enum ApplicationDataProtection {
         _ candidate: ApplicationDataCandidate, from review: ApplicationDataReview,
         in snapshot: InstalledAppsSnapshot, afterRemoval: ApplicationRemovalEvidence? = nil,
         activeApplicationPaths: Set<URL> = [], activeBundleIDs: Set<String> = [],
-        openPaths: Set<URL> = [], userProtectedDirectories: [String]? = nil, now: Date = Date()
+        openPaths: Set<URL> = [], userProtectedDirectories: [String]? = nil,
+        personalProtectionReason: String? = nil, now: Date = Date()
     ) throws -> ApplicationDataCandidate {
         guard candidate.canSelect, review.candidates.contains(candidate) else {
             throw ApplicationDataProtectionError.protected(candidate.protectionReason ?? "This item is not authorized for removal.")
@@ -150,16 +161,49 @@ package enum ApplicationDataProtection {
         let intent = afterRemoval.map(ApplicationDataIntent.leftovers) ?? review.intent
         let context = Context(target: review.target, snapshot: snapshot, intent: intent,
                               activePaths: activeApplicationPaths, activeIDs: activeBundleIDs, openPaths: openPaths,
-                              userProtectedDirectories: protectedDirectories, now: now)
+                              userProtectedDirectories: protectedDirectories, personalProtectionReason: personalProtectionReason, now: now)
         guard sameRelatedCopies(review.relatedCopies, context.related) else {
             throw ApplicationDataProtectionError.reviewChanged
         }
         // Only re-inspect the selected item's metadata tree. Other candidates
         // remain independently bound to their reviewed identities and are
         // checked at their own mutation boundaries.
+        guard candidate.category != .applicationBundle || afterRemoval == nil else {
+            throw ApplicationDataProtectionError.reviewChanged
+        }
+        return try assessReviewed(candidate, from: review, context: context)
+    }
+
+    /// Validate the user's selected items before any removal starts. This
+    /// grants no mutation permission; installed-app data still requires exact
+    /// confirmed removal evidence in `revalidate` at its own effect boundary.
+    package static func validateSelection(
+        _ selectedIDs: Set<String>, from review: ApplicationDataReview, in snapshot: InstalledAppsSnapshot,
+        activeApplicationPaths: Set<URL> = [], activeBundleIDs: Set<String> = [],
+        openPaths: Set<URL> = [], userProtectedDirectories: [String]? = nil,
+        personalProtectionReason: String? = nil, now: Date = Date()
+    ) throws {
+        let protectedDirectories = userProtectedDirectories ?? review.userProtectedDirectories
+        try validateAuthorization(review, protectedDirectories: protectedDirectories)
+        let context = Context(target: review.target, snapshot: snapshot, intent: review.intent,
+                              activePaths: activeApplicationPaths, activeIDs: activeBundleIDs,
+                              openPaths: openPaths, userProtectedDirectories: protectedDirectories,
+                              personalProtectionReason: personalProtectionReason, now: now)
+        guard sameRelatedCopies(review.relatedCopies, context.related),
+              selectedIDs.isSubset(of: Set(review.candidates.filter(\.canSelect).map(\.id))) else {
+            throw ApplicationDataProtectionError.reviewChanged
+        }
+        if let reason = context.blockedReason { throw ApplicationDataProtectionError.protected(reason) }
+        for candidate in review.candidates where selectedIDs.contains(candidate.id) {
+            try Task.checkCancellation()
+            _ = try assessReviewed(candidate, from: review, context: context)
+        }
+    }
+
+    private static func assessReviewed(_ candidate: ApplicationDataCandidate, from review: ApplicationDataReview,
+                                       context: Context) throws -> ApplicationDataCandidate {
         let current: ApplicationDataCandidate
         if candidate.category == .applicationBundle {
-            guard afterRemoval == nil else { throw ApplicationDataProtectionError.reviewChanged }
             current = bundle(context)
         } else {
             guard let library = review.authorizedLibrary,
@@ -188,7 +232,8 @@ package enum ApplicationDataProtection {
     package static func revalidateManagedRemoval(
         from review: ApplicationDataReview, in snapshot: InstalledAppsSnapshot,
         activeApplicationPaths: Set<URL> = [], activeBundleIDs: Set<String> = [],
-        openPaths: Set<URL> = [], userProtectedDirectories: [String]? = nil, now: Date = Date()
+        openPaths: Set<URL> = [], userProtectedDirectories: [String]? = nil,
+        personalProtectionReason: String? = nil, now: Date = Date()
     ) throws -> ApplicationDataCandidate {
         guard review.intent == .uninstall,
               let original = review.candidates.first(where: { $0.category == .applicationBundle }),
@@ -199,7 +244,7 @@ package enum ApplicationDataProtection {
         try validateAuthorization(review, protectedDirectories: protectedDirectories)
         let context = Context(target: review.target, snapshot: snapshot, intent: .uninstall,
                               activePaths: activeApplicationPaths, activeIDs: activeBundleIDs, openPaths: openPaths,
-                              userProtectedDirectories: protectedDirectories, now: now)
+                              userProtectedDirectories: protectedDirectories, personalProtectionReason: personalProtectionReason, now: now)
         let current = bundle(context)
         guard sameRelatedCopies(review.relatedCopies, context.related),
               current.availability == .managedRemoval, current.identity == original.identity,
@@ -245,7 +290,7 @@ package enum ApplicationDataProtection {
 
         init(target: InstalledApplication, snapshot: InstalledAppsSnapshot, intent: ApplicationDataIntent,
              activePaths: Set<URL>, activeIDs: Set<String>, openPaths: Set<URL>,
-             userProtectedDirectories: [String], now: Date) {
+             userProtectedDirectories: [String], personalProtectionReason: String?, now: Date) {
             self.target = target
             self.snapshot = snapshot
             self.intent = intent
@@ -264,7 +309,9 @@ package enum ApplicationDataProtection {
                 ApplicationDataProtection.isRelatedProcess($0, to: target)
             }
             let age = now.timeIntervalSince(snapshot.discoveredAt)
-            if age < -2 || age > ApplicationDataProtection.freshness {
+            if let reason = ApplicationCleanerProtection.intrinsicReason(for: target) ?? personalProtectionReason {
+                blockedReason = reason
+            } else if age < -2 || age > ApplicationDataProtection.freshness {
                 blockedReason = "The installed application inventory is stale. Scan again."
             } else if snapshot.incomplete || !snapshot.applications.allSatisfy(\.metadataComplete) {
                 blockedReason = "The installed application inventory is incomplete. Scan again before removing data."
@@ -292,12 +339,21 @@ package enum ApplicationDataProtection {
                   }) else { return false }
             switch proof {
             case .movedToTrash(let trash):
-                guard trash.pathExtension.lowercased() == "app",
+                guard !hasRemainingCaskClaim(target, in: snapshot),
+                      trash.pathExtension.lowercased() == "app",
                       trash.pathComponents.contains(where: { [".trash", ".trashes"].contains($0.lowercased()) }),
                       let found = ApplicationDataIdentity.read(at: trash), found.isDirectory else { return false }
                 return found.file == target.identity
             case .verifiedManagedRemoval:
-                return target.source == .homebrew || target.source == .appStore || target.source == .vendorUpdater
+                return target.source == .homebrew && !hasRemainingCaskClaim(target, in: snapshot)
+            }
+        }
+
+        private static func hasRemainingCaskClaim(_ target: InstalledApplication, in snapshot: InstalledAppsSnapshot) -> Bool {
+            snapshot.caskLinks.values.joined().contains { claim in
+                claim.hasReceipt && (claim.path == target.url.path || target.homebrewLinks.contains {
+                    $0.brew == claim.brew && $0.token == claim.token
+                })
             }
         }
 
@@ -352,7 +408,7 @@ package enum ApplicationDataProtection {
         guard let stamp, stamp.isDirectory, stamp.file == target.identity else {
             return make(.protected, "The application bundle is missing, redirected, or changed.")
         }
-        guard target.location == .applicationRoot,
+        guard target.location == .applicationRoot || (target.location == .approvedDrop && target.isUserControlledCopy),
               target.url.pathExtension.lowercased() == "app",
               !permanentlyProtected(target.url, allowing: .applicationBundle) else {
             return make(.protected, "The copy is in a system, backup, development, or otherwise unverified location.")
@@ -364,15 +420,27 @@ package enum ApplicationDataProtection {
             return make(.protected, "The selected application or an associated process is using this bundle. Quit it safely and review again.")
         }
         switch target.source {
-        case .homebrew, .appStore, .vendorUpdater:
-            return make(.managedRemoval, "Use the verified installation source's removal mechanism with separate confirmation.", nil,
-                        "Managed removal may be irreversible.")
+        case .homebrew:
+            guard target.homebrewLinks.count == 1, let claim = target.homebrewLinks.first,
+                  claim.verified, claim.hasReceipt, claim.path == target.url.path else {
+                return make(.reviewOnly, "Homebrew's ownership of this exact application copy could not be verified.")
+            }
+            return make(.managedRemoval, "Verify the exact Homebrew removal with separate confirmation.", nil,
+                        "Homebrew removal may be irreversible.")
+        case .vendorUpdater:
+            return make(.reviewOnly, "Use the vendor's verified removal instructions. Do not remove its data before confirming the application is gone.")
         case .conflicting, .unknown:
             return make(.reviewOnly, "The installation source is uncertain. Verify the appropriate removal method.")
+        case .appStore:
+            guard target.fromStore, target.isUserControlledCopy, target.homebrewLinks.isEmpty else {
+                return make(.reviewOnly, "This App Store copy is not verified for a user-controlled Trash removal.")
+            }
+            return make(.trash, nil, nil, "Only the exact reviewed App Store application copy will be moved.")
         case .manual:
-            // Moving the bundle as an opaque directory does not follow any
-            // embedded framework symlink. The fresh inventory verifies bundle
-            // identity, executable, version and installation source.
+            guard target.isUserControlledCopy, target.homebrewLinks.isEmpty else {
+                return make(.reviewOnly, "The bundle is not verified for a user-controlled Trash removal.")
+            }
+            // Moving the opaque bundle never follows embedded framework symlinks.
             return make(.trash, nil, nil, "Only the exact reviewed application copy will be moved.")
         }
     }

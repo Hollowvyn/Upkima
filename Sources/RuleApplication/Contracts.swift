@@ -16,16 +16,18 @@ package struct StoreRecords: Sendable, Equatable {
     package var checkpoints: [WatchBaseline]
     package var work: WorkLedger?
     package var appUpdates: Data?
+    package var applicationManagement: Data?
 
     package init(configuration: Configuration = Configuration(), history: [Activity] = [],
                  intent: Data? = nil, exclusions: [WatchExclusion] = [],
-                 checkpoints: [WatchBaseline] = [], appUpdates: Data? = nil) {
+                 checkpoints: [WatchBaseline] = [], appUpdates: Data? = nil, applicationManagement: Data? = nil) {
         self.configuration = configuration
         self.history = history
         self.intent = intent
         self.exclusions = exclusions
         self.checkpoints = checkpoints
         self.appUpdates = appUpdates
+        self.applicationManagement = applicationManagement
     }
 
     package func validatePendingOperation() throws {

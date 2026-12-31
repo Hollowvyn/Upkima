@@ -23,7 +23,7 @@ package struct ApplicationDataIdentity: Codable, Equatable, Hashable, Sendable {
 
     package var isDirectory: Bool { mode & S_IFMT == S_IFDIR }
 
-    private init(metadata: stat, parent: stat) {
+    init(metadata: stat, parent: stat) {
         file = ApplicationFileIdentity(metadata: metadata)
         self.parent = ApplicationFileIdentity(metadata: parent)
         mode = metadata.st_mode

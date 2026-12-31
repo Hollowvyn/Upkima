@@ -83,6 +83,19 @@ package final class Store: RecordStore {
         try transaction { $0.appUpdates = data }
     }
 
+    /// The application journal shares the authenticated store transaction but
+    /// never competes with the folder journal's pending intent or retention.
+    package func loadApplicationManagement() throws -> Data? { try read().applicationManagement }
+
+    package func saveApplicationManagement(_ data: Data, replacing expected: Data?) throws {
+        try transaction { state in
+            guard state.applicationManagement == expected else {
+                throw StorageError("Application management records changed. Review the current activity before continuing.")
+            }
+            state.applicationManagement = data
+        }
+    }
+
     /// Call after startup reconciliation succeeds. Keep the safety copy through the migration session.
     package func retireLegacyArchiveAfterVerifiedRestart() throws {
         dispatchPrecondition(condition: .notOnQueue(Self.queue))

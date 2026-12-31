@@ -11,6 +11,11 @@ package struct ApplicationOpenFileEvidence: Sendable {
 
     package let paths: Set<URL>
     package let status: Status
+
+    package init(paths: Set<URL>, status: Status) {
+        self.paths = paths
+        self.status = status
+    }
 }
 
 /// Supplemental evidence for explicitly requested diagnostics, restricted to

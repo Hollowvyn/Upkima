@@ -4,6 +4,7 @@ import FileSafety
 import HomebrewUpdate
 import InstalledApps
 import LocalStore
+import RuleApplication
 import MacAppUpdates
 import UserNotifications
 
@@ -15,7 +16,14 @@ final class ApplicationProtectionSource {
 
     func allowsReplacement(at path: String) throws -> Bool {
         guard let store else { throw CocoaError(.fileReadUnknown) }
-        let protected = try store.read().configuration.protectedDirectoryPaths
+        let records = try store.read()
+        if let management = records.applicationManagement {
+            let appRecord = try JSONDecoder().decode(ApplicationManagementRecord.self, from: management)
+            guard appRecord.pending == nil else {
+                throw StorageError("Review the interrupted application operation in App Cleaner before updating.")
+            }
+        }
+        let protected = records.configuration.protectedDirectoryPaths
         return !ApplicationPathProtection.overlapsUserProtectedDirectory(path, protectedDirectories: protected)
     }
 }

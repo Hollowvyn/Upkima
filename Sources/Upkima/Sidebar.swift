@@ -48,6 +48,17 @@ struct Sidebar: View {
                     .foregroundStyle(selected ? Color.pine : .primary)
                     .background(selected ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
             }.accessibilityAddTraits(model.destination == .appUpdates ? .isSelected : [])
+            Button(action: model.showAppCleaner) {
+                let selected = model.destination == .appCleaner
+                HStack {
+                    Image(systemName: "sparkles.rectangle.stack")
+                    Text("App Cleaner").fontWeight(selected ? .medium : .regular)
+                    Spacer()
+                    if model.appCleaner.isBusy { ProgressView().controlSize(.small) }
+                }.padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
+                    .foregroundStyle(selected ? Color.pine : .primary)
+                    .background(selected ? Color.pine.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
+            }.accessibilityAddTraits(model.destination == .appCleaner ? .isSelected : [])
             Button(action: model.showSettings) {
                 HStack {
                     Image(systemName: "gearshape")

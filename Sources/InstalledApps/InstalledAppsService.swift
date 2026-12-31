@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import FileSafety
 import Foundation
 import HomebrewUpdate
 
@@ -7,6 +8,12 @@ private struct DiscoveryRoot: Sendable {
     let url: URL
     let location: ApplicationLocation
     var optional = false
+}
+
+private struct ApprovedDrop: Equatable, Sendable {
+    let url: URL
+    let identity: ApplicationFileIdentity
+    let parentIdentity: ApplicationFileIdentity
 }
 
 /// A single local inventory can be used by different features without sharing
@@ -21,6 +28,7 @@ package actor InstalledAppsService {
     private let runningApplications: RunningApplications
     private let owns: VerifyOwnership
     private var additionalRoots: [DiscoveryRoot] = []
+    private var approvedDrops: [String: ApprovedDrop] = [:]
     private var generation = 0
     private var last: InstalledAppsSnapshot?
     private var pending: Pending?
@@ -56,6 +64,20 @@ package actor InstalledAppsService {
         self.owns = owns
     }
 
+    /// An app inventory establishes usage in its configured home only. An
+    /// unrelated or backup home's Library cannot inherit that evidence from
+    /// a directory picker, even when both contain the same bundle-ID paths.
+    package func authorizedSupportLibrary(_ selected: URL) -> URL? {
+        let expected = supportHome.appendingPathComponent("Library", isDirectory: true)
+        guard selected.isFileURL,
+              ApplicationPathProtection.userProtectionReason(for: selected.path, userProtectedDirectories: [expected.path]) != nil,
+              ApplicationPathProtection.userProtectionReason(for: expected.path, userProtectedDirectories: [selected.path]) != nil,
+              let configured = ApplicationDataIdentity.read(at: expected),
+              let chosen = ApplicationDataIdentity.read(at: selected),
+              configured.matchesDirectoryLocation(chosen) else { return nil }
+        return expected
+    }
+
     package func cachedSnapshot() -> InstalledAppsSnapshot? { last }
 
     /// Process facts can change independently of the disk inventory. Obtain
@@ -68,9 +90,42 @@ package actor InstalledAppsService {
     /// snapshots and a pending scan if the approved roots change during discovery.
     package func setAdditionalRoots(_ urls: [URL]) {
         var seen = Set(roots.map { $0.url.path })
-        let unique = urls.filter { $0.isFileURL && seen.insert($0.path).inserted }
+        let unique = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() != "app" && seen.insert($0.path).inserted }
         guard unique != additionalRoots.map(\.url) else { return }
         additionalRoots = unique.map { DiscoveryRoot(url: $0, location: .additional) }
+        invalidateSnapshot()
+    }
+
+    /// A drop authorizes inventory of the selected app only. Do not enroll its
+    /// parent or inherit approval when a different bundle appears at that path.
+    package func approveDroppedApplications(_ urls: [URL]) -> DroppedApplicationApproval {
+        var accepted = [URL]()
+        var rejected = [URL]()
+        var seen = Set<String>()
+        var changed = false
+        for candidate in urls {
+            guard let app = ApplicationBundleMetadata(at: candidate), app.metadataComplete,
+                  !app.url.deletingLastPathComponent().pathComponents.contains(where: {
+                      $0.lowercased().hasSuffix(".app")
+                  }),
+                  let parent = canonicalMetadataURL(app.url.deletingLastPathComponent()),
+                  let parentIdentity = ApplicationFileIdentity.read(at: parent) else {
+                rejected.append(candidate)
+                continue
+            }
+            guard seen.insert(app.url.path).inserted else { continue }
+            accepted.append(app.url)
+            let drop = ApprovedDrop(url: app.url, identity: app.identity, parentIdentity: parentIdentity)
+            if approvedDrops[app.url.path] != drop {
+                approvedDrops[app.url.path] = drop
+                changed = true
+            }
+        }
+        if changed { invalidateSnapshot() }
+        return DroppedApplicationApproval(accepted: accepted, rejected: rejected)
+    }
+
+    private func invalidateSnapshot() {
         generation += 1
         last = nil
         pending?.task.cancel()
@@ -88,7 +143,9 @@ package actor InstalledAppsService {
             self.pending = pending
             flight = pending
         } else {
-            let scanner = InventoryScanner(roots: roots + additionalRoots, prefixes: prefixes, supportHome: supportHome, owns: owns)
+            let scanner = InventoryScanner(roots: roots + additionalRoots,
+                                           approvedDrops: approvedDrops.values.sorted { $0.url.path < $1.url.path },
+                                           prefixes: prefixes, supportHome: supportHome, owns: owns)
             let readRunning = runningApplications
             // Enumeration is synchronous, potentially slow filesystem I/O.
             // Keep it outside the caller and service actors. The service owns
@@ -169,6 +226,7 @@ package actor InstalledAppsService {
 
 private struct InventoryScanner: Sendable {
     let roots: [DiscoveryRoot]
+    let approvedDrops: [ApprovedDrop]
     let prefixes: [URL]
     let supportHome: URL
     let owns: InstalledAppsService.VerifyOwnership
@@ -232,6 +290,39 @@ private struct InventoryScanner: Sendable {
                 unreadable.insert(root.url)
                 continue
             }
+        }
+
+        for drop in approvedDrops {
+            try Task.checkCancellation()
+            // A copy already found through an authorized app root keeps that
+            // root's location and ordinary inventory identity.
+            if applications.contains(where: { $0.url.path == drop.url.path }) { continue }
+            let parent = drop.url.deletingLastPathComponent()
+            guard canonicalMetadataURL(parent)?.path == parent.path,
+                  ApplicationFileIdentity.read(at: parent) == drop.parentIdentity else {
+                unreadable.insert(drop.url)
+                continue
+            }
+            var status = stat()
+            if lstat(drop.url.path, &status) != 0 {
+                // Explicitly removed app under the same directory is absent.
+                // An inaccessible or redirected path is incomplete evidence.
+                if errno != ENOENT { unreadable.insert(drop.url) }
+                continue
+            }
+            guard status.st_mode & S_IFMT == S_IFDIR,
+                  ApplicationFileIdentity(metadata: status) == drop.identity,
+                  let app = try application(at: drop.url, location: .approvedDrop, started: started,
+                                            running: running, links: links.values, byPath: byPath,
+                                            caskDiscoveryComplete: !links.incomplete),
+                  app.identity == drop.identity,
+                  ApplicationFileIdentity.read(at: parent) == drop.parentIdentity else {
+                unreadable.insert(drop.url)
+                continue
+            }
+            if !app.metadataComplete { unreadable.insert(drop.url) }
+            seen.insert(drop.url.path)
+            applications.append(app)
         }
 
         // A running copy can be outside conventional app roots, including on
@@ -318,7 +409,20 @@ private struct InventoryScanner: Sendable {
     }
 
     private func isUserControlled(_ app: ApplicationBundleMetadata, location: ApplicationLocation) -> Bool {
-        guard location == .applicationRoot, app.metadataComplete, app.hasExecutable else { return false }
+        guard app.metadataComplete, app.hasExecutable else { return false }
+        if location == .approvedDrop {
+            let parent = app.url.deletingLastPathComponent()
+            let ordinary = ["Applications", "Desktop", "Downloads"].compactMap {
+                canonicalMetadataURL(supportHome.appendingPathComponent($0))?.path
+            }
+            // Exact, user-controlled standalone drops in ordinary locations
+            // are reviewable. Arbitrary personal, backup, repository and
+            // external locations do not gain mutation permission from a drop.
+            guard ordinary.contains(parent.path), ApplicationPathProtection.kind(of: parent.path) == nil,
+                  ApplicationPathProtection.repositoryReason(in: parent.path) == nil else { return false }
+        } else {
+            guard location == .applicationRoot else { return false }
+        }
         var status = stat()
         let files = FileManager.default
         return lstat(app.url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFDIR &&

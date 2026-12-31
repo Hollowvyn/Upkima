@@ -91,10 +91,18 @@ extension AppSession {
     }
 
     func showAppUpdates() {
-        router.pendingAppUpdates = busy || sheet != nil
+        router.pendingAppUpdates = busy || sheet != nil || appCleaner.confirmation != nil
         guard !router.pendingAppUpdates else { return }
         router.updates()
         notice = nil
+    }
+
+    func showAppCleaner() {
+        guard !busy, !hasPresentation else { return }
+        let enteringCleaner = destination != .appCleaner
+        router.cleaner()
+        notice = nil
+        if !appCleaner.hasScanned || (enteringCleaner && appCleaner.review == nil) { refreshAppCleaner() }
     }
 
     func screen(for folder: WatchedFolder) -> FolderScreen {

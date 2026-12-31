@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.canQuit else {
             if model.appUpdates.isInstalling { showAppUpdates() }
+            else if model.appCleaner.isMutating { showAppCleaner() }
             NSSound.beep()
             return .terminateCancel
         }
@@ -199,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         model.appUpdates.send(.searchChanged(""))
         model.showAppUpdates()
     }
+    @objc func showAppCleaner() { show(); model.showAppCleaner() }
     @objc func settings() { show(); model.showSettings() }
     @objc func preview() { show(); model.preview() }
     @objc func toggle() { model.toggleWatch() }
@@ -276,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(.separator())
         let count = model.appUpdates.updateCount
         item(count > 0 ? "App Updates (\(count))" : "App Updates", #selector(showAppUpdates), enabled: ready)
+        item("App Cleaner", #selector(showAppCleaner), enabled: ready)
         item(model.updates.newer ? "Settings…  •  Update available" : "Settings…", #selector(settings), enabled: ready)
         menu.addItem(withTitle: "Quit \(AppBuild.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             .isEnabled = model.canQuit

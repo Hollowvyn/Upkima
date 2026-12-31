@@ -1,6 +1,7 @@
 import AppKit
 import AppUpdates
 import AppUpdatesFeature
+import AppCleanerFeature
 import FolderFeatures
 import InstalledApps
 import LocalStore
@@ -24,6 +25,8 @@ final class AppSession {
     let applicationProtection: ApplicationProtectionSource
     let appUpdateRuntime: UpdateRuntime
     let appUpdates: AppUpdatesViewModel
+    let appCleaner = AppCleanerViewModel()
+    let cleanerFixtureRoot: URL?
     // Payloads live only in the window session. A presentation identity
     // distinguishes two successive edits of the same rule.
     var presentedSheet: (id: UUID, value: Sheet)?
@@ -37,8 +40,17 @@ final class AppSession {
     var selectedCommandID: Command.ID?
     var hotkeyWorks = false
     var login = SMAppService.Status.notRegistered
-    var config = Configuration() { didSet { activityModel.show(folder) } }
+    var config = Configuration() {
+        didSet {
+            activityModel.show(folder)
+            appCleaner.updateProtectedDirectories(config.protectedDirectoryPaths)
+        }
+    }
     var runtime: AutomationRuntime?
+    @ObservationIgnored var cleanerJournal: ApplicationCleanupJournal?
+    @ObservationIgnored var cleanerService: ApplicationCleanerService?
+    @ObservationIgnored var cleanerTask: Task<Void, Never>?
+    @ObservationIgnored var cleanerManagedReview: ApplicationCleanerManagedReview?
     @ObservationIgnored var store: Store?
     @ObservationIgnored var repository: FolderRepository?
     @ObservationIgnored var rules: RuleService?
@@ -48,7 +60,11 @@ final class AppSession {
     init(directory: URL, testing: Bool) {
         self.directory = directory
         self.testing = testing
-        let inventory = InstalledAppsService()
+        let fixture = testing || AppBuild.isDebug ? directory.appending(component: "CleanerFixture") : nil
+        cleanerFixtureRoot = fixture
+        let inventory = fixture.map {
+            InstalledAppsService(roots: [$0.appending(component: "Applications")], supportHome: $0.appending(component: "Home"))
+        } ?? InstalledAppsService()
         let registry = ApplicationOperationRegistry()
         let protection = ApplicationProtectionSource()
         installedApps = inventory
@@ -67,9 +83,9 @@ final class AppSession {
     var active: Set<UUID> { runtime?.active ?? [] }
     var issues: [UUID: String] { runtime?.issues ?? [:] }
     var busy: Bool { work != nil || failure != nil }
-    var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling }
-    var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling }
-    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil }
+    var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling && !appCleaner.isMutating && appCleaner.pending == nil }
+    var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling && !appCleaner.isMutating }
+    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool { folder?.rules.contains(where: \.enabled) == true }
     var history: [Activity] {
@@ -88,7 +104,7 @@ final class AppSession {
     }
 
     func open(files: (any FileEffects)? = nil) async {
-        guard !opening else { return }
+        guard !opening, !appCleaner.isMutating else { return }
         opening = true
         applicationProtection.store = nil
         work = "Opening local database…"
@@ -138,6 +154,7 @@ final class AppSession {
             self.rules = RuleService(repository: repository, protectedPath: directory.path)
             self.runtime = runtime
             config = configuration
+            await attachAppCleaner(connection)
             router.select(configuration.folders.first?.id)
             activityModel.show(folder)
             AppUpdateServices.start(session: self)
@@ -191,6 +208,7 @@ final class AppSession {
         review = nil
         store = nil
         applicationProtection.store = nil
+        cleanerTask?.cancel()
         appUpdateRuntime.detachStorage()
         repository = nil
         rules = nil

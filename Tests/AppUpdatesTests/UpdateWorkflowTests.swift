@@ -84,6 +84,24 @@ struct UpdateWorkflowTests {
         #expect(scene.notifications.count == 1)
     }
 
+    @Test func cleanupInvalidatesOffersAndRepeatsAnAlreadyRunningScan() async throws {
+        let scene = try UpdateScenario()
+        let (runtime, model) = scene.model()
+        model.send(.checkNow)
+        try await eventually { !model.isBusy && scene.scans == 1 }
+        let offer = try #require(model.apps.first)
+        #expect(runtime.canUpdate(offer))
+        scene.pauseNextScan = true
+        model.send(.checkNow)
+        try await eventually { scene.resumeScan != nil }
+        runtime.inventoryDidChange()
+        #expect(!runtime.canUpdate(offer))
+        #expect(model.warning?.contains("Installed applications changed") == true)
+        scene.resumeScan?.resume()
+        try await eventually { !model.isBusy && scene.scans == 3 }
+        #expect(runtime.canUpdate(offer))
+    }
+
     @Test func legacySavedOfferWithoutCopyIdentityRequiresFreshReview() async throws {
         let scene = try UpdateScenario()
         let (_, first) = scene.model()
@@ -300,6 +318,8 @@ private final class UpdateScenario {
     var failLoad = false
     var offline = false
     var scans = 0
+    var pauseNextScan = false
+    var resumeScan: CheckedContinuation<Void, Never>?
     var pauseNextInstall = false
     var resumeInstall: CheckedContinuation<Void, Never>?
 
@@ -357,8 +377,13 @@ private final class UpdateScenario {
         return saved
     }
 
-    private func scan() -> ScanResult {
+    private func scan() async -> ScanResult {
         scans += 1
+        if pauseNextScan {
+            pauseNextScan = false
+            await withCheckedContinuation { resumeScan = $0 }
+            resumeScan = nil
+        }
         let offered = offers.map { app in
             if let replacement, replacement.id == app.id { return replacement }
             return app

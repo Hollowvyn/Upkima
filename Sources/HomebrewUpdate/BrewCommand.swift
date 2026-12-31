@@ -8,6 +8,7 @@ enum BrewCommand: Sendable, Equatable {
     case caskInfo(String)
     case caskCheck(String)
     case caskUpgrade(String, directory: String)
+    case caskUninstall(String)
 
     enum Failure: Error, Equatable {
         case launch, timedOut, unsuccessful, invalidOutput
@@ -23,6 +24,8 @@ enum BrewCommand: Sendable, Equatable {
             ["outdated", "--cask", "--json=v2", "--greedy-auto-updates", "homebrew/cask/\(token)"]
         case let .caskUpgrade(token, directory):
             ["upgrade", "--cask", "--no-quit", "--require-sha", "--appdir=\(directory)", "homebrew/cask/\(token)"]
+        case let .caskUninstall(token):
+            ["uninstall", "--cask", "homebrew/cask/\(token)"]
         }
     }
 
@@ -44,13 +47,18 @@ enum BrewCommand: Sendable, Equatable {
         process.arguments = arguments
         var environment = ProcessInfo.processInfo.environment
         switch self {
-        case .caskInfo, .caskCheck, .caskUpgrade:
+        case .caskInfo, .caskCheck, .caskUpgrade, .caskUninstall:
             // Keep package restrictions but never inherit unsafe flags, source
             // overrides or an instruction to refresh while changing the app.
             environment = environment.filter {
                 !$0.key.hasPrefix("HOMEBREW_") || $0.key.hasPrefix("HOMEBREW_FORBID")
             }
-            environment["HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK"] = "1"
+            if case .caskUninstall = self {
+                // Keep Homebrew's normal dependent check for removals.
+                environment.removeValue(forKey: "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK")
+            } else {
+                environment["HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK"] = "1"
+            }
             if case .caskCheck = self {
                 environment["HOMEBREW_FORCE_API_AUTO_UPDATE"] = "1"
                 environment["HOMEBREW_API_AUTO_UPDATE_SECS"] = "0"
@@ -89,7 +97,7 @@ enum BrewCommand: Sendable, Equatable {
 
         let status: Int32?
         if !readsOutput && self != .refresh {
-            // Once Homebrew can replace the bundle, wait for it even if the caller cancels.
+            // Once Homebrew can replace or remove the bundle, wait even if the caller cancels.
             status = await Task { await exits.first { _ in true } }.value
         } else {
             let timer = Task {

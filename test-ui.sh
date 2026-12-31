@@ -72,7 +72,8 @@ else
     guest_dir="$("$tart" exec "$vm" /usr/bin/mktemp -d /tmp/UpkimaUI.XXXXXXXX)"
     "$tart" exec -i "$vm" /bin/sh -ec 'cat > "$1"; chmod 700 "$1"' sh "$guest_dir/Upkima" <"$bin/Upkima"
 
-    guest_env=("TEST_LARGE_FOLDER=${TEST_LARGE_FOLDER:-0}" "TEST_CLEANUP_ONLY=${TEST_CLEANUP_ONLY:-0}")
+    guest_env=("TEST_LARGE_FOLDER=${TEST_LARGE_FOLDER:-0}" "TEST_CLEANUP_ONLY=${TEST_CLEANUP_ONLY:-0}"
+               "TEST_CLEANER_ONLY=${TEST_CLEANER_ONLY:-0}")
     if [[ -n "${TEST_SNAPSHOTS:-}" ]]; then
         "$tart" exec "$vm" /bin/mkdir "$guest_dir/snapshots"
         guest_env+=("TEST_SNAPSHOTS=$guest_dir/snapshots")

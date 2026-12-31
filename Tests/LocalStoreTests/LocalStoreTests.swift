@@ -202,7 +202,48 @@ import Testing
         _ = try fixture.writeLegacy(version: 3)
         try fixture.openAndClose()
         let target = try fixture.recordsFile()
-        try deleteUpdatesRow(at: target)
+        try deleteRecord(.appUpdates, at: target)
+        #expect(throws: StorageError.self) { try fixture.open() }
+    }
+
+    @Test func applicationJournalPersistsIndependentlyOfFolderActivityAndRejectsStaleWriters() throws {
+        let fixture = try Fixture()
+        let pending = Data("PrivateApplicationManagement".utf8)
+        let later = Data("Verified application move".utf8)
+        let updates = Data([1, 2, 3])
+        let folder = UUID()
+        do {
+            let store = try fixture.open()
+            #expect(try store.loadApplicationManagement() == nil)
+            try store.saveApplicationManagement(pending, replacing: nil)
+            #expect(throws: StorageError.self) { try store.saveApplicationManagement(later, replacing: nil) }
+            #expect(try store.loadApplicationManagement() == pending)
+            try store.saveAppUpdates(updates)
+            try store.transaction { state in
+                state.history = (0..<501).map { Activity(folderID: folder, ruleName: "File", source: "receipt-\($0)", destination: "Filed") }
+            }
+            #expect(try store.read().history.count == 500)
+            #expect(try store.loadApplicationManagement() == pending)
+            try FolderRepository(store).clearHistory()
+            #expect(try store.loadApplicationManagement() == pending)
+        }
+        try fixture.checkNoPlaintext()
+        let reopened = try fixture.open()
+        #expect(try reopened.loadApplicationManagement() == pending)
+        #expect(try reopened.loadAppUpdates() == updates)
+        #expect(try reopened.read().history.isEmpty)
+        try reopened.saveApplicationManagement(later, replacing: pending)
+        #expect(try reopened.loadApplicationManagement() == later)
+        #expect(throws: StorageError.self) { try reopened.saveApplicationManagement(pending, replacing: pending) }
+    }
+
+    @Test @MainActor func missingApplicationJournalRecordFailsManifestVerificationOnReopen() throws {
+        let fixture = try Fixture()
+        do {
+            let store = try fixture.open()
+            try store.saveApplicationManagement(Data([1, 2, 3]), replacing: nil)
+        }
+        try deleteRecord(.applicationManagement, at: fixture.recordsFile())
         #expect(throws: StorageError.self) { try fixture.open() }
     }
 
@@ -232,13 +273,13 @@ import Testing
         #expect(recovered.intent == nil)
     }
 
-    @MainActor private func deleteUpdatesRow(at url: URL) throws {
+    @MainActor private func deleteRecord(_ kind: RecordKind, at url: URL) throws {
         let schema = Schema(versionedSchema: LocalStoreSchema.self)
         let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, migrationPlan: LocalStoreMigrations.self, configurations: [configuration])
         let context = ModelContext(container)
         let rows = try context.fetch(FetchDescriptor<LocalStoreSchema.Record>())
-        context.delete(try #require(rows.first { $0.kind == RecordKind.appUpdates.rawValue }))
+        context.delete(try #require(rows.first { $0.kind == kind.rawValue }))
         try context.save()
     }
 
@@ -418,9 +459,10 @@ private final class Fixture {
         for case let url as URL in files where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
             let bytes = try Data(contentsOf: url)
             #expect(bytes.range(of: Data("PrivateApp".utf8).base64EncodedData()) == nil)
-            for marker in ["PrivateInbox", "PrivateInvoice", "PrivateDocument", "PrivateApp"] {
+            for marker in ["PrivateInbox", "PrivateInvoice", "PrivateDocument", "PrivateApp", "PrivateApplicationManagement"] {
                 #expect(bytes.range(of: Data(marker.utf8)) == nil)
             }
+            #expect(bytes.range(of: Data("PrivateApplicationManagement".utf8).base64EncodedData()) == nil)
         }
     }
 }

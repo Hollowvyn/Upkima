@@ -1,0 +1,381 @@
+import AppKit
+import AppCleanerFeature
+import InstalledApps
+import LocalStore
+import RuleApplication
+import UniformTypeIdentifiers
+
+/// The shell supplies local storage and macOS presentation to the Cleaner.
+/// Its worker and selections remain alive independently of the app window.
+extension AppSession {
+    func attachAppCleaner(_ connection: Store) async {
+        // A reopened store replaces the idle service. A pending operation is
+        // authenticated and reconciled before the user can start another.
+        cleanerTask?.cancel()
+        appCleaner.end()
+        cleanerManagedReview = nil
+        let journal = ApplicationCleanupJournal(read: { [weak connection] in
+            guard let connection else { throw StorageError("Local storage is unavailable.") }
+            return try connection.loadApplicationManagement()
+        }, write: { [weak connection] expected, replacement in
+            guard let connection else { throw StorageError("Local storage is unavailable.") }
+            try connection.saveApplicationManagement(replacement, replacing: expected)
+        })
+        let protection: @Sendable () async throws -> ApplicationCleanerProtection = { [weak connection] in
+            guard let connection else { throw StorageError("Local storage is unavailable.") }
+            let preferences = try await journal.record().preferences
+            let config = try connection.read().configuration
+            return ApplicationCleanerProtection(userProtectedDirectories: config.protectedDirectoryPaths,
+                                                lockedBundleIDs: preferences.protectedBundleIDs,
+                                                lockedPaths: preferences.protectedPaths,
+                                                protectRunningApplications: preferences.protectRunningApps)
+        }
+        let service: ApplicationCleanerService
+        if let fixture = cleanerFixtureRoot {
+            service = ApplicationCleanerService(inventory: installedApps, registry: applicationOperations,
+                                                journal: journal, readProtection: protection,
+                                                trash: ApplicationTrashMutation(trashDirectory: { _ in fixture.appending(component: ".Trash") }),
+                                                quitApplication: { _ in false },
+                                                inspectOpenFiles: { _, _ in ApplicationOpenFileEvidence(paths: [], status: .unavailable) },
+                                                allowManagedRemoval: false)
+        } else {
+            service = ApplicationCleanerService(inventory: installedApps, registry: applicationOperations,
+                                                journal: journal, readProtection: protection)
+        }
+        cleanerJournal = journal
+        cleanerService = service
+        do {
+            let record = try await journal.record()
+            appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
+            // Real approved roots never carry over into Debug fixtures.
+            if cleanerFixtureRoot == nil { await installedApps.setAdditionalRoots(record.preferences.additionalDiscoveryRoots) }
+            if record.pending != nil { recoverAppCleaner(service) }
+        } catch {
+            appCleaner.report("Couldn’t verify Cleaner activity. \(error.localizedDescription)")
+        }
+    }
+
+    private func recoverAppCleaner(_ service: ApplicationCleanerService) {
+        guard appCleaner.begin(.recovering) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await service.recover()
+                try await loadCleanerRecord(service)
+                appCleaner.end(message: "Reviewed the interrupted application operation. See Activity.")
+            } catch {
+                try? await loadCleanerRecord(service)
+                appCleaner.end(message: error.localizedDescription)
+            }
+            if destination == .appCleaner && !appCleaner.hasScanned { refreshAppCleaner() }
+        }
+    }
+
+    func cleanerIcon(_ url: URL) -> NSImage? {
+        guard !testing, FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return NSWorkspace.shared.icon(forFile: url.path)
+    }
+
+    func refreshAppCleaner() {
+        guard let service = cleanerService, appCleaner.begin(.scanning) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let fixture = cleanerFixtureRoot { try await Self.prepareCleanerFixture(fixture) }
+                let snapshot = try await service.refresh()
+                guard cleanerService === service else { return }
+                appCleaner.replaceInventory(snapshot)
+                try await loadCleanerRecord(service)
+                appCleaner.end()
+            } catch { appCleaner.end(message: error.localizedDescription) }
+        }
+    }
+
+    func sendCleanerAction(_ action: AppCleanerAction) {
+        switch action {
+        case .refresh: refreshAppCleaner()
+        case .select(let app): appCleaner.select(app)
+        case .review(let app): beginCleanerReview(app)
+        case .chooseRelatedFiles: chooseCleanerLibrary()
+        case .quitAndReview: quitAndReviewCleanerApp()
+        case .drop(let urls): reviewDroppedApplications(urls)
+        case .chooseApplications: chooseCleanerApplications()
+        case .reveal(let url):
+            if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            else { NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()]) }
+        case .setProtection(let app, let value): setPersonalAppProtection(app, value: value)
+        case .cancelReview: appCleaner.cancelReview(); cleanerManagedReview = nil
+        case .skipDropped(let path):
+            appCleaner.cancelReview()
+            appCleaner.finishDroppedCopy(path)
+            if let next = appCleaner.selectedApp { beginCleanerReview(next) }
+        case .prepareRemoval: prepareCleanerRemoval()
+        case .confirmRemoval(let confirmation): performCleanerRemoval(confirmation)
+        case .cancelConfirmation:
+            appCleaner.dismissConfirmation()
+            if !appCleaner.isMutating { cleanerManagedReview = nil }
+            if router.pendingAppUpdates { showAppUpdates() }
+        case .stopOperation: cleanerTask?.cancel()
+        case .restore(let activityID, let candidateID): restoreCleanerItem(activityID: activityID, candidateID: candidateID)
+        case .checkRecovery: if let service = cleanerService { recoverAppCleaner(service) }
+        case .archiveUnresolved(let activityID): closeUnresolvedCleanerOperation(activityID)
+        case .showSettings: showSettings()
+        }
+    }
+
+    func beginCleanerReview(_ app: InstalledApplication, library: URL? = nil) {
+        if let fixture = cleanerFixtureRoot, let library,
+           !library.resolvingSymlinksInPath().path.hasPrefix(fixture.resolvingSymlinksInPath().path + "/") {
+            appCleaner.report("UpkimaDebug can review related files only in its disposable fixture Library.")
+            return
+        }
+        guard let service = cleanerService, appCleaner.begin(.reviewing) else { return }
+        cleanerManagedReview = nil
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let review = try await service.review(app, authorizedLibrary: library)
+                guard cleanerService === service else { return }
+                appCleaner.setReview(review)
+                appCleaner.end()
+            } catch {
+                appCleaner.cancelReview()
+                appCleaner.end(message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func chooseCleanerLibrary() {
+        guard !appCleaner.isBusy, let review = appCleaner.review else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Review Related Files"
+        panel.message = "Choose this home’s Library to review known support paths for \(review.target.name). Backup and other users’ Libraries cannot be approved."
+        panel.directoryURL = cleanerFixtureRoot.map { $0.appending(path: "Home/Library") } ?? URL.homeDirectory.appending(component: "Library")
+        if panel.runModal() == .OK, let url = panel.url { beginCleanerReview(review.target, library: url) }
+    }
+
+    private func quitAndReviewCleanerApp() {
+        guard let service = cleanerService, let review = appCleaner.review, !appCleaner.preferences.protectRunningApps,
+              confirm("Quit \(review.target.name)?", "Save your work first. Upkima will request a normal quit and check again before reviewing removal.", "Quit & Review"),
+              appCleaner.begin(.reviewing) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let refreshed = try await service.quitAndReview(review)
+                guard cleanerService === service else { return }
+                appCleaner.setReview(refreshed)
+                appCleaner.end()
+            } catch { appCleaner.end(message: error.localizedDescription) }
+        }
+    }
+
+    private func chooseCleanerApplications() {
+        guard !appCleaner.isBusy else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = cleanerFixtureRoot.map { $0.appending(component: "Applications") } ?? URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Review Applications"
+        if panel.runModal() == .OK { reviewDroppedApplications(panel.urls) }
+    }
+
+    private func reviewDroppedApplications(_ urls: [URL]) {
+        guard let service = cleanerService, appCleaner.begin(.scanning) else { return }
+        guard !urls.isEmpty else { appCleaner.end(message: "No local applications were provided."); return }
+        // Debug builds use only generated fixtures. A drop cannot grant them
+        // access to or permission to remove applications on the host Mac.
+        let approved = urls.filter { url in
+            guard let fixture = cleanerFixtureRoot else { return true }
+            return url.resolvingSymlinksInPath().path.hasPrefix(fixture.resolvingSymlinksInPath().path + "/")
+        }
+        guard !approved.isEmpty else { appCleaner.end(message: "UpkimaDebug reviews only its disposable application fixtures."); return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let fixture = cleanerFixtureRoot { try await Self.prepareCleanerFixture(fixture) }
+                let result = try await service.resolveDroppedApplications(approved)
+                guard cleanerService === service else { return }
+                if let snapshot = result.snapshot { appCleaner.replaceInventory(snapshot) }
+                let accepted = result.accepted.map(\.id)
+                let rejected = result.rejected.map { "\($0.url.lastPathComponent): \($0.reason)" }
+                let ignored = urls.count - approved.count
+                var messages = rejected
+                if ignored > 0 { messages.append("\(ignored) item(s) outside the debug fixture were ignored.") }
+                appCleaner.queueDrops(accepted, rejected: messages)
+                appCleaner.end()
+                // A drop opens the first read-only review. Each distinct copy
+                // is queued once, and every subsequent removal needs approval.
+                if let app = appCleaner.selectedApp { beginCleanerReview(app) }
+            } catch { appCleaner.end(message: error.localizedDescription) }
+        }
+    }
+
+    private func prepareCleanerRemoval() {
+        guard appCleaner.canSubmit, let service = cleanerService, let review = appCleaner.review else { return }
+        let selected = appCleaner.selectedCandidates.count
+        if !appCleaner.managedRemoval {
+            let text = "Move \(selected) reviewed item(s) for \(review.target.name) to macOS Trash. " +
+                "Upkima checks their current identities and protects related applications before each move. You can cancel without changing files."
+            appCleaner.setConfirmation(managed: false, message: text)
+            return
+        }
+        guard appCleaner.begin(.confirming) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let managed = try await service.reviewManagedRemoval(review)
+                guard cleanerService === service else { return }
+                cleanerManagedReview = managed
+                appCleaner.end()
+                appCleaner.setConfirmation(managed: true, message: managed.summary + "\n\nHomebrew removal may be irreversible. Only separately selected related files are reviewed for Trash afterward.")
+            } catch {
+                cleanerManagedReview = nil
+                appCleaner.end(message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func performCleanerRemoval(_ confirmation: AppCleanerConfirmation) {
+        guard appCleaner.accepts(confirmation), let service = cleanerService, let review = appCleaner.review,
+              !confirmation.managed || cleanerManagedReview != nil, appCleaner.begin(.removing) else { return }
+        let managed = confirmation.managed ? cleanerManagedReview : nil
+        cleanerManagedReview = nil
+        appCleaner.dismissConfirmation()
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await service.execute(review, selectedIDs: confirmation.selectedIDs, managedRemoval: managed) { progress in
+                    await MainActor.run { [weak self] in
+                        self?.appCleaner.updateProgress("Processed \(progress.completed) of \(progress.total) selected items…")
+                    }
+                }
+                try await loadCleanerRecord(service)
+                appCleaner.cancelReview()
+                appCleaner.finishDroppedCopy(review.target.id)
+                appCleaner.mode = .activity
+                if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
+                appCleaner.end(message: result.reason ?? "Application operation finished. Review the individual results in Activity.")
+                // Invalidate any stale update offers, even if another check was in flight.
+                appUpdateRuntime.inventoryDidChange()
+            } catch {
+                try? await loadCleanerRecord(service)
+                appCleaner.cancelReview()
+                appCleaner.mode = .activity
+                if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
+                appCleaner.end(message: error.localizedDescription)
+                appUpdateRuntime.inventoryDidChange()
+            }
+        }
+    }
+
+    private func restoreCleanerItem(activityID: UUID, candidateID: String) {
+        guard let service = cleanerService, !appCleaner.isBusy,
+              confirm("Restore reviewed item?", "Upkima verifies its identity and original location. Existing files are never replaced.", "Restore"),
+              appCleaner.begin(.restoring) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await service.undo(activityID: activityID, candidateID: candidateID)
+                try await loadCleanerRecord(service)
+                if let snapshot = await service.cachedInventory() { appCleaner.replaceInventory(snapshot) }
+                appCleaner.end(message: result.reason ?? "Restore finished. See Activity.")
+                appUpdateRuntime.inventoryDidChange()
+            } catch { try? await loadCleanerRecord(service); appCleaner.end(message: error.localizedDescription) }
+        }
+    }
+
+    private func closeUnresolvedCleanerOperation(_ id: UUID) {
+        guard let service = cleanerService, appCleaner.pending?.id == id, appCleaner.pending?.status == .needsReview,
+              !appCleaner.isBusy,
+              confirm("Close unresolved application operation?", "Keep the uncertain result and available receipts in Activity. Upkima will make no further changes for this operation.", "Close Without Cleanup"),
+              appCleaner.begin(.recovering) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let archived = try await service.archiveUnresolved(activityID: id)
+                try await loadCleanerRecord(service)
+                appCleaner.end(message: archived.reason ?? "Closed without further cleanup. Review the recorded result in Activity.")
+                appUpdateRuntime.inventoryDidChange()
+            } catch { appCleaner.end(message: error.localizedDescription) }
+        }
+    }
+
+    func saveCleanerPreferences(_ preferences: ApplicationCleanerPreferences) {
+        guard let journal = cleanerJournal, appCleaner.begin(.reviewing) else { return }
+        cleanerTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await journal.updatePreferences(preferences)
+                let current = try await journal.record()
+                guard cleanerJournal === journal else { return }
+                appCleaner.loadRecord(current, protectedDirectories: config.protectedDirectoryPaths)
+                appCleaner.end()
+            } catch { appCleaner.end(message: error.localizedDescription); tell(error.localizedDescription, error: true) }
+        }
+    }
+
+    private func setPersonalAppProtection(_ app: InstalledApplication, value: Bool) {
+        var next = appCleaner.preferences
+        if app.bundleID.isEmpty {
+            if value { next.protectedPaths.insert(app.id) } else { next.protectedPaths.remove(app.id) }
+        } else if value {
+            next.protectedBundleIDs.insert(app.bundleID.lowercased())
+        } else {
+            next.protectedBundleIDs = next.protectedBundleIDs.filter { $0.caseInsensitiveCompare(app.bundleID) != .orderedSame }
+            next.protectedPaths.remove(app.id)
+        }
+        saveCleanerPreferences(next)
+    }
+
+    private func loadCleanerRecord(_ service: ApplicationCleanerService) async throws {
+        let record = try await service.record()
+        guard cleanerService === service else { return }
+        appCleaner.loadRecord(record, protectedDirectories: config.protectedDirectoryPaths)
+    }
+
+    private nonisolated static func prepareCleanerFixture(_ root: URL) async throws {
+        let files = FileManager.default
+        let marker = root.appending(component: ".created")
+        if files.fileExists(atPath: root.path) {
+            guard ApplicationDataIdentity.read(at: root)?.isDirectory == true,
+                  let created = ApplicationDataIdentity.read(at: marker), !created.isDirectory else {
+                throw StorageError("The disposable Cleaner fixture could not be verified. Choose a fresh Debug data directory.")
+            }
+            return
+        }
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        let applications = root.appending(component: "Applications")
+        let library = root.appending(path: "Home/Library")
+        try files.createDirectory(at: applications, withIntermediateDirectories: true)
+        try files.createDirectory(at: root.appending(component: ".Trash"), withIntermediateDirectories: true)
+        let fixtures = [("Sample Notes", "org.fixture.notes", "1.0"),
+                        ("Old Launcher", "com.fixture.launcher", "5.0"),
+                        ("New Launcher", "com.fixture.launcher", "6.0")]
+        var createdSupport = Set<String>()
+        for (name, identifier, version) in fixtures {
+            let contents = applications.appending(path: "\(name).app/Contents")
+            let executable = contents.appending(path: "MacOS/Sample")
+            try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let metadata = ["CFBundleIdentifier": identifier, "CFBundleName": name, "CFBundleShortVersionString": version,
+                            "CFBundleVersion": "1", "CFBundleExecutable": "Sample"]
+            try PropertyListEncoder().encode(metadata).write(to: contents.appending(component: "Info.plist"), options: .withoutOverwriting)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable, options: .withoutOverwriting)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+            guard createdSupport.insert(identifier).inserted else { continue }
+            let support = library.appending(path: "Application Support/\(identifier)")
+            try files.createDirectory(at: support, withIntermediateDirectories: true)
+            try Data("Synthetic application history".utf8).write(to: support.appending(component: "History.db"), options: .withoutOverwriting)
+            let preferences = library.appending(component: "Preferences")
+            try files.createDirectory(at: preferences, withIntermediateDirectories: true)
+            try Data("Synthetic preferences".utf8).write(to: preferences.appending(component: identifier + ".plist"), options: .withoutOverwriting)
+        }
+        try Data().write(to: marker, options: .withoutOverwriting)
+    }
+}

@@ -27,7 +27,7 @@ private final class ApplicationDataFixture {
         return InstalledApplication(url: url, bundleID: id, name: name, version: version, build: "1",
                                     identity: identity,
                                     signingTeam: team, helperBundleIDs: helpers, appGroups: groups,
-                                    knownSupportLocations: claims, source: source, running: running)
+                                    knownSupportLocations: claims, source: source, isUserControlledCopy: true, running: running)
     }
 
     func directory(_ location: String, _ name: String) throws -> URL {

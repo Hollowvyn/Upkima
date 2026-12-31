@@ -1,5 +1,6 @@
 import SharedUI
 import AppUpdatesFeature
+import AppCleanerFeature
 import SwiftUI
 import ServiceManagement
 
@@ -21,6 +22,8 @@ struct SettingsView: View {
                     ProtectedDirectorySettings(model: model)
                     Divider()
                     AppUpdateSettings(model: model.appUpdates)
+                    Divider()
+                    AppCleanerSettings(model: model.appCleaner, save: model.saveCleanerPreferences)
                     Divider()
                     UpdateSettings(model: model)
                     Divider()

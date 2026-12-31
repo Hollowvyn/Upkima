@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  Organize files and review Homebrew app updates from the macOS menu bar.<br>
+  Organize files, review app updates, and safely remove applications from the macOS menu bar.<br>
   <sub>Swift 6 &nbsp;·&nbsp; SwiftUI &nbsp;·&nbsp; AppKit &nbsp;·&nbsp; SwiftData</sub>
 </p>
 
@@ -32,15 +32,17 @@ For Homebrew updates, open **Settings → Check Now**. When a new version is ava
 
 Open **App Updates** in the sidebar to review the other apps on your Mac. It checks daily for verified Homebrew updates and installs the apps you approve. [Using App Updates](GUIDE.md#app-updates)
 
+Open **App Cleaner** to review exact installed copies and their associated files before removal. Shared, active and personally protected data stays protected. [Using App Cleaner](GUIDE.md#app-cleaner)
+
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
 [Download the 2.2.0 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.2.0/Upkima-2.2.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew)
 
 ## Architecture
 
-The [Swift package](Package.swift) has two features, **Folders** and **App Updates**, and a separate updater for Upkima itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps the targets and traces Save, Move and Update through them.
+The [Swift package](Package.swift) has **Folders**, **App Updates**, and **App Cleaner**, plus a separate updater for Upkima itself. A SwiftUI view sends an action to an observable screen model. A service checks the request against the latest state, runs the work and publishes the result. The [architecture guide](docs/architecture.md) maps the targets and traces Save, Move and Update through them.
 
-The [app session](Sources/Upkima/AppSession.swift) owns both runtimes. Closing the [window](Sources/Upkima/Application.swift) releases SwiftUI and leaves the runtimes running. Quit stops them. Editing one folder holds its moves while other folders and app checks continue.
+The [app session](Sources/Upkima/AppSession.swift) owns the folder and application services. Closing the [window](Sources/Upkima/Application.swift) releases SwiftUI and leaves the runtimes running. Quit stops them. Editing one folder holds its moves while other folders and app checks continue.
 
 <p align="center">
   <picture>

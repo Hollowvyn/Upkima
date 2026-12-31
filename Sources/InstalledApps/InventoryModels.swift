@@ -43,7 +43,13 @@ package enum InstallationSource: String, Codable, Sendable {
 }
 
 package enum ApplicationLocation: String, Codable, Sendable {
-    case applicationRoot, system, additional, runningOutsideRoots
+    case applicationRoot, system, additional, approvedDrop, runningOutsideRoots
+}
+
+package struct DroppedApplicationApproval: Sendable {
+    /// Canonical, unique app paths accepted for an exact-copy inventory scan.
+    package let accepted: [URL]
+    package let rejected: [URL]
 }
 
 package struct RunningApplicationFact: Equatable, Sendable {

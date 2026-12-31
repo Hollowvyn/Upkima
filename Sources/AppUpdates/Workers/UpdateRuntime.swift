@@ -49,6 +49,8 @@ package final class UpdateRuntime {
     @ObservationIgnored private var stopRequested = false
     @ObservationIgnored private var started = false
     @ObservationIgnored private var announcing = false
+    @ObservationIgnored private var inventoryRevision: UInt64 = 0
+    @ObservationIgnored private var inventoryRefreshPending = false
 
     package init(operations: AppUpdateOperations, notificationOption: Bool = true,
                  requiresCopyIdentity: Bool = false, now: @escaping @MainActor () -> Date = { Date() }) {
@@ -165,19 +167,47 @@ package final class UpdateRuntime {
         }
     }
 
+    /// A separate application-management operation changed local facts. Old
+    /// offers must not become actionable while an earlier scan finishes.
+    package func inventoryDidChange() {
+        inventoryRevision &+= 1
+        inventoryRefreshPending = true
+        isStale = true
+        warning = "Installed applications changed. Checking for updates again."
+        if started {
+            var next = record
+            next.scanWarning = warning
+            _ = persist(next)
+        }
+        if quitApproval != nil {
+            message = "The installed applications changed. Select updates again after the check."
+            finish(refresh: true)
+        } else if !isBusy { checkNow() }
+    }
+
     private func checkNow() {
         guard !isBusy, pendingStorage == nil, prepareStore() else { return }
+        let revision = inventoryRevision
+        inventoryRefreshPending = false
         isScanning = true
         scheduler.cancel()
         Task {
             do {
-                await receive(try await operations.scan())
-                if !isStale, !storageBlocked { await announceNewReleases() }
+                let scan = try await operations.scan()
+                if revision == inventoryRevision {
+                    await receive(scan, revision: revision)
+                    if revision == inventoryRevision, !isStale, !storageBlocked { await announceNewReleases() }
+                }
             } catch {
-                recordFailedScan("Couldn’t check for updates. Showing the last results.")
+                if revision == inventoryRevision {
+                    recordFailedScan("Couldn’t check for updates. Showing the last results.")
+                }
             }
             isScanning = false
-            if !bindPendingStorage() { checkIfDue() }
+            if !bindPendingStorage() {
+                if inventoryRefreshPending { checkNow() }
+                else { checkIfDue() }
+            }
         }
     }
 
@@ -226,7 +256,8 @@ package final class UpdateRuntime {
         }
     }
 
-    private func receive(_ scan: ScanResult) async {
+    private func receive(_ scan: ScanResult, revision: UInt64) async {
+        guard revision == inventoryRevision else { return }
         let previous = currentApps
         let fresh = Dictionary(scan.apps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = fresh.values.map { app in
@@ -255,6 +286,7 @@ package final class UpdateRuntime {
             recoveryMessage = "\(prefix) Any remaining update requires approval."
         }
 
+        guard revision == inventoryRevision else { return }
         var next = record
         next.lastChecked = now()
         next.lastFailure = nil
@@ -399,7 +431,7 @@ package final class UpdateRuntime {
         isInstalling = false
         progress = nil
         if bindPendingStorage() { return }
-        if refresh { checkNow() }
+        if refresh || (inventoryRefreshPending && !storageBlocked) { checkNow() }
         else { checkIfDue() }
     }
 

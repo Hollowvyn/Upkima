@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 /// The copy and the release that were reviewed. The Homebrew receipt and the
@@ -216,11 +217,17 @@ package struct CaskTarget: Sendable {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    private static func readFile(_ file: URL) -> Data? {
-        guard file.resolvingSymlinksInPath().path == file.path,
-              let attributes = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-              attributes.isRegularFile == true, let size = attributes.fileSize, size <= 4 * 1024 * 1024
-        else { return nil }
-        return try? Data(contentsOf: file)
+    static func readFile(_ file: URL) -> Data? {
+        guard file.isFileURL, file.resolvingSymlinksInPath().path == file.path else { return nil }
+        let descriptor = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var metadata = stat()
+        let limit = 4 * 1024 * 1024
+        guard fstat(descriptor, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_size >= 0, metadata.st_size <= limit,
+              let data = try? handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
+        return data
     }
 }

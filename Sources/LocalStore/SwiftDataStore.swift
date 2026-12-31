@@ -112,6 +112,7 @@ final class SwiftDataStore {
         records.checkpoints = try decode([WatchBaseline].self, kind: .checkpoints) ?? []
         records.work = try loadWork()
         records.appUpdates = try decode(Data.self, kind: .appUpdates)
+        records.applicationManagement = try decode(Data.self, kind: .applicationManagement)
         nextOrdinal = (activityRows.first?.ordinal ?? 0) + 1
     }
 
@@ -158,6 +159,9 @@ final class SwiftDataStore {
             }
             if snapshot.appUpdates != records.appUpdates {
                 try put(snapshot.appUpdates, kind: .appUpdates, in: &nextRows, digests: &nextDigests)
+            }
+            if snapshot.applicationManagement != records.applicationManagement {
+                try put(snapshot.applicationManagement, kind: .applicationManagement, in: &nextRows, digests: &nextDigests)
             }
             let history = try updateActivity(snapshot.history)
             let manifest = Manifest(generation: generation, records: nextDigests, activity: history.digest)

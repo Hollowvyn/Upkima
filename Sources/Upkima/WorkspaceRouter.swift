@@ -7,9 +7,9 @@ import RuleCore
 /// database objects or the authorization to start an operation.
 @MainActor @Observable
 final class WorkspaceRouter {
-    enum Destination { case folder, appUpdates, settings }
+    enum Destination { case folder, appUpdates, appCleaner, settings }
     enum Location: Equatable {
-        case welcome, folder(UUID, Page), appUpdates
+        case welcome, folder(UUID, Page), appUpdates, appCleaner
     }
     enum Route: Equatable {
         case workspace(Location)
@@ -26,6 +26,7 @@ final class WorkspaceRouter {
         switch route {
         case .settings: .settings
         case .workspace(.appUpdates): .appUpdates
+        case .workspace(.appCleaner): .appCleaner
         default: .folder
         }
     }
@@ -52,10 +53,14 @@ final class WorkspaceRouter {
         if let selected = selection, !available.contains(where: { $0.id == selected }) {
             lastFolder = available.first.map { .folder($0.id, .rules) } ?? .welcome
         }
-        navigate(to: .workspace(origin == .appUpdates ? .appUpdates : lastFolder))
+        switch origin {
+        case .appUpdates, .appCleaner: navigate(to: .workspace(origin))
+        case .welcome, .folder: navigate(to: .workspace(lastFolder))
+        }
     }
 
     func updates() { navigate(to: .workspace(.appUpdates)) }
+    func cleaner() { navigate(to: .workspace(.appCleaner)) }
 
     private func navigate(to next: Route) {
         palette = false

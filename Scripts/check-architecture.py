@@ -22,9 +22,10 @@ PRODUCTION = {
     "InstalledApps": {"HomebrewUpdate", "FileSafety"},
     "MacAppUpdates": {"AppUpdates", "HomebrewUpdate", "InstalledApps"},
     "AppUpdatesFeature": {"AppUpdates", "SharedUI"},
+    "AppCleanerFeature": {"InstalledApps", "SharedUI"},
     "Upkima": {
         "RuleCore", "RuleApplication", "MacFileSystem", "LocalStore", "SharedUI",
-        "FolderFeatures", "HomebrewUpdate", "AppUpdates", "InstalledApps", "MacAppUpdates", "AppUpdatesFeature", "FileSafety",
+        "FolderFeatures", "HomebrewUpdate", "AppUpdates", "InstalledApps", "MacAppUpdates", "AppUpdatesFeature", "FileSafety", "AppCleanerFeature",
     },
     "UpkimaExecutable": {"Upkima"},
     "UpkimaUpdater": {"HomebrewUpdate"},
@@ -35,6 +36,7 @@ TESTS = {
     "MacFileSystemTests": {"MacFileSystem", "RuleCore"},
     "RuleApplicationTests": {"RuleApplication", "RuleCore", "MacFileSystem", "LocalStore"},
     "InstalledAppsTests": {"InstalledApps"},
+    "AppCleanerFeatureTests": {"AppCleanerFeature", "InstalledApps"},
     "AppUpdatesTests": {"AppUpdates", "MacAppUpdates", "AppUpdatesFeature", "InstalledApps"},
     "LocalStoreTests": {"LocalStore", "RuleCore", "RuleApplication", "AppUpdates"},
     "UpkimaTests": {
@@ -52,6 +54,7 @@ SDK_IMPORTS = {
     "SharedUI": {"AppKit", "Foundation", "SwiftUI"},
     "FolderFeatures": {"AppKit", "Foundation", "Observation", "SwiftUI", "UniformTypeIdentifiers"},
     "AppUpdatesFeature": {"AppKit", "Foundation", "Observation", "SwiftUI"},
+    "AppCleanerFeature": {"AppKit", "Foundation", "Observation", "SwiftUI", "UniformTypeIdentifiers"},
 }
 IMPORT = re.compile(
     r"^[ \t]*(?:(?:@\w+(?:\([^\n]*?\))?|public|package|internal|fileprivate|private)[ \t]+)*"

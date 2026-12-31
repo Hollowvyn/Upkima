@@ -1,4 +1,5 @@
 import FolderFeatures
+import AppCleanerFeature
 import AppKit
 import RuleCore
 
@@ -83,6 +84,7 @@ extension AppSession {
         result += [
             Command("Add folder", "folder.badge.plus", "⌘O") { self.chooseFolder() },
             Command("App Updates", "arrow.triangle.2.circlepath") { self.showAppUpdates() },
+            Command("App Cleaner", "sparkles.rectangle.stack") { self.showAppCleaner() },
             Command("Settings", "gearshape", "⌘,") { self.showSettings() },
             Command("Export configuration", "square.and.arrow.up") { self.export(diagnostics: false) },
             Command("Export diagnostics", "stethoscope") { self.export(diagnostics: true) }
@@ -153,10 +155,20 @@ extension AppSession {
         case "n" where destination == .folder: newRule()
         case "r" where destination == .appUpdates:
             if !appUpdates.isBusy { appUpdates.send(.checkNow) }
+        case "r" where destination == .appCleaner: refreshAppCleaner()
         case "r" where destination == .folder: preview()
         case "\r", "\u{3}":
-            guard destination == .folder else { return false }
-            applySelection()
+            switch destination {
+            case .appCleaner:
+                guard appCleaner.mode == .applications, !appCleaner.isBusy else { return true }
+                if appCleaner.review != nil {
+                    if appCleaner.canSubmit { sendCleanerAction(.prepareRemoval) }
+                } else if let app = appCleaner.selectedApp, appCleaner.visibleApps.contains(where: { $0.id == app.id }) {
+                    beginCleanerReview(app)
+                }
+            case .folder: applySelection()
+            default: return false
+            }
         case ",": showSettings()
         case "1": select(selection)
         case "2": select(selection, page: .preview)

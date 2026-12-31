@@ -12,6 +12,7 @@ enum RecordKind: String, CaseIterable {
     case work = "file-work-v1"
     case workPage = "file-work-page-v1"
     case appUpdates = "app-updates-v1"
+    case applicationManagement = "application-management-v1"
 }
 
 struct StoreCodec {

@@ -1,6 +1,7 @@
 import SharedUI
 import FolderFeatures
 import AppUpdatesFeature
+import AppCleanerFeature
 import SwiftUI
 
 private enum Modal: Identifiable {
@@ -72,6 +73,8 @@ private struct WorkspaceDetail: View {
                     SettingsView(model: model)
                 case .appUpdates:
                     AppUpdatesView(model: model.appUpdates, showSettings: model.showSettings)
+                case .appCleaner:
+                    AppCleanerView(model: model.appCleaner, icon: model.cleanerIcon, send: model.sendCleanerAction)
                 case .folder:
                     if let folder = model.folder {
                         FolderView(model: model.screen(for: folder))

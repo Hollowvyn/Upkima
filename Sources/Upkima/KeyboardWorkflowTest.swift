@@ -1,5 +1,7 @@
 #if DEBUG
 import AppKit
+import AppCleanerFeature
+import InstalledApps
 import AppUpdates
 import AppUpdatesFeature
 import FolderFeatures
@@ -30,6 +32,11 @@ extension AppDelegate {
             guard model.testing, model.failure == nil else { throw TestFailure(message: "Test store failed to open") }
             try await settle()
             try snapshot("welcome")
+            if ProcessInfo.processInfo.environment["TEST_CLEANER_ONLY"] == "1" {
+                try await checkAppCleaner()
+                status = 0
+                return
+            }
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
@@ -248,6 +255,7 @@ extension AppDelegate {
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
             try await checkCleanup(in: folder)
             try await checkProtectedApplication(in: folder)
+            try await checkAppCleaner()
             status = 0
         } catch {
             print("FAIL · \(error.localizedDescription)")
@@ -359,7 +367,7 @@ extension AppDelegate {
         try await settle()
         // Save editable drafts through the keyboard, starting with an exception.
         for word in [[("p", 35), ("r", 15), ("o", 31), ("t", 17)],
-                     [("c", 8), ("l", 37), ("e", 14), ("a", 0), ("n", 45)]] {
+                     [("c", 8), ("l", 37), ("e", 14), ("a", 0), ("n", 45), ("u", 32), ("p", 35)]] {
             try key("k", 40, .command)
             try await settle()
             for (character, code) in word { try key(character, UInt16(code)) }
@@ -475,6 +483,108 @@ extension AppDelegate {
             throw TestFailure(message: "The user-protected folder did not block an existing rule")
         }
         print("PASS · protected folder setting prevents an existing rule from selecting its files")
+    }
+
+    private func checkAppCleaner() async throws {
+        let cleaner = model.appCleaner
+        try await searchAndRun([("c", 8), ("l", 37), ("e", 14), ("a", 0), ("n", 45), ("e", 14), ("r", 15)])
+        try await waitForCleaner("inventory scan") { cleaner.hasScanned && !cleaner.isBusy }
+        guard model.destination == .appCleaner, let fixture = model.cleanerFixtureRoot,
+              let old = cleaner.apps.first(where: { $0.name == "Old Launcher" }),
+              let newer = cleaner.apps.first(where: { $0.name == "New Launcher" }),
+              let notes = cleaner.apps.first(where: { $0.name == "Sample Notes" }) else {
+            throw TestFailure(message: "App Cleaner did not open the isolated inventory")
+        }
+        try snapshot("cleaner-applications")
+        try key("f", 3, .command)
+        try await settle()
+        guard window?.firstResponder is NSTextView else { throw TestFailure(message: "⌘F did not focus Cleaner search") }
+        try key("n", 45)
+        try key("o", 31)
+        try key("t", 17)
+        try key("e", 14)
+        try key("s", 1)
+        try await settle()
+        guard cleaner.visibleApps.map(\.id) == [notes.id] else { throw TestFailure(message: "Cleaner search did not filter installed copies") }
+        try key("\u{1b}", 53)
+        try await settle()
+        cleaner.search = ""
+        let library = fixture.appending(path: "Home/Library")
+        let files = FileManager.default
+        let shared = library.appending(path: "Application Support/com.fixture.launcher/History.db")
+        let sharedBytes = try Data(contentsOf: shared)
+        model.beginCleanerReview(old, library: library)
+        try await waitForCleaner("shared application review") { !cleaner.isBusy && cleaner.review != nil }
+        guard let duplicate = cleaner.review, duplicate.relatedCopies.contains(where: { $0.id == newer.id }),
+              duplicate.candidates.contains(where: { $0.category == .applicationSupport && !$0.canSelect }),
+              !cleaner.selectedCandidates.contains(where: { $0.category != .applicationBundle }) else {
+            throw TestFailure(message: "The shared launcher data was not protected during review")
+        }
+        try snapshot("cleaner-shared-review")
+        model.sendCleanerAction(.cancelReview)
+        model.sendCleanerAction(.select(notes))
+        try await settle()
+        guard cleaner.selectedApp?.id == notes.id, cleaner.visibleApps.contains(where: { $0.id == notes.id }),
+              !cleaner.isBusy else { throw TestFailure(message: "Cleaner selection was not ready for keyboard review") }
+        try key("\r", 36, .command)
+        try await waitForCleaner("selected app review") { !cleaner.isBusy && cleaner.review != nil }
+        guard cleaner.review?.target.id == notes.id else { throw TestFailure(message: "⌘Return did not open the selected app review") }
+        model.beginCleanerReview(notes, library: library)
+        try await waitForCleaner("related-file review") { !cleaner.isBusy && cleaner.review?.authorizedLibrary != nil }
+        guard let review = cleaner.review,
+              let preference = review.candidates.first(where: { $0.category == .preferences && $0.canSelect }),
+              let support = review.candidates.first(where: { $0.category == .applicationSupport && $0.canSelect }),
+              cleaner.selectedIDs.contains(preference.id), cleaner.selectedIDs.contains(support.id) else {
+            throw TestFailure(message: "Review did not preselect the exclusively owned mock data")
+        }
+        cleaner.setSelected(preference, false)
+        let reviewID = cleaner.reviewID
+        try snapshot("cleaner-removal-review")
+        try await closeWindow()
+        show()
+        try await settle()
+        guard cleaner.reviewID == reviewID, !cleaner.selectedIDs.contains(preference.id) else {
+            throw TestFailure(message: "Cleaner review selection was lost when the window reopened")
+        }
+        try key("\r", 36, .command)
+        try await waitForCleaner("removal confirmation") { self.window?.attachedSheet != nil && cleaner.confirmation != nil }
+        guard let firstSheet = window?.attachedSheet else { throw TestFailure(message: "Cleanup confirmation did not open") }
+        try snapshot("cleaner-confirmation", target: firstSheet)
+        try key("\u{1b}", 53, target: firstSheet)
+        try await waitForCleaner("confirmation cancellation") { cleaner.confirmation == nil && self.window?.attachedSheet == nil }
+        guard files.fileExists(atPath: notes.id), cleaner.history.isEmpty else {
+            throw TestFailure(message: "Cancel changed the application or activity")
+        }
+        try key("\r", 36, .command)
+        try await waitForCleaner("removal confirmation") { self.window?.attachedSheet != nil && cleaner.confirmation != nil }
+        guard let secondSheet = window?.attachedSheet else { throw TestFailure(message: "Cleanup confirmation did not reopen") }
+        try key("\r", 36, .command, target: secondSheet)
+        try await waitForCleaner("confirmed removal") { !cleaner.isBusy && !cleaner.history.isEmpty }
+        guard let result = cleaner.history.first, result.status == .completed, cleaner.pending == nil,
+              !files.fileExists(atPath: notes.id), !files.fileExists(atPath: support.id),
+              files.fileExists(atPath: preference.id), files.fileExists(atPath: old.id), files.fileExists(atPath: newer.id),
+              try Data(contentsOf: shared) == sharedBytes,
+              result.items.allSatisfy({ $0.receipt.map { files.fileExists(atPath: $0.trashURL.path) } == true }) else {
+            throw TestFailure(message: "Cleanup did not preserve the deselected preference and sibling data. \(cleaner.message ?? "")")
+        }
+        try snapshot("cleaner-activity")
+        print("PASS · App Cleaner keyboard navigation → search → shared-data protection → reviewed selection → cancel → confirm → synthetic Trash and Activity")
+    }
+
+    private func waitForCleaner(_ description: String, condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(80)) }
+        if !condition() { throw TestFailure(message: "Timed out in App Cleaner (\(description)). \(model.appCleaner.message ?? "No feedback.")") }
+        if let sheet = window?.attachedSheet {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !sheet.isKeyWindow && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            guard sheet.isKeyWindow else { throw TestFailure(message: "Cleaner sheet did not become key (\(description))") }
+            try await Task.sleep(for: .milliseconds(170))
+        } else {
+            try await settle()
+        }
     }
 
     private func searchAndRun(_ keys: [(String, UInt16)]) async throws {
