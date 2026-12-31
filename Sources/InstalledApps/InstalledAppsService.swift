@@ -637,7 +637,21 @@ private struct InventoryScanner: Sendable {
                     continue
                 }
                 if properties.isSymbolicLink == true {
-                    aliases.append(url.resolvingSymlinksInPath())
+                    let target = url.resolvingSymlinksInPath()
+                    if isSystemApplicationAlias(url, target: target) {
+                        guard seen.insert(target.path).inserted else { continue }
+                        guard let app = try application(at: target, location: .system, started: started,
+                                                        running: running, links: links.values, byPath: byPath,
+                                                        caskDiscoveryComplete: !links.incomplete),
+                              isSystemApplicationAlias(url, target: target) else {
+                            unreadable.insert(target)
+                            continue
+                        }
+                        if !app.metadataComplete { unreadable.insert(target) }
+                        applications.append(app)
+                    } else {
+                        aliases.append(target)
+                    }
                     continue
                 }
                 guard properties.isDirectory == true else { continue }
@@ -727,6 +741,27 @@ private struct InventoryScanner: Sendable {
             caskLinks: links.values, componentClaims: links.componentValues,
             componentClaimsComplete: links.componentClaimsComplete
         )
+    }
+
+    /// macOS exposes some system apps through root-owned links in Applications.
+    /// Inspect only their exact protected system bundles, never arbitrary aliases.
+    private func isSystemApplicationAlias(_ alias: URL, target: URL) -> Bool {
+        let systemDirectories = [
+            "/System/Applications",
+            "/System/Applications/Utilities",
+            "/System/Library/CoreServices/Applications",
+            "/System/Cryptexes/App/System/Applications",
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications"
+        ]
+        guard alias.path.hasPrefix("/Applications/") || alias.path.hasPrefix("/System/Applications/"),
+              target.pathExtension.lowercased() == "app",
+              systemDirectories.contains(target.deletingLastPathComponent().path),
+              alias.resolvingSymlinksInPath().path == target.path,
+              canonicalMetadataURL(target) != nil else { return false }
+        var link = stat()
+        var bundle = stat()
+        return lstat(alias.path, &link) == 0 && link.st_mode & S_IFMT == S_IFLNK && link.st_uid == 0 &&
+            lstat(target.path, &bundle) == 0 && bundle.st_mode & S_IFMT == S_IFDIR && bundle.st_uid == 0
     }
 
     private func application(

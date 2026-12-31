@@ -88,6 +88,25 @@ struct InstalledAppsInventoryTests {
         #expect(unreadableBundle.applications.contains { !$0.metadataComplete })
     }
 
+    @Test func aliasesOutsideApplicationRootsStillRequireIndependentDiscovery() async throws {
+        let fixture = try InventoryFixture()
+        let outside = try fixture.install("External", in: fixture.root)
+        let alias = fixture.apps.appendingPathComponent("External.app")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: outside)
+
+        let unresolved = try await fixture.service().refresh()
+        #expect(unresolved.incomplete)
+        #expect(unresolved.unreadableRoots.map(\.path) == [outside.path])
+        #expect(unresolved.applications.isEmpty)
+
+        let running = try await fixture.service(running: [
+            RunningApplicationFact(processID: 1, bundleID: "test.example", url: outside)
+        ]).refresh()
+        #expect(!running.incomplete)
+        #expect(running.applications.map(\.url.path) == [outside.path])
+        #expect(running.applications.first?.location == .runningOutsideRoots)
+    }
+
     @Test func runningCopiesAndHelpersProtectWithoutScanningTheirParentDirectories() async throws {
         let fixture = try InventoryFixture()
         let app = try fixture.install("Primary", id: "test.example.app")
