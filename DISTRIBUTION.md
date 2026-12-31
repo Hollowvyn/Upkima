@@ -83,10 +83,10 @@ On the [latest release page](https://github.com/Hollowvyn/Upkima/releases/latest
 
 ### Verify the download
 
-To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.8.2, run
+To check the DMG before opening it, download the matching `.dmg.sha256` file from the same release. In Terminal, go to the folder containing both files. For version 2.9.0, run
 
 ```sh
-shasum -a 256 -c Upkima-2.8.2-arm64.dmg.sha256
+shasum -a 256 -c Upkima-2.9.0-arm64.dmg.sha256
 ```
 
 Look for **OK**. If the check fails, discard the download. A match confirms that the file agrees with the published checksum. It cannot establish developer identity or Apple notarization.
@@ -107,7 +107,7 @@ To build release packages, use `./run.sh --dmg` or `./run.sh --package` for a ZI
 
 ## Build and publish
 
-`./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the app and updater signatures, compares both binaries and the property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
+`./run.sh --dmg` creates a native-architecture DMG and matching checksum in `.build/`. It validates the image, mounts it read-only, verifies the app, updater and CLI signatures, compares the three binaries and the property list, checks the Applications link, then ejects the image. This does not launch the app or change the active watcher.
 
 Release validation uses the local Tart guest for the keyboard suite. [Guest setup](README.md#keyboard-ui-tests)
 

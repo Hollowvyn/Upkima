@@ -36,7 +36,7 @@ Open **App Cleaner** to review exact installed copies and their associated files
 
 > Apple hasn’t notarized this release. [If macOS blocks the first launch](GUIDE.md#if-your-mac-blocks-upkima)
 
-[Download the 2.8.2 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.8.2/Upkima-2.8.2-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew)
+[Download the 2.9.0 DMG](https://github.com/Hollowvyn/Upkima/releases/download/v2.9.0/Upkima-2.9.0-arm64.dmg) · [Switch to Homebrew](DISTRIBUTION.md#switch-to-homebrew)
 
 ## Architecture
 
