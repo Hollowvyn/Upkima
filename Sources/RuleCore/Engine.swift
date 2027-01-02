@@ -189,7 +189,7 @@ public enum Engine {
 
     package static func match(_ candidates: [Candidate], rules: [Rule], ranked: Bool, only names: Set<String>?,
                               now: Date, onProtected: ((String, UUID) -> Void)?,
-                              report: ((UnmatchedFile) -> Void)?) throws
+                              onUnavailable: ((UUID) -> Void)? = nil, report: ((UnmatchedFile) -> Void)?) throws
     -> (winners: [(file: Candidate, rule: Int)], retained: [Int: [String: Snapshot]], firstTimed: Int?) {
         let firstTimed = rules.firstIndex(where: \.isTimed)
         let rows = rules.map { $0.additionalConditions?.map { ConditionCheck($0, now: now) } }
@@ -216,6 +216,7 @@ public enum Engine {
                     var filters = rule.conditions ?? Conditions()
                     filters.age = .any
                     if filters.matchesFile(name: name, size: file.original.size, modified: file.modified, now: now) {
+                        if requested { onUnavailable?(rule.id) }
                         if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs a reliable local date. Review this file manually.", stoppedBy: rule.id)) }
                         continue nextFile
                     }
@@ -245,6 +246,7 @@ public enum Engine {
                     let result = checks.result(for: rule, name: name, ext: file.ext, file: file.original, now: now)
                     if result == false { continue }
                     if result == nil {
+                        if requested { onUnavailable?(rule.id) }
                         if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs unavailable file information. Review this file manually.", stoppedBy: rule.id)) }
                         continue nextFile
                     }

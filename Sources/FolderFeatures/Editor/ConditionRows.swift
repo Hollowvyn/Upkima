@@ -57,6 +57,8 @@ struct ConditionRows: View {
                         choice("Size comparison", $row.options.sizeOperator, excluding: .any)
                         TextField("Amount", text: $row.options.amount).focused($editing, equals: row.id)
                         choice("Size unit", $row.options.unit)
+                    case .date:
+                        if let date = Binding($row.date) { DateComparisonEditor(date: date) }
                     case .age:
                         Picker("Measure from", selection: $row.options.ageBasis) {
                             Text("Modified").tag(nil as Conditions.AgeBasis?)
@@ -138,4 +140,33 @@ struct ConditionRows: View {
 private extension RuleCondition {
     var rowCount: Int { 1 + (children?.reduce(0) { $0 + $1.rowCount } ?? 0) }
     var levels: Int { field == .group ? 1 + (children?.map(\.levels).max() ?? 0) : 0 }
+}
+
+private struct DateComparisonEditor: View {
+    @Binding var date: DateCondition
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Date source", selection: Binding(get: { date.source }, set: { source in
+                date.source = source
+                if !date.comparisons.contains(date.comparison) {
+                    date.comparison = .on
+                    date.value = ""
+                }
+            })) {
+                ForEach(DateCondition.Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().fixedSize()
+            HStack {
+                Picker("Date comparison", selection: $date.comparison) {
+                    ForEach(date.comparisons, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().fixedSize()
+                TextField(date.comparison.prompt, text: $date.value)
+                    .accessibilityLabel("Date value \(date.comparison.prompt)")
+            }
+            if date.source == .opened {
+                Text("Files without a last-opened date stay in place when this check is required.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }

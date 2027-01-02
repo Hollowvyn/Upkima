@@ -29,6 +29,7 @@ extension Engine {
                      list: (Directory, Bool) throws -> [String] = { directory, _ in try directory.list() },
                      onProtected: ((String, UUID) -> Void)? = nil,
                      onSafetyProtected: ((String) -> Void)? = nil,
+                     onUnavailable: ((UUID) -> Void)? = nil,
                      inspected: ((String, Snapshot) -> Void)? = nil,
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         let rules = folder.rules.filter(\.enabled)
@@ -42,6 +43,7 @@ extension Engine {
         }
         let root = URL(filePath: folder.path, directoryHint: .isDirectory)
         let ranked = rules.contains { $0.keepNewest != nil }
+        let readsOpened = rules.contains(where: \.needsLastOpened)
         let readsArrival = rules.contains(where: \.needsArrivalEvidence)
         // A watcher event or editor sample cannot change the size of a
         // retention pool. Rank against the folder, then narrow the output.
@@ -71,7 +73,8 @@ extension Engine {
                 }
                 continue
             }
-            let inspection = try directory.inspectFile(name, readArrival: readsArrival && first != nil)
+            let inspection = try directory.inspectFile(name, readArrival: readsArrival && first != nil,
+                                                       readOpened: readsOpened && first != nil)
             guard case .ready(let original) = inspection else {
                 if case .busy = inspection, requested {
                     report?(UnmatchedFile(name: name, reason: "This file is busy. Preview again when the transfer finishes."))
@@ -88,7 +91,7 @@ extension Engine {
         }
 
         let (winners, retained, firstTimed) = try match(files, rules: rules, ranked: ranked, only: names,
-                                                       now: now, onProtected: onProtected, report: report)
+                                                       now: now, onProtected: onProtected, onUnavailable: onUnavailable, report: report)
 
         // Reservation order is always alphabetical, independent of ranking.
         var plans: [Plan] = []
@@ -260,14 +263,14 @@ final class Directory {
         }
     }
 
-    func readyFile(_ name: String, includeBusy: Bool = false, readArrival: Bool = false) throws -> Snapshot? {
-        guard case .ready(let file) = try inspectFile(name, includeBusy: includeBusy, readArrival: readArrival) else { return nil }
+    func readyFile(_ name: String, includeBusy: Bool = false, readArrival: Bool = false, readOpened: Bool = false) throws -> Snapshot? {
+        guard case .ready(let file) = try inspectFile(name, includeBusy: includeBusy, readArrival: readArrival, readOpened: readOpened) else { return nil }
         return file
     }
 
     fileprivate enum Inspection { case skipped, busy, ready(Snapshot) }
 
-    fileprivate func inspectFile(_ name: String, includeBusy: Bool = false, readArrival: Bool = false) throws -> Inspection {
+    fileprivate func inspectFile(_ name: String, includeBusy: Bool = false, readArrival: Bool = false, readOpened: Bool = false) throws -> Inspection {
         guard Engine.safeName(name) else { return .skipped }
         var item = stat()
         guard fstatat(fd, name, &item, AT_SYMLINK_NOFOLLOW) == 0 else {
@@ -278,6 +281,7 @@ final class Directory {
         if !includeBusy && FileReadiness.isMarkedBusy(name, in: fd, metadata: item) { return .busy }
         var snapshot = Snapshot(item)
         if readArrival { snapshot.arrivalDate = arrivalDate(name) }
+        if readOpened { snapshot.lastOpened = lastOpened(name, expected: snapshot) }
         return .ready(snapshot)
     }
 

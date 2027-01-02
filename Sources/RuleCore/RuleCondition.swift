@@ -7,13 +7,14 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
     }
 
     public enum Field: String, CaseIterable, Codable, Sendable {
-        case filename = "Filename", extensions = "Extensions", kind = "Kind", size = "Size", age = "Age", group = "Group"
+        case filename = "Filename", extensions = "Extensions", kind = "Kind", size = "Size", age = "Age", date = "Date", group = "Group"
     }
 
     public let id: UUID
     public let field: Field
     public var text: String
     public var options: Conditions
+    public var date: DateCondition?
     public var negated: Bool?
     public var match: Match?
     public var children: [RuleCondition]?
@@ -21,8 +22,10 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
     public static let maximumDepth = 4
     public static let maximumCount = 32
 
-    public var isTimed: Bool { field == .age || children?.contains(where: \.isTimed) == true }
-    var usesArrival: Bool { options.ageBasis == .arrival || children?.contains(where: \.usesArrival) == true }
+    public var isTimed: Bool { field == .age || field == .date || children?.contains(where: \.isTimed) == true }
+    var usesOpened: Bool { date?.source == .opened || children?.contains(where: \.usesOpened) == true }
+    var usesDate: Bool { field == .date || children?.contains(where: \.usesDate) == true }
+    var usesArrival: Bool { options.ageBasis == .arrival || date?.source == .arrival || children?.contains(where: \.usesArrival) == true }
 
     public init(_ field: Field, text: String = "") {
         self.field = field
@@ -34,6 +37,7 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
             match = .all
             children = []
         case .size: options.sizeOperator = .greater
+        case .date: date = DateCondition()
         case .age: options.age = .older
         case .kind: options.kind = .pdf
         case .filename, .extensions: break
@@ -50,6 +54,7 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
 
     private var description: String {
         switch field {
+        case .date: return date?.summary ?? "Date"
         case .group:
             let parts = (children ?? []).map(\.summary).joined(separator: ", ")
             return "\((match ?? .all).rawValue) of (\(parts))"
@@ -68,6 +73,7 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
             guard ids.count < maximumCount, ids.insert(row.id).inserted else {
                 throw RuleError("Use at most 32 distinct rows, including groups.")
             }
+            guard (row.field == .date) == (row.date != nil) else { throw RuleError("Check the date comparison.") }
             if row.field == .group {
                 guard let children = row.children, row.match != nil, row.negated == nil,
                       row.text.isEmpty, row.options == Conditions() else { throw RuleError("Invalid condition group.") }
@@ -82,6 +88,7 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
     private func validateLeaf(for rule: Rule) throws {
         var expected = Conditions()
         switch field {
+        case .date: try date?.validate(for: rule)
         case .group: throw RuleError("Expected an individual comparison.")
         case .filename:
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -120,6 +127,8 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
 }
 
 extension Rule {
+    package var needsLastOpened: Bool { additionalConditions?.contains(where: \.usesOpened) == true }
+
     public var isTimed: Bool {
         (conditions?.age ?? .any) != .any || additionalConditions?.contains(where: \.isTimed) == true
     }
@@ -128,12 +137,14 @@ extension Rule {
 /// Compile cutoffs and extension lists once per scan. Missing evidence cannot grant a move.
 struct ConditionCheck {
     let row: RuleCondition
+    let dateTest: DateCondition.Test?
     let boundary: Date?
     let extensions: Set<String>
     let children: [ConditionCheck]
 
     init(_ row: RuleCondition, now: Date) {
         self.row = row
+        dateTest = row.date?.compile(now: now)
         children = row.children?.map { ConditionCheck($0, now: now) } ?? []
         boundary = row.options.ageBoundary(at: now)
         extensions = row.field == .extensions ? Set(row.extensions) : []
@@ -144,7 +155,7 @@ struct ConditionCheck {
         if let match = row.match {
             return children.result(for: rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge, match: match, record: record)
         }
-        if skippingAge && row.field == .age { return nil }
+        if skippingAge && (row.field == .age || row.field == .date) { return nil }
         guard let result = evaluate(rule, name: name, ext: ext, file: file, now: now) else { return nil }
         return row.negated == true ? !result : result
     }
@@ -153,6 +164,9 @@ struct ConditionCheck {
         let options = row.options
         switch row.field {
         case .group: return nil
+        case .date:
+            guard let date = row.date?.evidence(rule: rule, name: name, file: file, now: now) else { return nil }
+            return dateTest?.accepts(date)
         case .kind:
             guard let kind = Conditions.Kind.detect(name) else { return nil }
             return kind == options.kind

@@ -9,7 +9,9 @@ public struct Backup: Codable, Sendable {
     public init(_ configuration: Configuration) {
         self.configuration = configuration.rulesExportConfiguration()
         // An old client must not silently drop a retention limit or protection.
-        if Self.hasGroupsOrNegation(self.configuration) {
+        if Self.hasDateConditions(self.configuration) {
+            version = 7
+        } else if Self.hasGroupsOrNegation(self.configuration) {
             version = 6
         } else if Self.hasAdditionalConditions(self.configuration) {
             version = 5
@@ -21,6 +23,12 @@ public struct Backup: Codable, Sendable {
             version = configuration.folders.contains { folder in
                 folder.rules.contains { $0.ignore == true || $0.keepNewest != nil || $0.trash == true }
             } ? 2 : 1
+        }
+    }
+
+    private static func hasDateConditions(_ configuration: Configuration) -> Bool {
+        configuration.folders.contains { folder in
+            folder.rules.contains { $0.additionalConditions?.contains(where: \.usesDate) == true }
         }
     }
 
@@ -58,8 +66,9 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard [1, 2, 3, 4, 5, 6].contains(archive.version),
+        guard (1...7).contains(archive.version),
               archive.configuration.applicationBackupLocations == nil,
+              !hasDateConditions(archive.configuration) || archive.version >= 7,
               !hasGroupsOrNegation(archive.configuration) || archive.version >= 6,
               !hasAdditionalConditions(archive.configuration) || archive.version >= 5,
               !hasLifecycleRules(archive.configuration) || archive.version >= 4,

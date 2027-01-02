@@ -43,6 +43,10 @@ extension DraftPreview {
             if id == candidate.id { protectedNames.append(name) }
         }, onSafetyProtected: { reason in
             if protectionReason == nil { protectionReason = reason }
+        }, onUnavailable: { id in
+            if id == candidate.id && protectionReason == nil {
+                protectionReason = "Some files lack required metadata. They stay in place. See Why? in Preview."
+            }
         })
 
         let visible = max(0, keep)

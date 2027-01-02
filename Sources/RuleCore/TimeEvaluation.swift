@@ -7,6 +7,7 @@ package struct TimeEvaluation: Sendable {
     private let ranked: [Rule]
     private var previous: [String: Set<UUID>] = [:]
     package var ranking: Bool { !ranked.isEmpty }
+    package var needsLastOpened: Bool { timed.contains(where: \.needsLastOpened) }
     package var needsArrivalEvidence: Bool { timed.contains(where: \.needsArrivalEvidence) }
     package var needsStableFiles: Bool { ranking || !timed.isEmpty }
 

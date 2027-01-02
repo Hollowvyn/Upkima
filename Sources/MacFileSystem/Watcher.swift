@@ -20,6 +20,7 @@ private final class Subscription {
     private var observations: [String: Snapshot] = [:]
     private var temporarilyUnreadable: Set<String> = []
     private var protectedFiles: [String: FileOrigin] = [:]
+    var readsOpened: Bool { evaluation.needsLastOpened }
     var readsArrival: Bool { evaluation.needsArrivalEvidence }
     var skippable: [String: FileOrigin] { evaluation.ranking ? [:] : protectedFiles }
     private var failures: [String: Snapshot] = [:]
@@ -283,22 +284,22 @@ private final class Subscription {
 /// A shared reconciliation tick can make many folders due together. Only one
 /// full inventory needs to be constructed at a time, off the main actor.
 private actor InventoryReader {
-    func initial(_ root: WatchRoot, originsOnly: Bool, readArrival: Bool) throws -> InitialInventory {
+    func initial(_ root: WatchRoot, originsOnly: Bool, readArrival: Bool, readOpened: Bool) throws -> InitialInventory {
         try Task.checkCancellation()
         if originsOnly { return .origins(try root.initialOrigins()) }
-        return .files(try root.inventory(readArrival: readArrival))
+        return .files(try root.inventory(readArrival: readArrival, readOpened: readOpened))
     }
 
     nonisolated func read(_ root: WatchRoot, _ request: ScanRequest,
-                          skipping protected: [String: FileOrigin], readArrival: Bool) async throws -> WatchRoot.Inventory {
+                          skipping protected: [String: FileOrigin], readArrival: Bool, readOpened: Bool) async throws -> WatchRoot.Inventory {
         try Task.checkCancellation()
-        if case .items = request { return try root.inventory(request, readArrival: readArrival) }
-        return try await fullInventory(root, skipping: protected, readArrival: readArrival)
+        if case .items = request { return try root.inventory(request, readArrival: readArrival, readOpened: readOpened) }
+        return try await fullInventory(root, skipping: protected, readArrival: readArrival, readOpened: readOpened)
     }
 
-    private func fullInventory(_ root: WatchRoot, skipping protected: [String: FileOrigin], readArrival: Bool) throws -> WatchRoot.Inventory {
+    private func fullInventory(_ root: WatchRoot, skipping protected: [String: FileOrigin], readArrival: Bool, readOpened: Bool) throws -> WatchRoot.Inventory {
         try Task.checkCancellation()
-        return try root.inventory(skipping: protected, readArrival: readArrival)
+        return try root.inventory(skipping: protected, readArrival: readArrival, readOpened: readOpened)
     }
 }
 
@@ -344,7 +345,9 @@ public final class ArrivalWatcher {
         let source = try FileWatcher(path: folder.path)
         let baselineOnly = !includingExisting && excluding.isEmpty && restoring == nil && resuming.isEmpty
             && !TimeEvaluation(folder.rules).ranking
-        let initial = try await reader.initial(root, originsOnly: baselineOnly, readArrival: TimeEvaluation(folder.rules).needsArrivalEvidence)
+        let evaluation = TimeEvaluation(folder.rules)
+        let initial = try await reader.initial(root, originsOnly: baselineOnly, readArrival: evaluation.needsArrivalEvidence,
+                                               readOpened: evaluation.needsLastOpened)
         try Task.checkCancellation()
         guard starting[id] == token else { throw CancellationError() }
 
@@ -357,7 +360,8 @@ public final class ArrivalWatcher {
                 guard let version = watch?.revision, !Task.isCancelled else { break }
                 guard let request = watch?.nextRequest() else { continue }
                 do {
-                    let files = try await reader.read(root, request, skipping: watch?.skippable ?? [:], readArrival: watch?.readsArrival ?? false)
+                    let files = try await reader.read(root, request, skipping: watch?.skippable ?? [:], readArrival: watch?.readsArrival ?? false,
+                                                      readOpened: watch?.readsOpened ?? false)
                     guard let self, let watch, !Task.isCancelled else { break }
                     guard watch.revision == version else {
                         // A mutation invalidated this batch. Include its paths
