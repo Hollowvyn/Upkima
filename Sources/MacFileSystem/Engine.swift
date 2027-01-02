@@ -32,6 +32,10 @@ extension Engine {
                      onUnavailable: ((UUID) -> Void)? = nil,
                      inspected: ((String, Snapshot) -> Void)? = nil,
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
+        if folder.recursionDepth != nil {
+            return try nestedScan(folder, only: names, now: now, protected: userProtectedDirectories,
+                                  inspected: inspected, report: report)
+        }
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
         let directory = try Directory(folder.path, expected: folder.selection)

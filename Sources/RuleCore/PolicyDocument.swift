@@ -115,7 +115,7 @@ package struct PolicyDocument: Sendable {
     private static let placeholder = FolderStamp(inode: 0, seconds: 0, nanos: 0)
 
     private static func decodeFolder(_ map: [String: Any]) throws -> WatchedFolder {
-        try keys(map, allowed: ["id", "path", "watching", "includeExisting", "rules", "archiveRetentionDays"], label: "folder")
+        try keys(map, allowed: ["id", "path", "watching", "includeExisting", "recursionDepth", "rules", "archiveRetentionDays"], label: "folder")
         var data = map
         data["watching"] = map["watching"] ?? false
         guard let rawRules = map["rules"] as? [[String: Any]] else { throw PolicyError("Each folder requires a 'rules' list.") }

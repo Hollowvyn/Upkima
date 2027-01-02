@@ -14,14 +14,16 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public let trash: Bool
     public package(set) var blockedReason: String?
     package var temporaryBlock = false
-    public var displaySource: String { archiveSource?.relativePath ?? source.lastPathComponent }
+    package var nested: NestedParent?
+    package var sourcePrefix: String { nested.map { $0.relative + "/" } ?? "" }
+    public var displaySource: String { archiveSource?.relativePath ?? sourcePrefix + source.lastPathComponent }
     public var displayDestination: String {
         if trash { return "Trash/" + source.lastPathComponent }
-        if renameInPlace { return destination.lastPathComponent }
+        if renameInPlace { return sourcePrefix + destination.lastPathComponent }
         if externalDestination != nil { return destination.path }
-        if let dateRoute { return dateRoute.path + "/" + destination.lastPathComponent }
+        if let dateRoute { return sourcePrefix + dateRoute.path + "/" + destination.lastPathComponent }
         if let datedArchiveBase { return datedArchiveBase + "/" + destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent }
-        return destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent
+        return sourcePrefix + destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent
     }
 
     package let externalDestination: Destination?

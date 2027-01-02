@@ -1,5 +1,20 @@
 import Foundation
 
+package struct NestedParent: Codable, Equatable, Sendable {
+    package let path: String
+    package let root: FolderStamp
+    package let relative: String
+    package let chain: [Identity]
+
+    package init(path: String, root: FolderStamp, relative: String, chain: [Identity]) {
+        self.path = path
+        self.root = root
+        self.relative = relative
+        self.chain = chain
+    }
+    package var prefix: String { relative + "/" }
+}
+
 public struct MoveReceipt: Codable, Equatable, Sendable {
     public let rootPath: String
     public let source: String
@@ -14,6 +29,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     package var state: Phase = .prepared
     package let retainedCount: Int?
     // Optional fields decode pre-archive receipts without migration.
+    package var nested: NestedParent?
     package var dateRoute: DateRoute?
     package var isInPlace: Bool?
     package var datedArchiveBase: String?
@@ -33,12 +49,16 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: CodingKey {
-        case rootPath, source, folder, target, isExternal, original
+        case rootPath, source, folder, target, isExternal, original, nested
         case rootID, destinationID, rootStamp, destinationStamp, state, retainedCount
         case dateRoute, isInPlace, datedArchiveBase, archiveBaseStamp, archiveSourcePath, archiveSourceParentStamp, archiveSourceStamp, archiveSourceID
     }
 
     public func matches(_ folder: WatchedFolder) -> Bool {
+        if let nested {
+            return folder.path == nested.path && (folder.selection == nil || folder.selection == nested.root)
+                && URL(filePath: nested.path).appending(path: nested.relative).path == rootPath
+        }
         guard Engine.validDirectoryPath(folder.path),
               URL(filePath: folder.path, directoryHint: .isDirectory).path == rootPath else { return false }
         return folder.selection == nil || folder.selection == rootStamp

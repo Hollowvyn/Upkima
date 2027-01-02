@@ -25,7 +25,7 @@ struct TransferWait {
 /// time is only used by rule predicates, never to measure a quiet interval.
 @MainActor
 private final class Subscription {
-    let root: WatchRoot
+    var root: WatchRoot
     let source: FileWatcher
     let includeExisting: Bool
     var consumer: Task<Void, Never>?
@@ -148,6 +148,7 @@ private final class Subscription {
     }
 
     func updateRules(_ rules: [Rule]) {
+        root.updateRules(rules)
         evaluation = TimeEvaluation(rules)
         failures.removeAll()
         replay = true
@@ -188,14 +189,14 @@ private final class Subscription {
     }
 
     func isCurrent(_ plan: Plan) -> Bool {
-        let source = plan.source.lastPathComponent
+        let source = plan.displaySource
         guard !isExcluded(source), pending[source] == nil,
               observations[source] == plan.original else { return false }
         // Ranking is over the whole directory, including names that do not
         // themselves qualify for automatic filing. An unseen or changing
         // peer may not displace a previously retained file.
         for (name, expected) in plan.retained {
-            guard pending[name] == nil, observations[name] == expected else { return false }
+            guard pending[plan.sourcePrefix + name] == nil, observations[plan.sourcePrefix + name] == expected else { return false }
         }
         return (try? root.verifies(plan)) == true
     }
@@ -381,7 +382,7 @@ public final class ArrivalWatcher {
         defer { if starting[id] == token { starting[id] = nil } }
 
         let root = try WatchRoot(folder: folder, userProtectedDirectories: userProtectedDirectories)
-        let source = try FileWatcher(path: folder.path)
+        let source = try FileWatcher(path: folder.path, recursive: folder.recursionDepth != nil)
         let baselineOnly = !includingExisting && excluding.isEmpty && restoring == nil && resuming.isEmpty
             && !TimeEvaluation(folder.rules).ranking
         let evaluation = TimeEvaluation(folder.rules)
@@ -398,7 +399,7 @@ public final class ArrivalWatcher {
         reschedule()
         watch.consumer = Task { [weak self, weak watch, reader, changes = source.signals.changes] in
             for await _ in changes {
-                guard let version = watch?.revision, !Task.isCancelled else { break }
+                guard let version = watch?.revision, let root = watch?.root, !Task.isCancelled else { break }
                 guard let request = watch?.nextRequest() else { continue }
                 do {
                     let start = ContinuousClock.now

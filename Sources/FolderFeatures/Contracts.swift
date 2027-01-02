@@ -12,6 +12,7 @@ package enum RuleChange: Equatable {
 
 package enum FolderAction {
     case reselect, select(Page), watch(Bool?), reveal, requestFileSettings, removeFolder
+    case recursionDepth(Int?)
     case archiveRetention(Int?)
     case newRule, edit(Rule), update(Rule, Int, RuleChange), template(RuleTemplate)
     case preview, applySelection, undoLast, undo(Activity)

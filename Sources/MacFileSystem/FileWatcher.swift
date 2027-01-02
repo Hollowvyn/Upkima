@@ -90,12 +90,12 @@ final class FileWatcher {
     let signals = ScanSignals()
     private let events: FSEventStreamRef
 
-    init(path: String) throws {
+    init(path: String, recursive: Bool = false) throws {
         // FSEvents uses physical paths even when a Foundation URL shortens
         // /private/var to /var. WatchRoot still validates the original root.
         guard let physical = realpath(path, nil) else { throw WatchFailure.inaccessible }
         defer { free(physical) }
-        events = try Self.subscribe(String(cString: physical), to: signals)
+        events = try Self.subscribe(String(cString: physical), to: signals, recursive: recursive)
     }
 
     deinit {
@@ -110,11 +110,16 @@ final class FileWatcher {
     private final class Sink: Sendable {
         let root: String
         let output: ScanSignals
-        init(_ root: String, _ output: ScanSignals) { self.root = root; self.output = output }
+        let recursive: Bool
+        init(_ root: String, _ output: ScanSignals, _ recursive: Bool) {
+            self.root = root
+            self.output = output
+            self.recursive = recursive
+        }
     }
 
-    private static func subscribe(_ path: String, to output: ScanSignals) throws -> FSEventStreamRef {
-        let sink = Sink(path, output)
+    private static func subscribe(_ path: String, to output: ScanSignals, recursive: Bool) throws -> FSEventStreamRef {
+        let sink = Sink(path, output, recursive)
         defer { withExtendedLifetime(sink) {} }
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(sink).toOpaque(),
@@ -139,6 +144,7 @@ final class FileWatcher {
                 sink.output.send(.full)
                 return
             }
+            if sink.recursive { sink.output.send(.full); return }
             if let request = ScanRequest.events(root: sink.root, paths: paths,
                                                 flags: UnsafeBufferPointer(start: flags, count: count)) {
                 sink.output.send(request)

@@ -267,10 +267,10 @@ package struct FolderRepository: Sendable {
                 throw StorageError("Preview the current folder again.")
             }
             var ledger = state.work ?? WorkLedger()
-            let names = Set(plans.map { $0.source.lastPathComponent })
+            let names = Set(plans.map { $0.displaySource })
             state.exclusions.removeAll { $0.folderID == folder.id && names.contains($0.filename) }
             for plan in plans {
-                let name = plan.source.lastPathComponent
+                let name = plan.displaySource
                 state.exclusions.append(WatchExclusion(folderID: folder.id, filename: name,
                                                         restored: true, fingerprint: plan.original))
                 ledger.queues[folder.id]?[name] = nil

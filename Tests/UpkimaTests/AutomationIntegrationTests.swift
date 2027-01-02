@@ -72,6 +72,32 @@ struct AutomationIntegrationTests {
         #expect(session.history.isEmpty)
     }
 
+    @Test func nestedArrivalMovesOnceAndUndoDoesNotReenterTheWatch() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        var folder = try watch(inbox)
+        folder.recursionDepth = 2
+        let child = inbox.appending(path: "Group/Client")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        let session = try await open(root, folders: [folder])
+        let runtime = try #require(session.runtime)
+        defer { runtime.shutdown() }
+        let source = child.appending(component: "Incoming.pdf")
+        try Data([8]).write(to: source)
+        try await waitFor { session.history.count == 1 }
+        let entry = try #require(session.history.first)
+        #expect(entry.source == "Group/Client/Incoming.pdf")
+        #expect(entry.error == nil)
+        #expect(try Data(contentsOf: child.appending(path: "Old/Incoming.pdf")) == Data([8]))
+        #expect(try Engine.preview(folder).isEmpty)
+        let undone = try await runtime.undo([entry], in: folder)
+        #expect(undone.first?.undoneAt != nil)
+        try await Task.sleep(for: .seconds(6))
+        #expect(try Data(contentsOf: source) == Data([8]))
+        #expect(session.history.count == 1)
+    }
+
     @Test func offlineAtStartupKeepsApprovalUntilExplicitPause() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

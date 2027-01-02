@@ -133,16 +133,17 @@ package struct FileCoordinator: Sendable {
                 // Journal the output identity with completion, including after a crash.
                 // A new file at the same path must still be eligible.
                 if entry.ordinaryRename == true, let receipt = entry.receipt, receipt.isInPlace == true {
-                    state.exclusions.removeAll { $0.folderID == id && $0.filename == receipt.target && $0.renamed == true }
+                    let outputName = (receipt.nested?.prefix ?? "") + receipt.target
+                    state.exclusions.removeAll { $0.folderID == id && $0.filename == outputName && $0.renamed == true }
                     if !reversing, entry.error == nil {
                         // Even if post-rename metadata was busy, the original identity
                         // protects only this file and never a replacement at the path.
                         let result = receipt.result ?? receipt.original
-                        var output = WatchExclusion(folderID: id, filename: receipt.target, restored: false, fingerprint: result)
+                        var output = WatchExclusion(folderID: id, filename: outputName, restored: false, fingerprint: result)
                         output.renamed = true
                         state.exclusions.append(output)
-                        if work.queues[id]?[receipt.target]?.observation.sameFile(as: result) == true {
-                            work.queues[id]?[receipt.target] = nil
+                        if work.queues[id]?[outputName]?.observation.sameFile(as: result) == true {
+                            work.queues[id]?[outputName] = nil
                             state.work = work
                         }
                     }

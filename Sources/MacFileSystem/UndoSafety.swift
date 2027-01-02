@@ -10,6 +10,10 @@ extension MoveReceipt {
         guard Engine.safeName(source), Engine.safeName(target) else {
             throw RuleError("The recorded filenames are invalid.")
         }
+        if let nested {
+            guard URL(filePath: nested.path).appending(path: nested.relative).path == rootPath,
+                  try nested.verifiedDirectory().identity == rootID else { throw RuleError("The nested source changed.") }
+        }
         let origin = try Directory(rootPath, expected: rootStamp)
         guard origin.identity == rootID else {
             throw RuleError("The watched folder has changed. Select the original folder.")
@@ -50,7 +54,7 @@ extension MoveReceipt {
 
 extension Snapshot {
     package func matchesStagedSource(_ name: String, in folder: WatchedFolder) -> Bool {
-        let current = try? Directory(folder.path, expected: folder.selection).readyFile(name, includeBusy: true)
+        let current = try? WatchRoot(folder: folder).current(name, includeBusy: true)
         return current == self
     }
 }
@@ -112,7 +116,7 @@ extension Engine {
     package static func prepare(_ plan: Plan, in folder: WatchedFolder, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
         if plan.timeSensitive, plan.blockedReason == nil {
             // A day boundary can change the winning rule without a write.
-            let refreshed = try preview(folder, only: [plan.source.lastPathComponent],
+            let refreshed = try preview(folder, only: [plan.displaySource],
                                         userProtectedDirectories: userProtectedDirectories).first
             guard let refreshed, refreshed.ruleID == plan.ruleID,
                   refreshed.trash == plan.trash, refreshed.destination == plan.destination,
@@ -134,6 +138,9 @@ public extension Engine {
         let target = plan.destination.lastPathComponent
         guard safeName(source), safeName(target) else { throw RuleError("Check the filenames and preview again.") }
 
+        if let nested = plan.nested {
+            guard try nested.verifiedDirectory().identity == plan.root else { throw RuleError("The nested folder changed.") }
+        }
         let root = try Directory(rootPath)
         guard root.identity == plan.root, try root.readyFile(source) == plan.original else {
             throw RuleError("The source changed or is busy. Preview again.")
@@ -195,6 +202,7 @@ public extension Engine {
                            rootStamp: root.stamp, destinationStamp: output.stamp,
                            retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
                            retained: plan.retained)
+        receipt.nested = plan.nested
         receipt.dateRoute = dateRoute
         receipt.isInPlace = plan.renameInPlace ? true : nil
         return receipt
