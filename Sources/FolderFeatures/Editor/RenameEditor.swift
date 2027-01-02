@@ -4,6 +4,7 @@ import SwiftUI
 struct RenameEditor: View {
     @Binding var pattern: String?
     @Binding var prefix: String
+    let fields: [String]
     @State private var lastPattern = "{date_modified}-{name}"
 
     private var title: String {
@@ -32,12 +33,12 @@ struct RenameEditor: View {
                         Text("Template").tag(true)
                     }.labelsHidden().pickerStyle(.segmented).frame(width: 158)
                     Spacer()
-                    if let pattern = Binding($pattern) { TokenMenu(pattern: pattern) }
+                    if let pattern = Binding($pattern) { TokenMenu(pattern: pattern, fields: fields) }
                 }
                 if let pattern = Binding($pattern) {
                     TextField("Filename template", text: pattern)
                         .textFieldStyle(.roundedBorder).accessibilityIdentifier("rename-template")
-                    RenameExample(pattern: pattern.wrappedValue)
+                    RenameExample(pattern: pattern.wrappedValue, fields: fields)
                         .font(.caption).lineLimit(2).truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -52,9 +53,19 @@ struct RenameEditor: View {
 
 private struct TokenMenu: View {
     @Binding var pattern: String
+    let fields: [String]
 
     var body: some View {
         Menu("Insert token") {
+            if !fields.isEmpty {
+                Section("Filename fields") {
+                    ForEach(fields, id: \.self) { field in
+                        Button("{\(field)}") {
+                            pattern = RenamePatternTokens.inserting("{\(field)}", into: pattern)
+                        }
+                    }
+                }
+            }
             ForEach(RenamePatternTokens.groups, id: \.title) { group in
                 Section(group.title) {
                     ForEach(group.tokens, id: \.placeholder) { token in
@@ -70,9 +81,14 @@ private struct TokenMenu: View {
 
 private struct RenameExample: View {
     let pattern: String
+    let fields: [String]
 
     var body: Text {
         do {
+            if !fields.isEmpty {
+                try RenameTemplate.validate(pattern, fields: Dictionary(uniqueKeysWithValues: fields.map { ($0, $0) }))
+                return Text("See Preview for resolved fields. The original extension is kept.").foregroundColor(.secondary)
+            }
             let result = try RenameTemplate.render(pattern, filename: "Invoice.pdf", modified: Date())
             return Text("Invoice.pdf → \(result)  ·  Original extension kept").foregroundColor(.secondary)
         } catch {

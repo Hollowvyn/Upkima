@@ -87,7 +87,13 @@ private struct MatchRow: View {
         let name = plan.displaySource
         HStack(spacing: 12) {
             Toggle("Select \(name)", isOn: selected).labelsHidden().disabled(plan.blockedReason != nil)
-            FileLine(source: name, rule: plan.ruleName, target: plan.displayDestination, error: plan.blockedReason)
+            VStack(alignment: .leading, spacing: 4) {
+                FileLine(source: name, rule: plan.ruleName, target: plan.displayDestination, error: plan.blockedReason)
+                if !plan.captures.isEmpty {
+                    Text(plan.captures.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "   ·   "))
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
             if let decisions = review.decisions {
                 ExplainButton(name: name, first: review.plans.first?.id == plan.id) { decisions.trace(plan) }
             }

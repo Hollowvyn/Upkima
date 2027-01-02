@@ -107,6 +107,8 @@ extension Engine {
             let rule = rules[index]
             let trash = rule.trash == true
             var external = rule.externalDestination
+            let captures = rule.filenamePattern?.captures(in: name) ?? [:]
+            var subfolder = rule.destination
             var target = name
             var renderError: String?
             if trash {
@@ -132,13 +134,16 @@ extension Engine {
                             guard collision <= 10_000 else { throw RuleError("Too many captures share this timestamp.") }
                         } while true
                     } else {
-                        target = try renderedName(for: rule, filename: name, modified: modified)
+                        if rule.filenamePattern != nil && external == nil {
+                            subfolder = try RenameTemplate.subfolder(rule.destination, fields: captures)
+                        }
+                        target = try renderedName(for: rule, filename: name, modified: modified, fields: captures)
                     }
                 } catch { renderError = error.localizedDescription }
             }
             let ordinaryParent = external.map { URL(filePath: $0.path, directoryHint: .isDirectory) }
-                ?? (rule.renameInPlace == true ? root : root.appending(component: trash ? "Trash" : rule.destination, directoryHint: .isDirectory))
-            let datedBase = rule.datedArchive == true ? rule.destination : nil
+                ?? (rule.renameInPlace == true ? root : root.appending(component: trash ? "Trash" : subfolder, directoryHint: .isDirectory))
+            let datedBase = rule.datedArchive == true ? subfolder : nil
             let batchDay = datedBase == nil ? nil : datedDay
             let parent = batchDay.map { ordinaryParent.appending(component: $0, directoryHint: .isDirectory) } ?? ordinaryParent
             let destination = parent.appending(component: target, directoryHint: .notDirectory)
@@ -146,6 +151,7 @@ extension Engine {
                             source: root.appending(component: name, directoryHint: .notDirectory),
                             destination: destination, trash: trash, externalDestination: external,
                             root: directory.identity, original: original)
+            plan.captures = captures
             plan.datedArchiveBase = datedBase
             plan.renameInPlace = rule.renameInPlace == true
             do {
@@ -158,7 +164,7 @@ extension Engine {
                     guard try directory.vacant(target) else { throw RuleError("The name is already taken.") }
                     plan.destinationFolder = directory.identity
                 } else {
-                    plan.destinationFolder = try directory.inspectTarget(rule.destination, target, external: external)
+                    plan.destinationFolder = try directory.inspectTarget(subfolder, target, external: external)
                 }
                 if checkedParents.insert(parent.path).inserted {
                     protectedParents[parent.path] = ruleLocationProtectionReason(parent.path, userProtectedDirectories: userProtectedDirectories)

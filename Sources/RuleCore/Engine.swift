@@ -9,6 +9,7 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public let ruleName: String
     public let source: URL
     public let destination: URL
+    public package(set) var captures: [String: String] = [:]
     public let trash: Bool
     public package(set) var blockedReason: String?
     public var displaySource: String { archiveSource?.relativePath ?? source.lastPathComponent }
@@ -58,6 +59,7 @@ extension Rule {
     package func acceptsName(_ name: String, ext: String) -> Bool {
         acceptsExtension(ext) && (conditions ?? Conditions()).matchesName(name, text: contains)
         && (captureKind?.accepts(name) ?? true)
+        && (filenamePattern == nil || filenamePattern?.captures(in: name) != nil)
     }
 }
 
@@ -122,7 +124,7 @@ public enum Engine {
             throw RuleError("Keep between 1 and 10,000 newest files.")
         }
         guard !rule.extensions.isEmpty || !rule.contains.trimmingCharacters(in: .whitespaces).isEmpty ||
-                rule.captureKind != nil ||
+                rule.captureKind != nil || rule.filenamePattern != nil ||
                 rule.additionalConditions != nil || rule.conditions?.hasFileFilter == true || (rule.keepNewest != nil && rule.ignore != true) else {
             throw RuleError("Add an extension, filename filter, kind, size or modification date.")
         }
@@ -157,9 +159,18 @@ public enum Engine {
         } else if !safeName(rule.destination) {
             throw RuleError("Choose a visible subfolder name without slashes, colons or surrounding spaces.")
         }
+        if let pattern = rule.filenamePattern {
+            try pattern.validate()
+            if rule.datedArchive == true && rule.destination.contains("{") {
+                throw RuleError("Use a fixed base subfolder for dated archives.")
+            }
+            if rule.externalDestination == nil && !rule.destination.isEmpty {
+                _ = try RenameTemplate.subfolder(rule.destination, fields: pattern.placeholders)
+            }
+        }
         if let pattern = rule.renamePattern {
             guard rule.prefix.isEmpty else { throw RuleError("Choose a prefix or a template.") }
-            try RenameTemplate.validate(pattern)
+            try RenameTemplate.validate(pattern, fields: rule.filenamePattern?.placeholders ?? [:])
         }
         guard rule.prefix.isEmpty || safeName(rule.prefix + "x") else {
             throw RuleError("Use a shorter prefix without a leading dot, leading space, slash or colon.")
@@ -284,9 +295,9 @@ public enum Engine {
         return (winners, retained, firstTimed)
     }
 
-    package static func renderedName(for rule: Rule, filename: String, modified: Date) throws -> String {
+    package static func renderedName(for rule: Rule, filename: String, modified: Date, fields: [String: String] = [:]) throws -> String {
         let rendered = try rule.renamePattern.map {
-            try RenameTemplate.render($0, filename: filename, modified: modified)
+            try RenameTemplate.render($0, filename: filename, modified: modified, fields: fields)
         } ?? rule.prefix + filename
         guard safeName(rendered), RenameTemplate.keepsExtension(of: filename, in: rendered) else {
             throw RuleError("The result is unsafe, too long or changes the extension. Edit the filename rule.")

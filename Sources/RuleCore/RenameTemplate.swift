@@ -1,8 +1,16 @@
 import Foundation
 
 public enum RenameTemplate {
-    public static func validate(_ pattern: String) throws {
-        _ = try expand(pattern) { $0.rawValue }
+    public static func validate(_ pattern: String, fields: [String: String] = [:]) throws {
+        _ = try expand(pattern, fields: fields) { $0.rawValue }
+    }
+
+    package static func subfolder(_ template: String, fields: [String: String]) throws -> String {
+        let name = try expand(template, fields: fields) { _ in
+            throw RuleError("Use only the named fields from the filename pattern in a subfolder.")
+        }.precomposedStringWithCanonicalMapping
+        guard Engine.safeName(name) else { throw RuleError("The resulting subfolder must be one safe, visible name of at most 255 bytes.") }
+        return name
     }
 
     static func keepsExtension(of filename: String, in target: String) -> Bool {
@@ -11,7 +19,7 @@ public enum RenameTemplate {
         return expected.utf8.elementsEqual(actual.utf8)
     }
 
-    public static func render(_ pattern: String, filename: String, modified: Date) throws -> String {
+    public static func render(_ pattern: String, filename: String, modified: Date, fields: [String: String] = [:]) throws -> String {
         guard Engine.safeName(filename) else {
             throw RuleError("Choose a visible file with a valid name.")
         }
@@ -19,7 +27,7 @@ public enum RenameTemplate {
         let ext = original.pathExtension
         lazy var local = Calendar(identifier: .gregorian).dateComponents(in: .current, from: modified)
 
-        let base = try expand(pattern) { field in
+        let base = try expand(pattern, fields: fields) { field in
             switch field {
             case .name:
                 return ext.isEmpty ? filename : original.deletingPathExtension
@@ -50,7 +58,7 @@ public enum RenameTemplate {
 
     /// Walk only the original template. Text emitted by a field can contain
     /// braces, including strings that look like other fields.
-    private static func expand(_ pattern: String, value: (RenameField) throws -> String) throws -> String {
+    private static func expand(_ pattern: String, fields: [String: String], value: (RenameField) throws -> String) throws -> String {
         guard Engine.safeName(pattern), !pattern.hasSuffix(".") else {
             throw RuleError("Use a visible filename template of at most 255 UTF-8 bytes without a final period.")
         }
@@ -67,7 +75,12 @@ public enum RenameTemplate {
                 let spelling = "{" + String(input[...end])
                 input = input[input.index(after: end)...]
                 guard let field = RenameField(rawValue: spelling) else {
-                    throw RuleError("Select a token from Insert token in place of \(spelling).")
+                    let key = String(spelling.dropFirst().dropLast())
+                    guard let field = fields[key] else {
+                        throw RuleError("Define \(spelling) in the filename pattern or choose a token from Insert token.")
+                    }
+                    output += field
+                    continue
                 }
                 if field == .fileExtension {
                     guard input.isEmpty, pattern.hasSuffix(RenamePatternTokens.suffix),

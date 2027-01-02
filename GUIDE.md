@@ -112,6 +112,8 @@ A rule name is just a label. If a rule is named “File images” but its extens
 | File invoices | Move PDFs containing invoice in their name to Invoices |
 | Protect marked files | Stop later rules for names beginning with Keep- |
 
+**Extract fields from the filename.** A case-sensitive pattern like `Invoice-{project}-{number}` matches the entire name before the extension. For `Invoice-Atlas-042.pdf`, use `{project}` as the subfolder and `{number}-{project}` as the filename template to preview `Atlas/042-Atlas.pdf`. Name up to eight fields with letters, digits and underscores, starting with an ASCII letter. Separate them with literal text. Missing, ambiguous or unsafe fields fail this rule. Check Preview for the captured values before applying.
+
 **Choose where age starts.** Existing rules and new templates use the last modification date by default. For temporary intake folders, choose **Arrival in this folder**. An older document gets its full retention period when it arrives. Upkima uses the filesystem’s Date Added value, which survives same-folder renames and restarts on supported volumes. Missing arrival dates are held for review. For a screenshot or screen recording, choose the appropriate **Capture type** and measure from **Original capture time**. If the required date is unavailable or ambiguous, review the file manually. A running watch checks pending time thresholds on its one-minute reconciliation cycle and after wake. A file need not change again. New-arrival mode preserves pending age and rank candidates across a clean restart. Quitting stops background work. Use launch at login if desired.
 
 ## Review downloads and captures

@@ -100,6 +100,9 @@ package struct PreviewDecisions: Sendable, Equatable {
         if let kind = rule.captureKind {
             check("Native \(kind.label.lowercased())", kind.accepts(name))
         }
+        if let pattern = rule.filenamePattern {
+            check("Unique fields in \(pattern.text)", pattern.captures(in: name) != nil)
+        }
         let checks = rule.additionalConditions?.map { ConditionCheck($0, now: now) }
         var results: [UUID: Step.Result] = [:]
         // Ranking and capture safety preflight the non-age rows before reading the rule clock.
