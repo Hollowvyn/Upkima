@@ -66,6 +66,16 @@ struct RuleDraftTests {
         #expect(draft.parsedRule.conditions == nil)
     }
 
+    @Test func ordinaryRenameKeepsTheTemplateAndDropsTheFolder() throws {
+        var draft = RuleDraft(Rule(name: "File", extensions: ["pdf"], destination: "Filed"), in: nil)
+        draft.rule.renamePattern = "Done-{name}"
+        draft.effect = .rename
+        let rule = draft.parsedRule
+        try Engine.validate(rule)
+        #expect(rule.renamePattern == "Done-{name}" && rule.destination.isEmpty && rule.renameInPlace == true)
+        #expect(RuleDraft(rule, in: nil).parsedRule == rule)
+    }
+
     @Test func captureRenamePreservesItsClockAndClearsIncompatibleOutputs() throws {
         let starter = RuleTemplate.screenshots.draft(existing: [])
         var draft = RuleDraft(starter, in: nil)

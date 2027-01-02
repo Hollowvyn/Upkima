@@ -226,6 +226,7 @@ public struct Activity: Codable, Equatable, Identifiable, Sendable {
     public var batchID: UUID?
     public var automatic: Bool?
     public var trashed: Bool?
+    package var ordinaryRename: Bool?
     package var archiveRuleID: UUID?
     package var archiveMemberID: UUID?
     public var undoneAt: Date?

@@ -129,13 +129,30 @@ public enum Engine {
             throw RuleError("Add an extension, filename filter, kind, size or modification date.")
         }
         try validateNames(rule.extensions, text: rule.contains)
-        if rule.renameInPlace == true {
-            guard rule.captureKind != nil, rule.ignore != true, rule.trash != true, rule.keepNewest == nil,
-                  rule.datedArchive != true, rule.destination.isEmpty, rule.externalDestination == nil,
-                  rule.prefix.isEmpty, rule.renamePattern == nil, rule.needsDestination != true else {
-                throw RuleError("In-place capture naming requires a capture kind and no other action or destination.")
+        if let pattern = rule.filenamePattern {
+            try pattern.validate()
+            if rule.datedArchive == true && rule.destination.contains("{") {
+                throw RuleError("Use a fixed base subfolder for dated archives.")
             }
-            return
+            if rule.externalDestination == nil && !rule.destination.isEmpty {
+                _ = try RenameTemplate.subfolder(rule.destination, fields: pattern.placeholders)
+            }
+        }
+        if rule.renameInPlace == true {
+            guard rule.ignore != true, rule.trash != true, rule.keepNewest == nil,
+                  rule.datedArchive != true, rule.destination.isEmpty, rule.externalDestination == nil,
+                  rule.needsDestination != true else {
+                throw RuleError("Rename in place cannot have another action, destination or retention limit.")
+            }
+            if rule.captureKind != nil {
+                guard rule.prefix.isEmpty, rule.renamePattern == nil else {
+                    throw RuleError("Native capture renames use the verified capture time.")
+                }
+                return
+            }
+            guard !rule.prefix.isEmpty || rule.renamePattern != nil else {
+                throw RuleError("Enter a prefix or a filename template for Rename in place.")
+            }
         }
         if rule.trash == true {
             guard rule.ignore != true, rule.prefix.isEmpty, rule.renamePattern == nil,
@@ -156,17 +173,8 @@ public enum Engine {
             guard !rule.enabled else { throw RuleError("Choose a destination before enabling this rule.") }
         } else if let selected = rule.externalDestination {
             guard validDirectoryPath(selected.path) else { throw RuleError("Choose a valid destination folder.") }
-        } else if !safeName(rule.destination) {
+        } else if rule.renameInPlace != true && !safeName(rule.destination) {
             throw RuleError("Choose a visible subfolder name without slashes, colons or surrounding spaces.")
-        }
-        if let pattern = rule.filenamePattern {
-            try pattern.validate()
-            if rule.datedArchive == true && rule.destination.contains("{") {
-                throw RuleError("Use a fixed base subfolder for dated archives.")
-            }
-            if rule.externalDestination == nil && !rule.destination.isEmpty {
-                _ = try RenameTemplate.subfolder(rule.destination, fields: pattern.placeholders)
-            }
         }
         if let pattern = rule.renamePattern {
             guard rule.prefix.isEmpty else { throw RuleError("Choose a prefix or a template.") }

@@ -85,8 +85,10 @@ struct RuleDraft: Equatable {
         }
         if result.renamePattern != nil { result.prefix = "" }
         if effect != .move {
-            result.prefix = ""
-            result.renamePattern = nil
+            if effect != .rename || result.captureKind != nil {
+                result.prefix = ""
+                result.renamePattern = nil
+            }
             result.externalDestination = nil
             result.needsDestination = nil
             result.destination = ""

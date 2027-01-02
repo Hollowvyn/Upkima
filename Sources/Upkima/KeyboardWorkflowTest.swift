@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
+                try await checkOrdinaryRename(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_PATTERNS_ONLY"] == "1" {
                 try await checkFilenamePatterns(in: folder)
                 status = 0
@@ -336,6 +341,7 @@ extension AppDelegate {
             try await checkDecisionTrace(in: folder)
             try await checkDateConditions(in: folder)
             try await checkFilenamePatterns(in: folder)
+            try await checkOrdinaryRename(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -490,6 +496,49 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkOrdinaryRename(in root: URL) async throws {
+        let folder = root.appending(component: "Reports")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let source = folder.appending(component: "Résumé.pdf")
+        let target = folder.appending(component: "Reviewed-Résumé.pdf")
+        let bytes = Data("Report".utf8)
+        try bytes.write(to: source)
+        model.add(folder)
+        var rule = Rule(name: "Mark reviewed reports", extensions: ["pdf"], destination: "Filed", prefix: "Reviewed-")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not seed move rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.first?.displayDestination == "Filed/Reviewed-Résumé.pdf"
+        else { throw TestFailure(message: "Expected original move preview") }
+        try await Task.sleep(for: .seconds(4))
+        rule.renameInPlace = true
+        rule.destination = ""
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(4))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing rename editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard let plan = model.review?.plans.first, plan.blockedReason == nil,
+              plan.displayDestination == target.lastPathComponent,
+              plan.destination.deletingLastPathComponent().path == plan.source.deletingLastPathComponent().path
+        else { throw TestFailure(message: "Expected in-place rename, got \(model.review?.plans.first?.displayDestination ?? "no plan") · \(model.review?.plans.first?.blockedReason ?? "no block")") }
+        try await Task.sleep(for: .seconds(4))
+        try key("\r", 36, .command)
+        try await settle()
+        guard model.history.first?.canUndo == true, try Data(contentsOf: target) == bytes,
+              !FileManager.default.fileExists(atPath: source.path) else { throw TestFailure(message: "Rename failed") }
+        try await Task.sleep(for: .seconds(4))
+        try key("z", 6, .command)
+        try await settle()
+        guard model.history.first?.undoneAt != nil, try Data(contentsOf: source) == bytes,
+              !FileManager.default.fileExists(atPath: target.path) else { throw TestFailure(message: "Rename undo failed") }
+        try await Task.sleep(for: .seconds(4))
+        print("PASS · Rename an ordinary PDF in place → Activity → undo")
     }
 
     private func checkFilenamePatterns(in root: URL) async throws {

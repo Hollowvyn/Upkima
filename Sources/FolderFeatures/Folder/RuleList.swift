@@ -150,6 +150,7 @@ extension Rule {
         if trash == true { return "Move to macOS Trash" }
         if needsDestination == true { return "Edit to choose a destination" }
         if renameInPlace == true {
+            if captureKind == nil { return "Rename in place · " + (renamePattern ?? prefix + "{filename}") }
             let marker = captureKind == .screenRecording ? "screen-recording" : "screenshot"
             return "Rename in place · YYYY-MM-DD_HHmmss_\(marker)"
         }

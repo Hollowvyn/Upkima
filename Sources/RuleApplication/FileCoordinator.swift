@@ -129,10 +129,27 @@ package struct FileCoordinator: Sendable {
             } else if !reversing || entry.undoneAt != nil {
                 state.exclusions.removeAll { $0.folderID == id && $0.filename == entry.source }
                 if let exclusion { state.exclusions.append(exclusion) }
+                // Journal the output identity with completion, including after a crash.
+                // A new file at the same path must still be eligible.
+                if entry.ordinaryRename == true, let receipt = entry.receipt, receipt.isInPlace == true {
+                    state.exclusions.removeAll { $0.folderID == id && $0.filename == receipt.target && $0.renamed == true }
+                    if !reversing, entry.error == nil {
+                        // Even if post-rename metadata was busy, the original identity
+                        // protects only this file and never a replacement at the path.
+                        let result = receipt.result ?? receipt.original
+                        var output = WatchExclusion(folderID: id, filename: receipt.target, restored: false, fingerprint: result)
+                        output.renamed = true
+                        state.exclusions.append(output)
+                        if work.queues[id]?[receipt.target]?.observation.sameFile(as: result) == true {
+                            work.queues[id]?[receipt.target] = nil
+                            state.work = work
+                        }
+                    }
+                }
                 if state.exclusions.count > 500 {
                     var budget = 500
                     state.exclusions = state.exclusions.reversed().filter {
-                        if $0.restored { return true }
+                        if $0.restored || $0.renamed == true { return true }
                         budget -= 1
                         return budget >= 0
                     }.reversed()
@@ -224,6 +241,9 @@ package struct FileCoordinator: Sendable {
         entry.automatic = automatic
         entry.trashed = plan.trash ? true : nil
         entry.archiveRuleID = plan.datedArchiveBase == nil ? nil : plan.ruleID
+        if plan.renameInPlace && folder.rules.contains(where: { $0.id == plan.ruleID && $0.captureKind == nil }) {
+            entry.ordinaryRename = true
+        }
         entry.archiveMemberID = plan.archiveSource?.id
         try stage(entry, source: plan.original, expected: folder, candidate: candidate)
         let prepared: MoveReceipt

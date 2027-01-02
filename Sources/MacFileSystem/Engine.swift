@@ -134,7 +134,7 @@ extension Engine {
                             guard collision <= 10_000 else { throw RuleError("Too many captures share this timestamp.") }
                         } while true
                     } else {
-                        if rule.filenamePattern != nil && external == nil {
+                        if rule.filenamePattern != nil && external == nil && rule.renameInPlace != true {
                             subfolder = try RenameTemplate.subfolder(rule.destination, fields: captures)
                         }
                         target = try renderedName(for: rule, filename: name, modified: modified, fields: captures)
@@ -161,6 +161,12 @@ extension Engine {
                     plan.archiveBaseStamp = inspected.base
                     plan.destinationFolder = inspected.batch
                 } else if plan.renameInPlace {
+                    guard name != target, rule.prefix.isEmpty || !name.hasPrefix(rule.prefix) else {
+                        throw RuleError("Already named. This file will stay in place.")
+                    }
+                    guard name.caseInsensitiveCompare(target) != .orderedSame else {
+                        throw RuleError("Only capitalization would change. Rename this file in Finder.")
+                    }
                     guard try directory.vacant(target) else { throw RuleError("The name is already taken.") }
                     plan.destinationFolder = directory.identity
                 } else {
