@@ -6,8 +6,20 @@ public struct Backup: Codable, Sendable {
     public let configuration: Configuration
     public static let maximumBytes = 8 * 1024 * 1024
 
-    public init(_ configuration: Configuration) {
-        self.configuration = configuration.rulesExportConfiguration()
+    public init(_ configuration: Configuration, wholeConfiguration: Bool = false) {
+        var portable = configuration.rulesExportConfiguration()
+        if wholeConfiguration { portable.sidebarGroups = configuration.sidebarGroups }
+        for i in portable.folders.indices {
+            portable.folders[i].selection = nil
+            for j in portable.folders[i].rules.indices {
+                if let target = portable.folders[i].rules[j].externalDestination {
+                    portable.folders[i].rules[j].externalDestination = Destination(path: target.path,
+                        stamp: FolderStamp(inode: 0, seconds: 0, nanos: 0))
+                }
+            }
+        }
+        self.configuration = portable
+        if wholeConfiguration { version = 12; return }
         // An old client must not silently drop a retention limit or protection.
         if Self.hasConflictPolicy(self.configuration) {
             version = 11
@@ -90,7 +102,7 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard (1...11).contains(archive.version),
+        guard (1...12).contains(archive.version),
               !hasConflictPolicy(archive.configuration) || archive.version >= 11,
               !hasDateFolders(archive.configuration) || archive.version >= 10,
               !hasOrdinaryRename(archive.configuration) || archive.version >= 9,
@@ -103,7 +115,14 @@ public struct Backup: Codable, Sendable {
               archive.configuration.protectedDirectoryPaths.isEmpty || archive.version >= 3,
               archive.configuration.protectedDirectoryPaths.allSatisfy(Engine.validDirectoryPath) else { throw Invalid.format }
         let folders = archive.configuration.folders
-        guard folders.contains(where: { !$0.rules.isEmpty }) else { throw Invalid.empty }
+        guard archive.version >= 12 || folders.contains(where: { !$0.rules.isEmpty }) else { throw Invalid.empty }
+        if archive.version >= 12 {
+            guard !folders.isEmpty, Set(folders.map(\.id)).count == folders.count else { throw Invalid.format }
+            var checked = archive.configuration
+            checked.sidebarGroups = []
+            for group in archive.configuration.sidebarGroups { try checked.setGroup(group) }
+            guard checked.sidebarGroups == archive.configuration.sidebarGroups else { throw Invalid.format }
+        }
         for folder in folders {
             guard folder.path.hasPrefix("/"), folder.path.utf8.count < 4096,
                   folder.path.rangeOfCharacter(from: .controlCharacters) == nil
@@ -126,7 +145,7 @@ public struct Backup: Codable, Sendable {
         public var errorDescription: String? {
             switch self {
             case .tooLarge: "Configuration exceeds 8 MB. Choose a smaller file."
-            case .format: "Choose a supported version 1–4 JSON export from Upkima or Folder Rules."
+            case .format: "Choose a supported version 1–12 JSON export from Upkima or Folder Rules."
             case .empty: "This backup has no rules to import."
             }
         }

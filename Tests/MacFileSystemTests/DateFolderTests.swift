@@ -46,7 +46,9 @@ struct DateFolderTests {
             try config.validateRoutes(protectedPath: "/Unrelated")
             #expect(throws: RuleError.self) { try config.validateRoutes(protectedPath: year.path) }
             let decoded = try Backup.decode(Backup(config).encoded())
-            #expect(decoded.configuration == config && decoded.version == 10)
+            var portable = config
+            portable.folders[0].selection = nil
+            #expect(decoded.configuration == portable && decoded.version == 10)
             #expect(try PolicyDocument.decode(PolicyDocument(config).encode()).configuration.folders[0].rules == folder.rules)
         }
     }

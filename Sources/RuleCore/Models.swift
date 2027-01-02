@@ -156,6 +156,22 @@ public struct Destination: Codable, Equatable, Sendable {
     public let path: String
     package let stamp: FolderStamp
 
+    private enum CodingKeys: CodingKey { case path, stamp }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decode(String.self, forKey: .path)
+        // A portable label has no local authority and can never match a directory.
+        stamp = try container.decodeIfPresent(FolderStamp.self, forKey: .stamp)
+            ?? FolderStamp(inode: 0, seconds: 0, nanos: 0)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(path, forKey: .path)
+        if stamp.inode != 0 { try container.encode(stamp, forKey: .stamp) }
+    }
+
     package init(path: String, stamp: FolderStamp) {
         self.path = path
         self.stamp = stamp

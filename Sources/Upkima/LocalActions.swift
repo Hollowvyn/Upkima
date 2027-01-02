@@ -169,7 +169,7 @@ extension AppSession {
                 ]
                 info["watchHealth"] = WatchHealth.diagnostics(config.folders.compactMap { runtime?.health($0.id) })
                 data = try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
-            } else { data = try Backup(config).encoded() }
+            } else { data = try Backup(config, wholeConfiguration: true).encoded() }
             try data.write(to: url, options: .atomic)
             tell("Saved \(url.lastPathComponent).")
         } catch { fail(error) }

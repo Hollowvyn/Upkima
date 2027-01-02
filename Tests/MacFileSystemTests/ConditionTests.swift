@@ -192,7 +192,9 @@ import Testing
         let backup = try Backup(config).encoded()
         let decoded = try Backup.decode(backup)
         #expect(decoded.version == 5)
-        #expect(decoded.configuration == config)
+        var portable = config
+        portable.folders[0].selection = nil
+        #expect(decoded.configuration == portable)
         #expect(decoded.rules(forIndex: 0).first?.additionalConditions == rule.additionalConditions)
         let policy = try PolicyDocument.decode(PolicyDocument(config).encode())
         #expect(policy.configuration.folders.first?.rules == [rule])

@@ -37,6 +37,8 @@ final class AppSession {
     var presentedSheet: (id: UUID, value: Sheet)?
     var pendingUpdate: String?
     @ObservationIgnored private var retryNotice: (UUID, Notice)?
+    var restoreReview: ConfigurationReview?
+    var restoreUndo: ConfigurationUndo?
     var notice: Notice?
     var failure: String?
     var work: String? = "Opening local database…"
@@ -113,7 +115,7 @@ final class AppSession {
     var busy: Bool { work != nil || failure != nil }
     var canChangeProtectedDirectories: Bool { !busy && !appUpdates.isInstalling && !appCleaner.isMutating && !appCleaner.hasPendingApplicationOperation }
     var canQuit: Bool { work == nil && runtime?.executing == nil && runtime?.manual == nil && !appUpdates.isInstalling && !appCleaner.isMutating }
-    var hasPresentation: Bool { sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil || appCleaner.healthReview != nil }
+    var hasPresentation: Bool { restoreReview != nil || sheet != nil || appUpdates.quitApproval != nil || appCleaner.confirmation != nil || appCleaner.duplicateRetention != nil || appCleaner.backupReview != nil || appCleaner.healthReview != nil }
     var canWatch: Bool { folder?.rules.contains { $0.enabled && $0.ignore != true } == true }
     var canPreview: Bool {
         guard let folder else { return false }

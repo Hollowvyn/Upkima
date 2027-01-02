@@ -80,7 +80,9 @@ struct DateConditionTests {
         var config = Configuration()
         config.folders = [folder]
         let backup = try Backup.decode(Backup(config).encoded())
-        #expect(backup.version == 7 && backup.configuration == config)
+        var portable = config
+        portable.folders[0].selection = nil
+        #expect(backup.version == 7 && backup.configuration == portable)
         #expect(try PolicyDocument.decode(PolicyDocument(config).encode()).configuration.folders[0].rules == folder.rules)
         stamp.tv_nsec = 1_000_000_000
         try #require(setxattr(known.path, "com.apple.lastuseddate#PS", &stamp, length, 0, 0) == 0)
