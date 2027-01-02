@@ -110,6 +110,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_FOLDER_ALERTS_ONLY"] == "1" {
+                try await checkFolderAlerts(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -573,6 +578,7 @@ extension AppDelegate {
         try await checkSlowTransfer(in: folder)
         try await checkAutomaticRetry(in: folder)
         try await checkWatchHealth(in: folder)
+        try await checkFolderAlerts(in: folder)
         try await checkCleanup(in: folder)
         try await checkLifecycle(in: folder)
         try await checkProtectedApplication(in: folder)
@@ -842,6 +848,46 @@ extension AppDelegate {
         model.toggleWatch()
         try await settle()
         print("PASS · Watching → transfer marker → settling → one receipt in Activity")
+    }
+
+    private func checkFolderAlerts(in root: URL) async throws {
+        let folder = root.appending(component: "Invoice Intake")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        model.add(folder)
+        let rule = Rule(name: "File invoices", extensions: ["pdf"], destination: "Invoices")
+        guard let id = model.folder?.id, model.changeRules({ $0 = [rule] }) else {
+            throw TestFailure(message: "Missing alert fixture")
+        }
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        model.showSettings()
+        try await Task.sleep(for: .seconds(4))
+        guard !model.folderAlerts.enabled else { throw TestFailure(message: "Alerts should start off") }
+        try snapshot("alerts-off")
+        await model.folderAlerts.setEnabled(true)
+        model.folderAlerts.monitor(model)
+        for name in ["April.pdf", "May.pdf"] {
+            try Data([1]).write(to: folder.appending(component: name))
+        }
+        try await Task.sleep(for: .seconds(3))
+        try snapshot("alerts-enabled")
+        let deadline = ContinuousClock.now + .seconds(16)
+        while model.folderAlerts.latest == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard let alert = model.folderAlerts.latest, alert.folder == id,
+              alert.body == "2 completed · 0 failed" else { throw TestFailure(message: "Missing private summary") }
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("alerts-summary")
+        model.openAlert(alert.identifier)
+        try await settle()
+        guard model.destination == .folder, model.page == .activity, model.selection == id,
+              model.activityModel.rows.count == 2 else { throw TestFailure(message: "Missing Activity route") }
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("alert-activity")
+        await model.folderAlerts.setEnabled(false)
+        model.toggleWatch()
+        print("PASS · Opt in with simulated permission → two real moves → one private alert → Activity")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

@@ -158,6 +158,8 @@ Select a folder and choose **… → Copy Rules to Folder…** or search for **C
 
 ## Watching and recovery
 
+Turn on **Settings → Folder rule alerts** to receive a short summary of completed and failed actions, stalled checks and disconnected drives. macOS asks for permission when you opt in. Events for one folder are grouped over four seconds. Alerts omit names, paths and document data. Click a summary to open Activity or review the affected watch. Denying permission leaves Activity available. This preference stays on this Mac.
+
 Use **Review Watches** in the menu bar to see the latest check and pending count for each watch. Select a folder to review its status and Activity. A transfer marker keeps a download waiting. Settling means Upkima is waiting for writes to finish. A scan taking ten seconds shows **Slow scan**. After two minutes without a completed check, review a **Watch stalled** warning, check drive access and pause before restarting. Review missed files with Preview after a pause. Status updates reuse existing watch data. Optional diagnostics include aggregate scan durations and queue counts.
 
 When you edit a rule, automatic moves for that folder wait at the next file boundary. Other folders keep working. Save checks waiting files against the saved rules. Cancel releases the hold under the previous rules, including any previously approved Trash rules.
