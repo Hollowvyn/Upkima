@@ -80,6 +80,12 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_ORGANIZATION_ONLY"] == "1" {
+                try await checkRuleCopy(in: folder)
+                try await checkFolderGroups()
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_LIFECYCLE_ONLY"] == "1" {
                 try await checkLifecycle(in: folder)
                 status = 0
@@ -298,6 +304,8 @@ extension AppDelegate {
             }
             try await searchAndRun(pauseKeys)
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
+            try await checkRuleCopy(in: folder)
+            try await checkFolderGroups()
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -452,6 +460,81 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkRuleCopy(in root: URL) async throws {
+        let work = root.appending(component: "Work")
+        let source = root.appending(component: "Personal")
+        for path in [work, source] {
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+            model.add(path)
+        }
+        let originals = [RuleTemplate.invoices, .screenshots].map { $0.draft(existing: []) }
+        guard model.changeRules({ $0 = originals }), let target = model.config.folders.first else {
+            throw TestFailure(message: "Could not prepare the rule copy")
+        }
+        try await settle()
+        try key("k", 40, .command)
+        try await settle()
+        for (letter, code) in [("c", 8), ("o", 31), ("p", 35), ("y", 16)] {
+            try key(letter, UInt16(code))
+        }
+        try await settle()
+        try key("\r", 36)
+        try await Task.sleep(for: .milliseconds(750))
+        guard let sheet = window?.attachedSheet, case .copyRules = model.sheet else {
+            throw TestFailure(message: "Copy Rules command did not open the sheet")
+        }
+        try snapshot("copy-rules", target: sheet)
+        try key("\r", 36, target: sheet)
+        try await settle()
+        guard model.selection == target.id, let rules = model.folder?.rules,
+              Array(rules.prefix(target.rules.count)) == target.rules,
+              rules.count == target.rules.count + 2, rules.suffix(2).allSatisfy({ !$0.enabled }),
+              rules.suffix(2).map(\.name) == originals.map(\.name),
+              model.config.folders.last?.rules == originals else {
+            throw TestFailure(message: "Direct copy changed the source, order or enabled state")
+        }
+        try snapshot("copied-rules")
+        print("PASS · ⌘K → Copy Rules → review → disabled copies in source order")
+    }
+
+    private func checkFolderGroups() async throws {
+        let folders = model.config.folders
+        guard let selected = model.selection else { throw TestFailure(message: "No folder selected for grouping") }
+        try key("k", 40, .command)
+        try await settle()
+        for (letter, code) in [("n", 45), ("e", 14), ("w", 13), (" ", 49), ("f", 3), ("o", 31)] {
+            try key(letter, UInt16(code))
+        }
+        try await settle()
+        try key("\r", 36)
+        try await Task.sleep(for: .milliseconds(750))
+        guard let editor = window?.attachedSheet, case .group(nil) = model.sheet else {
+            throw TestFailure(message: "New folder group did not open")
+        }
+        try key("S", 1, .shift, target: editor)
+        for (letter, code) in [("t", 17), ("u", 32), ("d", 2), ("i", 34), ("o", 31)] {
+            try key(letter, UInt16(code), target: editor)
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        try key("\r", 36, target: editor)
+        try await settle()
+        guard let group = model.config.sidebarGroups.first, group.name == "Studio", group.members == [selected] else {
+            throw TestFailure(message: "Creating a group lost its name or selected folder")
+        }
+        try snapshot("folder-group")
+        try await searchAndRun([("c", 8), ("o", 31), ("l", 37), ("l", 37)])
+        guard model.config.sidebarGroups.first?.collapsed == true else {
+            throw TestFailure(message: "Collapse Group failed")
+        }
+        try snapshot("collapsed-group")
+        try await searchAndRun([("e", 14), ("x", 7), ("p", 35), ("a", 0), ("n", 45)])
+        try await settle()
+        guard model.config.sidebarGroups == [group], model.config.folders == folders, model.selection == selected else {
+            throw TestFailure(message: "Expanding a group changed the folders or selection")
+        }
+        print("PASS · ⌘K → create group → collapse → expand with unchanged folders")
     }
 
     private func checkCleanup(in root: URL) async throws {

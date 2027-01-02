@@ -20,6 +20,7 @@ package struct ApplicationBackupLocations: Codable, Equatable, Sendable {
 
 public struct Configuration: Codable, Equatable, Sendable {
     public var folders: [WatchedFolder] = []
+    package var sidebarGroups: [FolderGroup] = []
     public var checkUpdates = false
     public var protectedDirectories: [String]?
     package private(set) var applicationBackupLocations: ApplicationBackupLocations?
@@ -60,12 +61,13 @@ public struct Configuration: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case folders, checkUpdates, protectedDirectories, manualProtectedDirectories, applicationBackupLocations
+        case folders, sidebarGroups, checkUpdates, protectedDirectories, manualProtectedDirectories, applicationBackupLocations
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         folders = try values.decode([WatchedFolder].self, forKey: .folders)
+        sidebarGroups = try values.decodeIfPresent([FolderGroup].self, forKey: .sidebarGroups) ?? []
         checkUpdates = try values.decode(Bool.self, forKey: .checkUpdates)
         let legacy = try values.decodeIfPresent([String].self, forKey: .protectedDirectories)
         applicationBackupLocations = try values.decodeIfPresent(ApplicationBackupLocations.self, forKey: .applicationBackupLocations)
@@ -82,6 +84,7 @@ public struct Configuration: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(folders, forKey: .folders)
+        if !sidebarGroups.isEmpty { try values.encode(sidebarGroups, forKey: .sidebarGroups) }
         try values.encode(checkUpdates, forKey: .checkUpdates)
         if applicationBackupLocations != nil {
             // An older folder client still sees the effective protections.
@@ -98,6 +101,7 @@ public struct Configuration: Codable, Equatable, Sendable {
         var export = self
         export.protectedDirectoryPaths = effectiveProtectedDirectoryPaths
         export.applicationBackupLocations = nil
+        export.sidebarGroups = []
         return export
     }
 }

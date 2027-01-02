@@ -148,8 +148,10 @@ package struct FolderRepository: Sendable {
                 let sameRoot = new?.hasSameSelection(as: old) == true
                 if !sameRoot { ledger.archives = ledger.archives?.filter { $0.value.folderID != old.id } }
                 state.checkpoints.removeAll { $0.folderID == old.id }
+                // Appending disabled copies must not make a failed move eligible on restart.
+                let enabledRulesChanged = new?.rules.filter(\.enabled) != old.rules.filter(\.enabled)
                 state.exclusions.removeAll {
-                    $0.folderID == old.id && (!sameRoot || (!$0.restored && new?.rules != old.rules))
+                    $0.folderID == old.id && (!sameRoot || (!$0.restored && enabledRulesChanged))
                 }
                 if !sameRoot || new?.watching != true || new?.includeExisting != old.includeExisting {
                     ledger.queues[old.id] = nil
