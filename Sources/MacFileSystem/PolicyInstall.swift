@@ -28,6 +28,7 @@ package enum PolicyInstall {
             pinned.id = old?.id ?? source.id
             pinned.watching = source.watching
             pinned.includeExisting = source.includeExisting
+            pinned.recursionDepth = source.recursionDepth
             pinned.archiveRetentionDays = source.archiveRetentionDays
             let directory = try Directory(pinned.path, expected: pinned.selection)
             pinned.rules = try source.rules.map { rule in

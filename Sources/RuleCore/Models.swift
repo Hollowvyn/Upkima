@@ -113,6 +113,7 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
     public var rules: [Rule]
     // Missing in v1. Never expand a previously authorized watch on upgrade.
     public var includeExisting: Bool?
+    public var recursionDepth: Int?
     /// Expire only tracked successful dated archive transfers for this source.
     public var archiveRetentionDays: Int?
     public init(id: UUID = UUID(), path: String, watching: Bool = false, rules: [Rule] = []) {
@@ -310,6 +311,9 @@ extension Configuration {
             canonical(path).split(separator: "/").contains { $0 == ".trash" || $0 == ".trashes" }
         }
         for folder in folders {
+            if let depth = folder.recursionDepth, !(1...5).contains(depth) {
+                throw RuleError("Choose between one and five subfolder levels.")
+            }
             if let days = folder.archiveRetentionDays {
                 guard (1...36_500).contains(days), folder.rules.contains(where: { $0.datedArchive == true }) else {
                     throw RuleError("Set archive retention from 1 to 36,500 days and choose a dated archive rule.")

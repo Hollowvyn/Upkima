@@ -6,11 +6,14 @@ import RuleCore
 /// redirect the watch to a different directory.
 package struct WatchRoot: Sendable {
     let stamp: FolderStamp
+    private var folder: WatchedFolder
+    mutating func updateRules(_ rules: [Rule]) { folder.rules = rules }
     private let path: String
     private let identity: Identity
     private let userProtectedDirectories: @Sendable () throws -> [String]
 
     package init(folder: WatchedFolder, userProtectedDirectories: @escaping @Sendable () throws -> [String] = { [] }) throws {
+        self.folder = folder
         path = folder.path
         let chosen = try Directory(path, expected: folder.selection)
         stamp = chosen.stamp
@@ -25,11 +28,20 @@ package struct WatchRoot: Sendable {
     }
 
     func current(_ name: String, includeBusy: Bool = false) throws -> Snapshot? {
-        try open().readyFile(name, includeBusy: includeBusy)
+        var parent = try open()
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let leaf = parts.last, parts.count <= 6 else { return nil }
+        var url = URL(filePath: path)
+        for child in parts.dropLast() {
+            url.append(component: child)
+            parent = try parent.visibleChild(child, at: url)
+        }
+        return try parent.readyFile(leaf, includeBusy: includeBusy)
     }
 
     func verifies(_ plan: Plan) throws -> Bool {
-        let dir = try open()
+        let root = try open()
+        let dir = try plan.nested?.verifiedDirectory() ?? root
         guard plan.root == dir.identity,
               try dir.readyFile(plan.source.lastPathComponent) == plan.original else { return false }
         for (name, expected) in plan.retained {
@@ -57,6 +69,9 @@ package struct WatchRoot: Sendable {
     /// A fresh new-files-only watch has no eligibility decisions to make.
     /// Keep only origins, avoiding a parallel inventory of full snapshots.
     func initialOrigins() throws -> [String: FileOrigin] {
+        if folder.recursionDepth != nil {
+            return try inventory().ready.mapValues(FileOrigin.init)
+        }
         let dir = try open()
         if let reason = try dir.ruleProtectionReason(asWatched: true, userProtectedDirectories: userProtectedDirectories()) {
             throw RuleError(reason)
@@ -75,6 +90,25 @@ package struct WatchRoot: Sendable {
         let dir = try open()
         if let reason = try dir.ruleProtectionReason(asWatched: true, userProtectedDirectories: userProtectedDirectories()) {
             throw RuleError(reason)
+        }
+        if folder.recursionDepth != nil {
+            var top = folder
+            top.recursionDepth = nil
+            let exclusions = try userProtectedDirectories()
+            let first = try WatchRoot(folder: top, userProtectedDirectories: { exclusions })
+                .inventory(readArrival: readArrival, readOpened: readOpened)
+            var present = first.present
+            var ready = first.ready
+            var markers = first.markers
+            try folder.walkChildren(protected: exclusions) { child, node in
+                let inventory = try WatchRoot(folder: child, userProtectedDirectories: { exclusions })
+                    .inventory(readArrival: readArrival, readOpened: readOpened)
+                present.formUnion(inventory.present.map { node.prefix + $0 })
+                for (key, value) in inventory.ready { ready[node.prefix + key] = value }
+                markers.formUnion(inventory.markers.map { node.prefix + $0 })
+            }
+            _ = try open()
+            return Inventory(request: .full, present: present, ready: ready, markers: markers)
         }
         if case .items(let names) = request {
             var files: [String: Snapshot] = [:]

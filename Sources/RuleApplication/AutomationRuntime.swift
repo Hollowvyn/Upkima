@@ -408,7 +408,7 @@ package final class AutomationRuntime {
                 // A retained peer or age-limited file can become eligible without
                 // another write. Preserve its exact identity through a crash.
                 let evaluation = TimeEvaluation(folder.rules)
-                let planned = Set(plans.map { $0.source.lastPathComponent })
+                let planned = Set(plans.map { $0.displaySource })
                 let finished = candidates.filter { !planned.contains($0.key) && !evaluation.awaitsChange($0.key) }
                 try repository.retire(finished, in: id)
                 var results: [Activity] = []
@@ -416,7 +416,7 @@ package final class AutomationRuntime {
                 inFlight[id] = plans.count
                 for plan in plans {
                     defer { inFlight[id]? -= 1 }
-                    let name = plan.source.lastPathComponent
+                    let name = plan.displaySource
                     guard let item = candidates[name] else { continue }
                     guard !stopped, active.contains(id) else { break }
                     guard !finishing, holds[id] == nil, manual == nil,

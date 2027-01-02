@@ -33,11 +33,11 @@ package struct PreviewDecisions: Sendable, Equatable {
             return [Step(plan.ruleName, .winner), Step(plan.blockedReason ?? plan.displayDestination,
                                                        plan.blockedReason == nil ? .passed : .blocked, 1)]
         }
-        return trace(name: plan.displaySource, file: plan.original, plan: plan, rejection: nil)
+        return trace(name: plan.source.lastPathComponent, file: plan.original, plan: plan, rejection: nil)
     }
 
     package func trace(_ rejection: UnmatchedFile) -> [Step] {
-        trace(name: rejection.name, file: unmatched[rejection.name], plan: nil, rejection: rejection)
+        trace(name: (rejection.name as NSString).lastPathComponent, file: unmatched[rejection.name], plan: nil, rejection: rejection)
     }
 
     private func trace(name: String, file: Snapshot?, plan: Plan?, rejection: UnmatchedFile?) -> [Step] {

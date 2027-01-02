@@ -146,6 +146,7 @@ extension AppSession {
         case .reselect: chooseFolder()
         case .requestFileSettings: requestFileSettings()
         case .removeFolder: removeFolder()
+        case .recursionDepth(let depth): changeDepth(depth)
         case .archiveRetention(let days): changeArchiveRetention(days)
         case .newRule: newRule()
         case .edit(let rule): editRule(rule, in: folder.id)

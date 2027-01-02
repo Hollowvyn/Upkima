@@ -10,6 +10,10 @@ package struct FolderView: View {
     package var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             FolderHeader(model: model, folder: folder)
+            if let depth = folder.recursionDepth {
+                Text("Includes \(depth) subfolder level\(depth == 1 ? "" : "s") · Local destinations are beside each source.")
+                    .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+            }
             FolderTabs(selection: model.page) { model.send(.select($0)) }
             Divider()
             if model.watching || model.issue != nil {
@@ -82,6 +86,14 @@ private struct FolderHeader: View {
                 Button("Copy Rules to Folder…") { model.send(.copyRules(nil)) }
                     .disabled(folder.rules.isEmpty)
                 Button("Import Rules…", action: { model.send(.importRules) })
+                Menu("Subfolder Depth") {
+                    Picker("Subfolder Depth", selection: Binding(get: { folder.recursionDepth ?? 0 }, set: {
+                        model.send(.recursionDepth($0 == 0 ? nil : $0))
+                    })) {
+                        Text("Direct files only").tag(0)
+                        ForEach(1...5, id: \.self) { Text($0 == 1 ? "1 level" : "\($0) levels").tag($0) }
+                    }.pickerStyle(.inline)
+                }.disabled(folder.watching)
                 Button("Archive Review…") { archiveReview = true }
                     .disabled(!hasDatedArchive && folder.archiveRetentionDays == nil)
                 Button("Review File Access…", action: { model.send(.requestFileSettings) })

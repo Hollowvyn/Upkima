@@ -56,6 +56,17 @@ extension AppSession {
         }
     }
 
+    func changeDepth(_ depth: Int?) {
+        guard !busy, let folder, !folder.watching, let index = config.folders.firstIndex(of: folder) else { return }
+        var next = config
+        next.folders[index].recursionDepth = depth
+        if save(next) {
+            review = nil
+            tell(depth == nil ? "Only direct files are included." : "Preview subfolders before starting automatic moves.")
+            if page == .preview { preview() }
+        }
+    }
+
     func changeArchiveRetention(_ days: Int?) {
         guard !busy, let folder, folder.archiveRetentionDays != days,
               let index = config.folders.firstIndex(where: { $0.id == folder.id }) else { return }

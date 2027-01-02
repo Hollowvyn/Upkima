@@ -120,6 +120,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_NESTED_ONLY"] == "1" {
+                try await checkNestedFolders(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -584,6 +589,7 @@ extension AppDelegate {
         try await checkAutomaticRetry(in: folder)
         try await checkWatchHealth(in: folder)
         try await checkFolderAlerts(in: folder)
+        try await checkNestedFolders(in: folder)
         try await checkCleanup(in: folder)
         try await checkLifecycle(in: folder)
         try await checkProtectedApplication(in: folder)
@@ -941,6 +947,46 @@ extension AppDelegate {
         try await Task.sleep(for: .seconds(4))
         guard model.config == original else { throw TestFailure(message: "Restore undo failed") }
         print("PASS · Review removed folder → approve two local folders → paused group → undo restore")
+    }
+
+    private func checkNestedFolders(in root: URL) async throws {
+        let inbox = root.appending(component: "Clients")
+        let client = inbox.appending(component: "Atlas")
+        let files = FileManager.default
+        try files.createDirectory(at: client.appending(component: "Drafts"), withIntermediateDirectories: true)
+        try Data([1]).write(to: client.appending(component: "Invoice.pdf"))
+        try Data([2]).write(to: client.appending(path: "Drafts/Private.pdf"))
+        model.add(inbox)
+        let rule = Rule(name: "File invoices", extensions: ["pdf"], destination: "Filed")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Missing nested rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.isEmpty == true else { throw TestFailure(message: "Depth should default to zero") }
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("direct-only")
+        model.changeDepth(1)
+        try await settle()
+        guard model.review?.plans.map(\.displaySource) == ["Atlas/Invoice.pdf"],
+              model.review?.plans.first?.displayDestination == "Atlas/Filed/Invoice.pdf" else {
+            throw TestFailure(message: "Expected exactly one nested source and destination")
+        }
+        try await Task.sleep(for: .seconds(5))
+        try snapshot("one-level")
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: client.appending(path: "Filed/Invoice.pdf")) == Data([1]),
+              model.history.first?.source == "Atlas/Invoice.pdf" else { throw TestFailure(message: "Nested move failed") }
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("nested-move")
+        try key("z", 6, .command)
+        try await settle()
+        guard try Data(contentsOf: client.appending(component: "Invoice.pdf")) == Data([1]),
+              try Data(contentsOf: client.appending(path: "Drafts/Private.pdf")) == Data([2]) else {
+            throw TestFailure(message: "Nested undo or depth limit failed")
+        }
+        try await Task.sleep(for: .seconds(4))
+        print("PASS · Direct files only → depth one → relative preview → file and undo a nested PDF")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

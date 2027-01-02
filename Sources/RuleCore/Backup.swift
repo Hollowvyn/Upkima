@@ -19,6 +19,7 @@ public struct Backup: Codable, Sendable {
             }
         }
         self.configuration = portable
+        if configuration.folders.contains(where: { $0.recursionDepth != nil }) { version = 13; return }
         if wholeConfiguration { version = 12; return }
         // An old client must not silently drop a retention limit or protection.
         if Self.hasConflictPolicy(self.configuration) {
@@ -102,7 +103,11 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard (1...12).contains(archive.version),
+        guard (1...13).contains(archive.version),
+              archive.configuration.folders.allSatisfy({ folder in
+                  guard let depth = folder.recursionDepth else { return true }
+                  return archive.version >= 13 && (1...5).contains(depth)
+              }),
               !hasConflictPolicy(archive.configuration) || archive.version >= 11,
               !hasDateFolders(archive.configuration) || archive.version >= 10,
               !hasOrdinaryRename(archive.configuration) || archive.version >= 9,
@@ -145,7 +150,7 @@ public struct Backup: Codable, Sendable {
         public var errorDescription: String? {
             switch self {
             case .tooLarge: "Configuration exceeds 8 MB. Choose a smaller file."
-            case .format: "Choose a supported version 1–12 JSON export from Upkima or Folder Rules."
+            case .format: "Choose a supported version 1–13 JSON export from Upkima or Folder Rules."
             case .empty: "This backup has no rules to import."
             }
         }

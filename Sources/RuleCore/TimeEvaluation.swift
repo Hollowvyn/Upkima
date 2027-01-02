@@ -17,7 +17,7 @@ package struct TimeEvaluation: Sendable {
     }
 
     private func accepts(_ rule: Rule, _ name: String) -> Bool {
-        rule.acceptsName(name, ext: (name as NSString).pathExtension.lowercased())
+        rule.acceptsName((name as NSString).lastPathComponent, ext: (name as NSString).pathExtension.lowercased())
     }
 
     package func awaitsChange(_ name: String) -> Bool {
@@ -36,7 +36,8 @@ package struct TimeEvaluation: Sendable {
             }
             var next: [String: Set<UUID>] = [:]
             next.reserveCapacity(delivered.count)
-            for (name, file) in delivered {
+            for (path, file) in delivered {
+                let name = (path as NSString).lastPathComponent
                 var passes = Set<UUID>()
                 for (rule, boundary, rows) in checks where accepts(rule, name) {
                     if let rows, rows.result(for: rule, name: name, ext: (name as NSString).pathExtension.lowercased(),
@@ -46,8 +47,8 @@ package struct TimeEvaluation: Sendable {
                         passes.insert(rule.id)
                     }
                 }
-                if let last = previous[name], last != passes { due.insert(name) }
-                next[name] = passes
+                if let last = previous[path], last != passes { due.insert(path) }
+                next[path] = passes
             }
             previous = next
         }
