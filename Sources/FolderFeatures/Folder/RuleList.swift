@@ -90,6 +90,7 @@ private struct RuleRow: View {
                 .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(rule.needsDestination == true)
             Menu {
                 Button("Edit Rule…", action: edit)
+                Button("Copy to Folder…") { model.send(.copyRules(rule)) }
                 Button("Move Up") { change(.moveUp) }.disabled(index == 0)
                 Button("Move Down") { change(.moveDown) }.disabled(index + 1 == total)
                 Divider()

@@ -48,6 +48,8 @@ private struct FolderHeader: View {
                 .disabled(!model.canWatch)
             Menu {
                 Button("Show in Finder", action: { model.send(.reveal) })
+                Button("Copy Rules to Folder…") { model.send(.copyRules(nil)) }
+                    .disabled(folder.rules.isEmpty)
                 Button("Import Rules…", action: { model.send(.importRules) })
                 Button("Archive Review…") { archiveReview = true }
                     .disabled(!hasDatedArchive && folder.archiveRetentionDays == nil)

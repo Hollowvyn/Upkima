@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_ORGANIZATION_ONLY"] == "1" {
+                try await checkRuleCopy(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_LIFECYCLE_ONLY"] == "1" {
                 try await checkLifecycle(in: folder)
                 status = 0
@@ -298,6 +303,7 @@ extension AppDelegate {
             }
             try await searchAndRun(pauseKeys)
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
+            try await checkRuleCopy(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -452,6 +458,43 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkRuleCopy(in root: URL) async throws {
+        let work = root.appending(component: "Work")
+        let source = root.appending(component: "Personal")
+        for path in [work, source] {
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+            model.add(path)
+        }
+        let originals = [RuleTemplate.invoices, .screenshots].map { $0.draft(existing: []) }
+        guard model.changeRules({ $0 = originals }), let target = model.config.folders.first else {
+            throw TestFailure(message: "Could not prepare the rule copy")
+        }
+        try await settle()
+        try key("k", 40, .command)
+        try await settle()
+        for (letter, code) in [("c", 8), ("o", 31), ("p", 35), ("y", 16)] {
+            try key(letter, UInt16(code))
+        }
+        try await settle()
+        try key("\r", 36)
+        try await Task.sleep(for: .milliseconds(750))
+        guard let sheet = window?.attachedSheet, case .copyRules = model.sheet else {
+            throw TestFailure(message: "Copy Rules command did not open the sheet")
+        }
+        try snapshot("copy-rules", target: sheet)
+        try key("\r", 36, target: sheet)
+        try await settle()
+        guard model.selection == target.id, let rules = model.folder?.rules,
+              Array(rules.prefix(target.rules.count)) == target.rules,
+              rules.count == target.rules.count + 2, rules.suffix(2).allSatisfy({ !$0.enabled }),
+              rules.suffix(2).map(\.name) == originals.map(\.name),
+              model.config.folders.last?.rules == originals else {
+            throw TestFailure(message: "Direct copy changed the source, order or enabled state")
+        }
+        try snapshot("copied-rules")
+        print("PASS · ⌘K → Copy Rules → review → disabled copies in source order")
     }
 
     private func checkCleanup(in root: URL) async throws {

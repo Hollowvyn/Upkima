@@ -15,7 +15,7 @@ package enum FolderAction {
     case archiveRetention(Int?)
     case newRule, edit(Rule), update(Rule, Int, RuleChange), template(RuleTemplate)
     case preview, applySelection, undoLast, undo(Activity)
-    case importRules, confirmImport(Int)
+    case importRules, confirmImport(Int), copyRules(Rule?)
 }
 
 /// Immutable screen input. Live state belongs to the two independently

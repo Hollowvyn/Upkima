@@ -23,6 +23,50 @@ struct AppSessionRulesTests {
         #expect(try model.repository?.load().protectedDirectoryPaths == model.config.protectedDirectoryPaths)
     }
 
+    @Test func copiesAreOrderedIndependentAndRequireFreshDestinationApproval() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let targetURL = root.appending(component: "Work")
+        try FileManager.default.createDirectory(at: targetURL, withIntermediateDirectories: true)
+        let model = AppSession(directory: root.appending(component: "Store"), testing: true)
+        await model.open()
+        let first = Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed")
+        var last = Rule(name: "Invoices", extensions: ["txt"], destination: "")
+        last.externalDestination = try Destination.selected(path: root.path)
+        let source = WatchedFolder(path: "/Inbox", rules: [first, RuleTemplate.cleanup.draft(existing: []), last])
+        var target = try WatchedFolder.selected(path: targetURL.path)
+        target.rules = [RuleTemplate.invoices.draft(existing: [])]
+        var config = Configuration()
+        config.folders = [source, target]
+        try #require(model.save(config))
+        try Data().write(to: targetURL.appending(component: "failed.pdf"))
+        let failed = try #require(try WatchExclusion.capture(target, filename: "failed.pdf", restored: false))
+        try model.repository?.records.transaction { $0.exclusions = [failed] }
+        model.select(source.id)
+        model.beginRuleCopy(first)
+        let token = try #require(model.presentedSheet?.id)
+        #expect(throws: StorageError.self) { try model.copyRules([first.id, UUID()], to: target, presentation: token) }
+        #expect(throws: StorageError.self) { try model.copyRules([first.id], to: source, presentation: token) }
+        #expect(model.config == config)
+        try model.copyRules([last.id, first.id], to: target, presentation: token)
+        let copied = try #require(model.folder?.rules)
+        try #require(copied.count == 3)
+        #expect(copied[0] == target.rules[0])
+        #expect(copied[1].destination == "Filed" && copied[1].extensions == ["pdf"])
+        #expect(copied[2].externalDestination == nil && copied[2].needsDestination == true)
+        #expect(copied.dropFirst().allSatisfy { !$0.enabled && $0.name == "Invoices" })
+        #expect(Set((source.rules + copied).map(\.id)).count == 6)
+        #expect(try model.repository?.records.read().exclusions == [failed])
+        #expect(throws: StorageError.self) { try model.copyRules([first.id], to: target, presentation: token) }
+        model.updateRule(copied[2], at: 2, in: target.id, change: .enabled(true))
+        #expect(model.folder?.rules[2].enabled == false)
+        try #require(model.changeRules { $0[1].name = "Work invoices" })
+        #expect(model.config.folders[0] == source)
+        model.select(source.id)
+        model.updateRule(first, at: 0, in: source.id, change: .delete)
+        #expect(try model.repository?.load().folders[1].rules[1].name == "Work invoices")
+    }
+
     @Test func rowActionsRespectFolderPositionAndDestination() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

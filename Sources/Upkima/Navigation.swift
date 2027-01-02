@@ -8,6 +8,7 @@ import ServiceManagement
 enum Sheet {
     case editor(Rule?)
     case restore(Backup)
+    case copyRules(WatchedFolder, UUID?)
 }
 
 extension AppSession {
@@ -153,6 +154,7 @@ extension AppSession {
         case .applySelection: applySelection()
         case .undoLast: undoLast()
         case .undo(let row): undo([row])
+        case .copyRules(let rule): beginRuleCopy(rule)
         case .importRules: importRules()
         case .confirmImport(let index): confirmImport(source: index)
         }

@@ -69,6 +69,11 @@ extension AppSession {
                 Command("Show activity", "clock", "⌘3") { self.select(id, page: .activity) },
                 Command("Import rules", "square.and.arrow.down", detail: title) { self.importRules() }
             ]
+            if !folder.rules.isEmpty {
+                result.append(Command("Copy rules to folder", "doc.on.doc", detail: title) {
+                    self.beginRuleCopy(nil)
+                })
+            }
             for template in RuleTemplate.allCases {
                 let suffix = template == .cleanup ? "Cleanup" : "Template"
                 result.append(Command(template.title, template.symbol, detail: suffix) {

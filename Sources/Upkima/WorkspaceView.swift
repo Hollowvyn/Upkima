@@ -52,6 +52,11 @@ struct WorkspaceView: View {
             switch modal {
             case .folder(_, .editor(let rule), let screen): RuleEditor(model: screen, original: rule)
             case .folder(_, .restore(let backup), let screen): ImportSheet(model: screen, backup: backup)
+            case .folder(let id, .copyRules(let source, let ruleID), _):
+                CopyRulesSheet(source: source, initial: ruleID,
+                               destinations: model.config.folders.filter { $0.id != source.id }) { ids, target in
+                    try model.copyRules(ids, to: target, presentation: id)
+                }
             case .approval: RunningAppsSheet(model: model.appUpdates)
             }
         }

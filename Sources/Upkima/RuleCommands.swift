@@ -72,6 +72,35 @@ extension AppSession {
         return true
     }
 
+    func beginRuleCopy(_ initial: Rule?) {
+        guard !busy, !hasPresentation, let folder, !folder.rules.isEmpty else { return }
+        if let initial, !folder.rules.contains(initial) { return }
+        guard config.folders.count > 1 else {
+            tell("Add another folder before copying rules.", error: true)
+            return
+        }
+        sheet = .copyRules(folder, initial?.id)
+    }
+
+    func copyRules(_ ids: Set<UUID>, to target: WatchedFolder, presentation: UUID) throws {
+        guard !busy, presentedSheet?.id == presentation, case .copyRules(let source, _) = sheet,
+              folder == source, target.id != source.id, let index = config.folders.firstIndex(of: target),
+              !ids.isEmpty, let rules else {
+            throw StorageError("The folders changed. Reopen Copy Rules and review your selection.")
+        }
+        let copies = source.rules.filter { ids.contains($0.id) }.map { $0.copyForReview() }
+        guard copies.count == ids.count else { throw StorageError("Review the selected rules again.") }
+        for rule in copies { try Engine.validate(rule) }
+        var next = config
+        next.folders[index].rules.append(contentsOf: copies)
+        // The enabled inputs are identical. Avoid replaying arrivals or scheduling cleanup.
+        try rules.commit(next, replacing: config)
+        config = next
+        sheet = nil
+        select(target.id)
+        tell(copies.count == 1 ? "Copied 1 disabled rule." : "Copied \(copies.count) disabled rules.")
+    }
+
     func confirmImport(source: Int) {
         guard case .restore(let backup) = sheet else { return }
         let rules = backup.rules(forIndex: source)

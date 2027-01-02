@@ -63,17 +63,7 @@ public struct Backup: Codable, Sendable {
 
     public func rules(forIndex index: Int) -> [Rule] {
         guard configuration.folders.indices.contains(index) else { return [] }
-        return configuration.folders[index].rules.map {
-            var rule = $0
-            rule.id = UUID()
-            rule.enabled = false
-            // A JSON file never grants permission to read or move to a path.
-            if rule.externalDestination != nil {
-                rule.externalDestination = nil
-                rule.needsDestination = true
-            }
-            return rule
-        }
+        return configuration.folders[index].rules.map { $0.copyForReview() }
     }
 
     public enum Invalid: LocalizedError {
@@ -85,5 +75,19 @@ public struct Backup: Codable, Sendable {
             case .empty: "This backup has no rules to import."
             }
         }
+    }
+}
+
+extension Rule {
+    /// Copies carry the rule definition only. Destination approval belongs to the original.
+    package func copyForReview() -> Rule {
+        var copy = self
+        copy.id = UUID()
+        copy.enabled = false
+        if externalDestination != nil {
+            copy.externalDestination = nil
+            copy.needsDestination = true
+        }
+        return copy
     }
 }

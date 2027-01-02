@@ -129,6 +129,10 @@ Enable automatic moves after reviewing the rules and preview. Archive and captur
 
 **Trash is opt-in.** Automatic activation and changes to running rules that can send files to Trash require confirmation. Manual runs also ask before moving a selection containing Trash actions. Imported rules start disabled. The app asks macOS for the source volume’s Trash and uses the same exclusive, journaled move as Archive. It does not enumerate Trash, create a substitute, permanently delete files or empty Trash. Unavailable locations, conflicting names and volume changes block the action. Restore through Activity or **⌘Z** while the file remains unchanged and the original name is free. Finder’s Put Back command may be unavailable. If Trash is emptied by macOS, another app or the user, Undo cannot recover the file.
 
+## Copy rules between folders
+
+Select a folder and choose **… → Copy Rules to Folder…** or search for **Copy rules** with ⌘K. Use a rule’s **… → Copy to Folder…** to start with just that rule checked. Pick a destination, check its path and select the rules you want. Upkima appends independent, disabled copies in source order. Review each copy and choose any external destination again before enabling it.
+
 ## Rules and previews
 
 - Rules run from top to bottom. The first enabled match wins, even when blocked. Click a rule to edit it and use its menu to change priority. A rule needs at least one condition. All specified conditions must pass. List up to 32 comma-separated extensions without dots. Any one extension matches, ignoring case.
