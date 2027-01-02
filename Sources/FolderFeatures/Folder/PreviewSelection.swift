@@ -4,6 +4,7 @@ import RuleCore
 
 @MainActor @Observable
 package final class PreviewSelection {
+    package let decisions: PreviewDecisions?
     package private(set) var plans: [Plan]
     package private(set) var unmatched: [UnmatchedFile]
     package private(set) var selectedCount: Int
@@ -36,6 +37,7 @@ package final class PreviewSelection {
     }
 
     private init(_ report: PreviewReport, selected: [URL: Choice], trash: Int) {
+        decisions = report.decisions
         plans = report.plans
         unmatched = report.unmatched
         selection = selected

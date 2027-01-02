@@ -216,7 +216,7 @@ public enum Engine {
                     var filters = rule.conditions ?? Conditions()
                     filters.age = .any
                     if filters.matchesFile(name: name, size: file.original.size, modified: file.modified, now: now) {
-                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs a reliable local date. Review this file manually.")) }
+                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs a reliable local date. Review this file manually.", stoppedBy: rule.id)) }
                         continue nextFile
                     }
                 }
@@ -245,7 +245,7 @@ public enum Engine {
                     let result = checks.result(for: rule, name: name, ext: file.ext, file: file.original, now: now)
                     if result == false { continue }
                     if result == nil {
-                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs unavailable file information. Review this file manually.")) }
+                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs unavailable file information. Review this file manually.", stoppedBy: rule.id)) }
                         continue nextFile
                     }
                 }

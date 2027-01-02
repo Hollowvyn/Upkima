@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_DECISIONS_ONLY"] == "1" {
+                try await checkDecisionTrace(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_GROUP_LOGIC_ONLY"] == "1" {
                 try await checkConditionGroups(in: folder)
                 status = 0
@@ -318,6 +323,7 @@ extension AppDelegate {
             try await checkFolderGroups()
             try await checkConditionRows(in: folder)
             try await checkConditionGroups(in: folder)
+            try await checkDecisionTrace(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -472,6 +478,43 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkDecisionTrace(in root: URL) async throws {
+        let folder = root.appending(component: "Paperwork")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let source = folder.appending(component: "Invoice-May.pdf")
+        try Data([42]).write(to: source)
+        model.add(folder)
+        var group = RuleCondition(.group)
+        group.match = .any
+        group.children = [RuleCondition(.filename, text: "Invoice"), RuleCondition(.filename, text: "Receipt")]
+        var invoices = Rule(name: "File invoices and receipts", extensions: ["pdf"], destination: "Finance")
+        invoices.additionalConditions = [group]
+        let photos = Rule(name: "Photos", extensions: ["jpg"], destination: "Pictures")
+        let fallback = Rule(name: "Other PDFs", extensions: ["pdf"], destination: "Other")
+        guard model.changeRules({ $0 = [photos, invoices, fallback] }) else {
+            throw TestFailure(message: "Could not prepare trace rules")
+        }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        try await Task.sleep(for: .milliseconds(1400))
+        guard let review = model.review, let plan = review.plans.first, plan.ruleID == invoices.id else {
+            throw TestFailure(message: "Expected a winning invoice rule")
+        }
+        try key("i", 34, .command)
+        try await Task.sleep(for: .milliseconds(1300))
+        guard let details = window?.attachedSheet else { throw TestFailure(message: "Why did not open") }
+        try snapshot("rule-decisions", target: details)
+        try await Task.sleep(for: .milliseconds(3500))
+        try key("\r", 36, target: details)
+        try await settle()
+        guard model.review === review, review.isSelected(plan), try Data(contentsOf: source) == Data([42]) else {
+            throw TestFailure(message: "Opening a trace must not change selections or move files")
+        }
+        try await Task.sleep(for: .milliseconds(850))
+        print("PASS · Preview → Why → winning and skipped rules → unchanged selection and source")
     }
 
     private func checkConditionGroups(in root: URL) async throws {

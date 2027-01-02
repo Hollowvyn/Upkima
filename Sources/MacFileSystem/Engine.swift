@@ -14,9 +14,13 @@ extension Engine {
     public static func review(_ folder: WatchedFolder, only names: Set<String>? = nil,
                               now: Date = Date(), userProtectedDirectories: [String] = []) throws -> PreviewReport {
         var unmatched: [UnmatchedFile] = []
+        var inspected: [String: Snapshot] = [:]
         let plans = try scan(folder, only: names, now: now, userProtectedDirectories: userProtectedDirectories,
-                             report: { unmatched.append($0) })
-        return PreviewReport(plans: plans, unmatched: unmatched.sorted { $0.name < $1.name })
+                             inspected: { inspected[$0] = $1 }, report: { unmatched.append($0) })
+        // Plans already retain their own snapshots. Keep metadata for unmatched files only.
+        for plan in plans { inspected[plan.displaySource] = nil }
+        let decisions = PreviewDecisions(rules: folder.rules, now: now, unmatched: inspected)
+        return PreviewReport(plans: plans, unmatched: unmatched.sorted { $0.name < $1.name }, decisions: decisions)
     }
 
     static func scan(_ folder: WatchedFolder, only names: Set<String>? = nil, now: Date = Date(),
@@ -25,6 +29,7 @@ extension Engine {
                      list: (Directory, Bool) throws -> [String] = { directory, _ in try directory.list() },
                      onProtected: ((String, UUID) -> Void)? = nil,
                      onSafetyProtected: ((String) -> Void)? = nil,
+                     inspected: ((String, Snapshot) -> Void)? = nil,
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
@@ -73,6 +78,7 @@ extension Engine {
                 }
                 continue
             }
+            if requested { inspected?(name, original) }
             guard let first else {
                 report?(UnmatchedFile.explain(name: name, ext: ext, size: original.size,
                                               modified: original.modificationDate, rules: rules, eligible: nil))

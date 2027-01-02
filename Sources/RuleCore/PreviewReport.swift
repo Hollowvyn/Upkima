@@ -5,7 +5,10 @@ public struct PreviewReport: Equatable, Sendable {
     public let plans: [Plan]
     public let unmatched: [UnmatchedFile]
 
-    package init(plans: [Plan], unmatched: [UnmatchedFile]) {
+    package let decisions: PreviewDecisions?
+
+    package init(plans: [Plan], unmatched: [UnmatchedFile], decisions: PreviewDecisions? = nil) {
+        self.decisions = decisions
         self.plans = plans
         self.unmatched = unmatched
     }
@@ -19,7 +22,7 @@ public struct PreviewReport: Equatable, Sendable {
             }
             return plan
         }
-        return Self(plans: plans + nested, unmatched: unmatched + archive.unmatched)
+        return Self(plans: plans + nested, unmatched: unmatched + archive.unmatched, decisions: decisions)
     }
 }
 
@@ -30,7 +33,10 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
     public let reason: String
     public let protectedBy: UUID?
 
-    package init(name: String, reason: String, protectedBy: UUID? = nil) {
+    package let stoppedBy: UUID?
+
+    package init(name: String, reason: String, protectedBy: UUID? = nil, stoppedBy: UUID? = nil) {
+        self.stoppedBy = stoppedBy
         self.name = name
         self.reason = reason
         self.protectedBy = protectedBy

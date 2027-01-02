@@ -15,6 +15,72 @@ import Testing
         try body(root, folder)
     }
 
+    @Test func traceCapturesWinnerNestedShortCircuitAndCollisionWithoutReadingAgain() throws {
+        try withInbox { root, original in
+            var folder = original
+            var any = RuleCondition(.group)
+            any.match = .any
+            any.children = [RuleCondition(.filename, text: "invoice"), RuleCondition(.filename, text: "receipt")]
+            var all = RuleCondition(.group)
+            all.children = [any, RuleCondition(.kind)]
+            folder.rules[0].additionalConditions = [all]
+            folder.rules.insert(Rule(name: "Photos", extensions: ["jpg"], destination: "Photos"), at: 0)
+            folder.rules.append(Rule(name: "Fallback", extensions: ["pdf"], destination: "Other", enabled: false))
+            folder.rules.append(Rule(name: "Notes", extensions: ["txt"], destination: "Notes"))
+            let filed = root.appending(component: "Filed")
+            try FileManager.default.createDirectory(at: filed, withIntermediateDirectories: false)
+            try Data([1]).write(to: filed.appending(component: "Invoice-May.pdf"))
+            for name in ["Invoice-April.pdf", "Invoice-May.pdf", "Other.pdf"] {
+                try Data([2]).write(to: root.appending(component: name))
+            }
+            let report = try Engine.review(folder)
+            let decisions = try #require(report.decisions)
+            let plan = try #require(report.plans.first)
+            let taken = try #require(report.plans.last)
+            let rejected = try #require(report.unmatched.first)
+            try FileManager.default.removeItem(at: root)
+            let trace = decisions.trace(plan)
+            #expect(trace.map(\.result) == [.failed, .failed, .winner, .passed, .passed, .passed,
+                                           .passed, .skipped, .passed, .passed, .skipped, .skipped])
+            #expect(trace[6].title.contains("invoice"))
+            #expect(trace[7].title.contains("receipt"))
+            #expect(trace[7].depth == 3)
+            #expect(trace[9].title.contains("Filed/Invoice-April.pdf"))
+            #expect(trace.last?.title.contains("Stopped at") == true)
+            let blocked = decisions.trace(taken)
+            #expect(blocked.first(where: { $0.result == .blocked })?.title == taken.blockedReason)
+            let failure = decisions.trace(rejected)
+            #expect(failure[4].result == .failed && failure[5].result == .failed)
+            #expect(failure[8].result == .skipped)
+            #expect(!FileManager.default.fileExists(atPath: root.path))
+        }
+    }
+
+    @Test func tracesDistinguishEarlierProtectionUnknownEvidenceAndBusySources() throws {
+        try withInbox { root, original in
+            var folder = original
+            var protect = Rule(name: "Leave private", extensions: [], contains: "private", destination: "")
+            protect.ignore = true
+            var kind = RuleCondition(.kind)
+            kind.negated = true
+            var images = Rule(name: "Non PDFs", extensions: [], destination: "Files")
+            images.additionalConditions = [kind]
+            folder.rules = [protect, images] + original.rules
+            for name in ["private.pdf", "pending.pdf", "pending.pdf.part", "data.unknown"] {
+                try Data([3]).write(to: root.appending(component: name))
+            }
+            let report = try Engine.review(folder)
+            let decisions = try #require(report.decisions)
+            let results = Dictionary(uniqueKeysWithValues: report.unmatched.map { ($0.name, decisions.trace($0)) })
+            #expect(results["private.pdf"]?.first?.result == .protected)
+            #expect(results["private.pdf"]?.last?.result == .skipped)
+            #expect(results["pending.pdf"]?.first?.result == .blocked)
+            #expect(results["pending.pdf"]?.dropFirst().allSatisfy { $0.result == .skipped } == true)
+            #expect(results["data.unknown"]?.contains { $0.result == .unavailable && $0.depth == 1 } == true)
+            #expect(results["data.unknown"]?.last?.result == .skipped)
+        }
+    }
+
     @Test func reviewKeepsBlockedPlansSeparateAndDoesNotChangePendingMoves() throws {
         try withInbox { root, folder in
             let manager = FileManager.default
