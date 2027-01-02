@@ -262,7 +262,7 @@ final class Directory {
         // Foundation abbreviates /private/var and /private/tmp even after
         // resolvingSymlinksInPath(). Expand these OS aliases only.
         let physical = path.hasPrefix("/var/") || path.hasPrefix("/tmp/") ? "/private" + path : path
-        try self.init(fd: open(physical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC), expected: expected)
+        try self.init(fd: open(physical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC), expected: expected, path: physical)
     }
 
     /// Pin the exact child directory for both forward moves and reversals.
@@ -272,7 +272,7 @@ final class Directory {
                       within: parent.identity)
     }
 
-    private init(fd: Int32, expected: FolderStamp? = nil, within parent: Identity? = nil) throws {
+    private init(fd: Int32, expected: FolderStamp? = nil, path: String? = nil, within parent: Identity? = nil) throws {
         self.fd = fd
         guard fd >= 0 else { throw fileError("Can’t open this folder. Check access or select it again") }
         var metadata = stat()
@@ -286,8 +286,12 @@ final class Directory {
             throw RuleError("Choose a visible subfolder on this volume.")
         }
         identity = Identity(metadata)
-        let current = FolderStamp(inode: metadata.st_ino, seconds: metadata.st_birthtimespec.tv_sec,
+        var current = FolderStamp(inode: metadata.st_ino, seconds: metadata.st_birthtimespec.tv_sec,
                             nanos: metadata.st_birthtimespec.tv_nsec)
+        if let path, expected == nil || expected?.volumeID != nil {
+            do { current.volumeID = try Self.volumeID(fd, path: path) }
+            catch { close(fd); throw error }
+        }
         if let expected, current != expected {
             close(fd)
             throw RuleError("The original folder was replaced. Use Add Folder to select it again before continuing.")

@@ -79,6 +79,7 @@ package final class AutomationRuntime {
     }
 
     package private(set) var active: Set<UUID> = []
+    package private(set) var waiting: Set<UUID> = []
     package private(set) var issues: [UUID: String] = [:]
     package private(set) var executing: UUID?
     package private(set) var manual: UUID?
@@ -146,6 +147,7 @@ package final class AutomationRuntime {
                 let fresh = checkpoint == nil ? [:] : watcher.catchUp(folderID: id)
                 try repository.admit(fresh, in: folder, consuming: checkpoint, removing: stale)
             }
+            waiting.remove(id)
             active.insert(id)
             issues[id] = nil
             if !activating { updateArchiveSchedule(folder) }
@@ -155,7 +157,20 @@ package final class AutomationRuntime {
         }
     }
 
+    package func waitForVolume(_ id: UUID) {
+        guard !stopped, !waiting.contains(id) else { return }
+        do {
+            if let checkpoint = watcher.checkpoint(folderID: id, excluding: Set(try repository.pending(in: id).keys)) {
+                try repository.saveWaitingCheckpoint(checkpoint)
+            }
+            stop(id)
+            waiting.insert(id)
+            issues[id] = "Waiting for the original drive. Auto-Move will resume when the same folder returns."
+        } catch { failStore(error) }
+    }
+
     package func stop(_ id: UUID) {
+        waiting.remove(id)
         watcher.stop(id)
         active.remove(id)
         ready[id] = nil
@@ -175,7 +190,7 @@ package final class AutomationRuntime {
         consumer?.cancel()
         archiveAlarm?.cancel()
         archiveAlarm = nil
-        for id in active { stop(id) }
+        for id in active.union(waiting) { stop(id) }
     }
 
     package func didSave(_ folder: WatchedFolder) {
@@ -245,9 +260,10 @@ package final class AutomationRuntime {
 
     package func checkpoint() throws {
         try prepareForQuit()
-        let checkpoints = try active.compactMap { id in
+        var checkpoints = try active.compactMap { id in
             watcher.checkpoint(folderID: id, excluding: Set(try repository.pending(in: id).keys))
         }
+        checkpoints += try waiting.compactMap { try repository.checkpoint(for: $0) }
         try repository.saveCheckpoints(checkpoints)
     }
 
@@ -257,7 +273,7 @@ package final class AutomationRuntime {
     }
 
     package func failed(_ id: UUID, message: String) {
-        guard !stopped else { return }
+        guard !stopped, !waiting.contains(id) else { return }
         stop(id)
         issues[id] = message
         if executing == id { pendingIssue = (id, message) }

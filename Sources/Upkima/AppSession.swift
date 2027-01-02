@@ -50,6 +50,7 @@ final class AppSession {
             if oldValue.effectiveProtectedDirectoryPaths != config.effectiveProtectedDirectoryPaths { refreshSmartDelete() }
         }
     }
+    @ObservationIgnored private var reconnecting: Set<UUID> = []
     var runtime: AutomationRuntime?
     @ObservationIgnored var duplicateSizeTask: Task<Void, Never>?
     @ObservationIgnored var duplicateSizeGeneration = UUID()
@@ -157,7 +158,7 @@ final class AppSession {
                 userProtectedDirectories: readProtectedDirectories,
                 onInvalidation: { [weak self] id, names in self?.runtime?.invalidate(id, names: names) },
                 onArrival: { [weak self] id, names in self?.runtime?.receive(id, names: names) },
-                onIssue: { [weak self] id, message in self?.runtime?.failed(id, message: message) }
+                onIssue: { [weak self] id, message in self?.watchProblem(id, message: message) }
             )
             let runtime = AutomationRuntime(repository: repository, coordinator: coordinator, watcher: watcher) {
                 [weak self] event in self?.receive(event)
@@ -189,6 +190,7 @@ final class AppSession {
             if config.checkUpdates && !testing { updates.check() }
             for folder in configuration.folders where folder.watching {
                 guard failure == nil else { return }
+                if folder.volumeIsOffline { runtime.waitForVolume(folder.id); continue }
                 work = "Starting \(folder.title)…"
                 do {
                     let checkpoint = checkpoints.first { $0.folderID == folder.id }
@@ -196,9 +198,41 @@ final class AppSession {
                     if checkpoint?.overflow == true {
                         tell("\(folder.title) exceeded the 10,000-file catch-up limit. Use Preview for files added while the app was closed.")
                     }
-                } catch { runtime.failed(folder.id, message: error.localizedDescription) }
+                } catch { watchProblem(folder.id, message: error.localizedDescription) }
             }
         } catch { failure = error.localizedDescription }
+    }
+
+    private func watchProblem(_ id: UUID, message: String) {
+        if let folder = config.folders.first(where: { $0.id == id && $0.watching }), folder.volumeIsOffline {
+            runtime?.waitForVolume(id)
+        } else { runtime?.failed(id, message: message) }
+    }
+
+    func volumesChanged(ejecting path: String? = nil) {
+        guard let runtime, let repository, failure == nil else { return }
+        for folder in config.folders where folder.watching && folder.volumeMount != nil {
+            let id = folder.id
+            if folder.volumeMount == path || folder.volumeIsOffline {
+                runtime.waitForVolume(id)
+                continue
+            }
+            guard runtime.waiting.contains(id), reconnecting.insert(id).inserted else { continue }
+            Task {
+                defer { reconnecting.remove(id) }
+                await runtime.waitForBoundary(in: id)
+                guard self.runtime === runtime, runtime.waiting.contains(id),
+                      config.folders.contains(folder), !folder.volumeIsOffline else { return }
+                do {
+                    try await runtime.start(folder, checkpoint: repository.checkpoint(for: id))
+                } catch {
+                    guard self.runtime === runtime, runtime.waiting.contains(id), !folder.volumeIsOffline,
+                          !(error is CancellationError) else { return }
+                    runtime.stop(id)
+                    runtime.failed(id, message: "Cannot resume \(folder.title). Review and reselect the original folder. \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     private func receive(_ event: AutomationRuntime.Event) {
