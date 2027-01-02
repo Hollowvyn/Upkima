@@ -33,9 +33,11 @@ public struct UnmatchedFile: Identifiable, Equatable, Sendable {
     public let reason: String
     public let protectedBy: UUID?
 
+    package let skippedBy: UUID?
     package let stoppedBy: UUID?
 
-    package init(name: String, reason: String, protectedBy: UUID? = nil, stoppedBy: UUID? = nil) {
+    package init(name: String, reason: String, protectedBy: UUID? = nil, stoppedBy: UUID? = nil, skippedBy: UUID? = nil) {
+        self.skippedBy = skippedBy
         self.stoppedBy = stoppedBy
         self.name = name
         self.reason = reason

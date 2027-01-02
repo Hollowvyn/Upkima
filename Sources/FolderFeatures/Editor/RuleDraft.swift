@@ -67,6 +67,10 @@ struct RuleDraft: Equatable {
             || rows.contains(where: \.isTimed) || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
     }
 
+    var supportsConflictPolicy: Bool {
+        (effect == .move && rule.datedArchive != true) || (effect == .rename && rule.captureKind == nil)
+    }
+
     var parsedRule: Rule {
         var result = rule
         result.name = rule.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,6 +83,7 @@ struct RuleDraft: Equatable {
         result.renameInPlace = effect == .rename ? true : nil
         result.datedArchive = effect == .move && rule.datedArchive == true ? true : nil
         if effect != .move || result.datedArchive == true { result.dateFolders = nil }
+        if !supportsConflictPolicy { result.conflictPolicy = nil }
         result.keepNewest = nil
         if limit && effect != .protect && effect != .rename {
             // Invalid input must reach validation, never silently turn retention off.
