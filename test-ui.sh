@@ -8,6 +8,11 @@ if [[ $# -gt 1 || ( "$mode" != --vm && "$mode" != --desktop ) ]]; then
     exit 2
 fi
 
+if [[ "${TEST_GUEST_SLEEP:-0}" == 1 && "${TEST_WAKE_ACCESS_ONLY:-0}" != 1 ]]; then
+    echo "The native sleep check requires TEST_WAKE_ACCESS_ONLY=1." >&2
+    exit 2
+fi
+
 if [[ "$mode" == --vm ]]; then
     tart="$(command -v tart || true)"
     tart="${tart:-$HOME/Applications/tart.app/Contents/MacOS/tart}"
@@ -63,7 +68,8 @@ else
     "$tart" run "$vm" "${vm_args[@]}" >"$scratch/vm.log" 2>&1 &
     vm_pid=$!
     deadline=$((SECONDS + 120))
-    until "$tart" exec "$vm" /usr/bin/true >/dev/null 2>&1; do
+    # The agent can answer before the graphical login finishes and disconnect mid-copy.
+    until "$tart" exec "$vm" /bin/sh -c '/usr/bin/pgrep -x -u "$(id -u)" Dock' >/dev/null 2>&1; do
         if ! kill -0 "$vm_pid" 2>/dev/null || (( SECONDS >= deadline )); then
             cat "$scratch/vm.log" >&2
             echo "The $vm guest did not become ready." >&2
@@ -82,7 +88,13 @@ else
         guest_env+=("TEST_SNAPSHOTS=$guest_dir/snapshots")
     fi
     test_status=0
-    "$tart" exec "$vm" /usr/bin/env "${guest_env[@]}" "$guest_dir/Upkima" --ui-test \
+    guest_command=("$guest_dir/Upkima" --ui-test)
+    if [[ "${TEST_GUEST_SLEEP:-0}" == 1 ]]; then
+        guest_env+=("TEST_GUEST_SLEEP=1")
+        guest_command=(/bin/sh -ec 'cd "$1" && exec ./Upkima --ui-test' sh "$guest_dir")
+        echo "Waiting for operator-controlled sleep when $guest_dir/pending-arrivals appears in $vm."
+    fi
+    "$tart" exec "$vm" /usr/bin/env "${guest_env[@]}" "${guest_command[@]}" \
         | tee "$scratch/test.log" || test_status=$?
     if [[ -n "${TEST_SNAPSHOTS:-}" ]]; then
         "$tart" exec "$vm" /usr/bin/tar -cf - -C "$guest_dir/snapshots" . \
@@ -91,6 +103,11 @@ else
     if (( test_status != 0 )); then
         exit "$test_status"
     fi
+fi
+
+if [[ "${TEST_GUEST_SLEEP:-0}" == 1 ]] && ! grep -q '^Observed macOS sleep and wake lasting ' "$scratch/test.log"; then
+    echo "The run did not verify a native sleep and wake." >&2
+    exit 1
 fi
 
 if ! grep -q '^PASS ' "$scratch/test.log"; then

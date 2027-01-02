@@ -11,7 +11,17 @@ Run with synthetic files in two independent folders on the same volume. Record t
 | macOS 26.6.2 (25G83), APFS, ad hoc debug executable in Tart | Sleep with a pending arrival and an unfinished transfer | Real macOS sleep and wake, then two complete files exactly once | Untested. With recording on and off, the guest rejected `pmset sleepnow` with `0xe00002e2` and exit 71. No wake event was observed. |
 | Same guest | Reconcile with two pending files, finish the second write | Keep both pending, preserve both byte sequences and record each move once | Passed by calling the wake reconciliation directly |
 | Same guest | Revoke directory access with POSIX mode 000, then restore the original mode | Only that folder pauses. The other watch files its PDF. A new PDF moves after restarting the first watch. | Passed. Four expected receipts in total and no unexpected prompt observed. |
-| Same guest | Revoke and restore a Files & Folders privacy grant | Pause only the affected source and resume after the grant is restored | Untested. Synthetic temporary folders do not exercise a macOS privacy prompt. |
+| macOS 14.8.7 (23J520), APFS, ad hoc debug app in Tart | Reconcile the pending PDF and transfer, deny and restore POSIX access, then resume | File four complete PDFs once and keep the unrelated watch active | Passed. A separate request for native sleep failed with the same exit 71 as macOS 26.6.2. |
+| macOS 14.8.7 and 26.6.2, APFS, ad hoc debug app in Tart | Revoke and restore a Files & Folders privacy grant | Pause only the affected source and resume after the grant is restored | Untested. Neither guest listed an Upkima grant to revoke after a synthetic Documents watch. |
+| macOS 26.6.2 (25G83), APFS, ad hoc debug executable in Tart | Request sleep while two files are pending with the native check enabled | Reject a run without a verified sleep interval | Passed the negative control. The guest denied sleep and the test exited 1. Two separate attempts at VM suspension failed while saving the VM. Real sleep remains unverified. |
+
+## Native sleep check
+
+Use a dedicated test Mac with a signed debug build. Start `TEST_WAKE_ACCESS_ONLY=1 TEST_GUEST_SLEEP=1 ./test-ui.sh --desktop` on that Mac only. This opens a window and runs the test in a temporary store. The test never requests sleep or changes power settings. For a headless guest, omit `--desktop` and use the guest path printed by the script.
+
+When the test creates `pending-arrivals` in the working directory, both PDFs are pending. Have the test operator put that system to sleep immediately and wake it after at least ten seconds. The first file has a five-second quiet interval. A late request invalidates the check. Check the system power log as well.
+
+A passing native run requires the macOS sleep notification followed by wake and at least eight seconds of sleep measured by the difference between the continuous and suspending clocks. Both source files must still be pending on wake. The test appends the final chunk, checks the extended eight-second quiet period and verifies bytes and receipts. A missing wake, a short interval or an early move fails the test. The ordinary reconciliation run below cannot satisfy this check.
 
 ## Reproduce
 

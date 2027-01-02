@@ -1155,6 +1155,46 @@ extension AppDelegate {
         print("PASS · Fixed folder → approved date and invoice number → resolved preview → move and undo")
     }
 
+    /// A direct reconciliation or a suspended VM alone cannot prove an OS wake.
+    @MainActor
+    private final class SleepObservation: NSObject {
+        private var start: (ContinuousClock.Instant, SuspendingClock.Instant)?
+        private(set) var asleep: Duration?
+
+        @objc func willSleep(_ notification: Notification) {
+            start = (.now, .now)
+        }
+
+        @objc func didWake(_ notification: Notification) {
+            guard let (elapsed, awake) = start else { return }
+            asleep = elapsed.duration(to: .now) - awake.duration(to: .now)
+            start = nil
+        }
+    }
+
+    private func awaitSystemWake() async throws {
+        let observation = SleepObservation()
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(observation, selector: #selector(SleepObservation.willSleep(_:)),
+                           name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(observation, selector: #selector(SleepObservation.didWake(_:)),
+                           name: NSWorkspace.didWakeNotification, object: nil)
+        defer { center.removeObserver(observation) }
+
+        // The external operator controls sleep. Never change machine power settings here.
+        let marker = URL(filePath: FileManager.default.currentDirectoryPath).appending(component: "pending-arrivals")
+        try Data().write(to: marker, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let deadline = SuspendingClock.now + .seconds(5)
+        while observation.asleep == nil && SuspendingClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25), clock: .suspending)
+        }
+        guard let asleep = observation.asleep, asleep >= .seconds(8) else {
+            throw TestFailure(message: "No verified macOS sleep and wake lasting at least eight seconds while files were pending.")
+        }
+        print("Observed macOS sleep and wake lasting \(asleep)")
+    }
+
     private func checkWakeAccess(in root: URL) async throws {
         let manager = FileManager.default
         let first = root.appending(component: "Project inbox")
@@ -1189,22 +1229,30 @@ extension AppDelegate {
         try snapshot("pending")
         guard model.review?.blockedCount == 2 else { throw TestFailure(message: "Expected both files held") }
         if ProcessInfo.processInfo.environment["TEST_GUEST_SLEEP"] == "1" {
-            // Only the external guest harness has permission to request system sleep.
-            let marker = URL(filePath: manager.currentDirectoryPath).appending(component: "pending-arrivals")
-            try Data().write(to: marker, options: .withoutOverwriting)
-            try await Task.sleep(for: .seconds(2), clock: .suspending)
+            try await awaitSystemWake()
         } else {
             try await Task.sleep(for: .seconds(2))
+            model.runtime?.reconcileAfterWake()
         }
-        model.runtime?.reconcileAfterWake()
+        guard model.runtime?.pendingTransfers(in: id).count == 2,
+              try Data(contentsOf: transfer) == Data("First".utf8),
+              try Data(contentsOf: first.appending(component: "Ready.pdf")) == Data("Ready".utf8)
+        else { throw TestFailure(message: "A pending file moved too early") }
         let writer = try FileHandle(forWritingTo: transfer)
         try writer.seekToEnd()
+        let lastWrite = SuspendingClock.now
         try writer.write(contentsOf: Data(" and last".utf8))
         try writer.close()
         try await wait("Did not extend transfer") { model.runtime?.pendingTransfers(in: id)["Transfer.pdf"] == 8 }
         try key("r", 15, .command)
         try await settle()
         try snapshot("extended")
+        try await wait("Transfer did not finish") {
+            model.history.contains { $0.folderID == id && $0.source == "Transfer.pdf" && $0.canUndo }
+        }
+        guard lastWrite.duration(to: .now) >= .seconds(8) else {
+            throw TestFailure(message: "Transfer moved before the extended quiet interval")
+        }
         try await wait("Missed a pending file") {
             model.history.filter { $0.folderID == id && $0.canUndo }.count == 2
         }
