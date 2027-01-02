@@ -60,7 +60,7 @@ private struct TokenMenu: View {
     var body: some View {
         Menu("Insert token") {
             if !fields.isEmpty {
-                Section("Filename fields") {
+                Section("Approved fields") {
                     ForEach(fields, id: \.self) { field in
                         Button("{\(field)}") {
                             pattern = RenamePatternTokens.inserting("{\(field)}", into: pattern)

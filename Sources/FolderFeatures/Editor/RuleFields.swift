@@ -37,6 +37,7 @@ struct RuleFields: View {
                             .labelsHidden()
                     }
                 }
+                DocumentOptions(draft: $draft)
                 Toggle("Extract fields from the filename", isOn: Binding(
                     get: { draft.rule.filenamePattern != nil },
                     set: { draft.rule.filenamePattern = $0 ? FilenamePattern("{project}-{number}") : nil }
@@ -85,7 +86,7 @@ struct RuleFields: View {
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
                         RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix,
-                                     fields: draft.rule.filenamePattern?.fields ?? [])
+                                     fields: Array(Set(draft.rule.templateFields)).sorted())
                     }
                 } else if draft.effect == .rename {
                     Divider()
@@ -93,7 +94,7 @@ struct RuleFields: View {
                         CaptureRenameExample(kind: kind)
                     } else {
                         RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix,
-                                     fields: draft.rule.filenamePattern?.fields ?? [], inPlace: true)
+                                     fields: Array(Set(draft.rule.templateFields)).sorted(), inPlace: true)
                     }
                 }
             }.padding(4).frame(maxWidth: .infinity, alignment: .leading)

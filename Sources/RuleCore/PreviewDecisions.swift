@@ -65,7 +65,13 @@ package struct PreviewDecisions: Sendable, Equatable {
             else if rejection?.stoppedBy == rule.id { outcome = .unavailable }
             else { outcome = .failed }
             steps.append(Step(rule.name, outcome))
-            steps += comparisons(rule, name: name, ext: ext, file: file, retained: retained)
+            let details = comparisons(rule, name: name, ext: ext, file: file, retained: retained)
+            steps += details
+            if rule.documentMatch != nil {
+                let failed = details.contains { $0.depth == 1 && ($0.result == .failed || $0.result == .unavailable) }
+                let result: Step.Result = failed ? .skipped : (outcome == .failed || outcome == .unavailable ? outcome : .passed)
+                steps.append(Step("Local text condition", result, 1))
+            }
             if outcome != .failed {
                 stopped = rule.name
                 if let plan {

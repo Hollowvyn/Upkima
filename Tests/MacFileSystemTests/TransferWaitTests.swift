@@ -5,7 +5,7 @@ import Testing
 
 struct TransferWaitTests {
     @Test func repeatedChunksExtendTheQuietPeriodFromTheLastChange() {
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         let first = TransferWait(at: start, empty: false, previous: nil)
         let second = TransferWait(at: start + .seconds(4), empty: false, previous: first)
         let third = TransferWait(at: start + .seconds(11), empty: false, previous: second)
@@ -13,6 +13,28 @@ struct TransferWaitTests {
         #expect(second.deadline == start + .seconds(12))
         #expect(third.deadline == start + .seconds(41))
         #expect(TransferWait(at: start, empty: true, previous: nil).seconds == 8)
+    }
+
+    @Test @MainActor func wakeRechecksPendingArrivalsAndTransfersWithoutReplaying() async throws {
+        let f = try WatchFixture()
+        defer { try? f.cleanup() }
+        try await f.watcher.start(f.folder)
+        let id = f.folder.id
+        try f.write("ready.pdf")
+        try f.write("loading.pdf", value: "first")
+        try await f.wait { f.watcher.pendingTransfers(in: id).count == 2 }
+        let before = f.watcher.health(id)?.scans ?? 0
+        f.watcher.reconcileAfterWake()
+        try await f.wait { (f.watcher.health(id)?.scans ?? 0) > before }
+        #expect(f.deliveries.isEmpty)
+        try f.write("loading.pdf", value: "complete")
+        f.watcher.reconcileAfterWake()
+        try await f.wait { f.watcher.pendingTransfers(in: id)["loading.pdf"] == 8 }
+        try await f.wait { f.deliveries.flatMap { $0 }.count == 2 }
+        f.watcher.reconcileAfterWake()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(f.deliveries.flatMap { $0 }.sorted() == ["loading.pdf", "ready.pdf"])
+        #expect(f.issues.isEmpty)
     }
 
     @Test @MainActor func unmarkedChunksWithALongGapDeliverOnlyTheFinalFile() async throws {

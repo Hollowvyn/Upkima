@@ -11,6 +11,10 @@ extension AppSession {
         switch change {
         case .enabled(let value):
             guard rule.enabled != value, !value || rule.needsDestination != true else { return }
+            if value, let match = rule.documentMatch, match.approval == nil || match.approval != folder.selection {
+                tell("Edit this rule to approve text access for the folder.", error: true)
+                return
+            }
             changeRules { $0[index].enabled = value }
         case .moveUp, .moveDown:
             let target = index + (change == .moveUp ? -1 : 1)

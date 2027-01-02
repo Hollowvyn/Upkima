@@ -25,6 +25,7 @@ extension Engine {
 
     static func scan(_ folder: WatchedFolder, only names: Set<String>? = nil, now: Date = Date(),
                      userProtectedDirectories: [String] = [],
+                     reader: DocumentReader = readLocalText, approvedRoot: FolderStamp? = nil,
                      resolveTrash: (URL) throws -> Destination = TrashLocation.resolve(for:),
                      list: (Directory, Bool) throws -> [String] = { directory, _ in try directory.list() },
                      onProtected: ((String, UUID) -> Void)? = nil,
@@ -34,7 +35,7 @@ extension Engine {
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         if folder.recursionDepth != nil {
             return try nestedScan(folder, only: names, now: now, protected: userProtectedDirectories,
-                                  inspected: inspected, report: report)
+                                  inspected: inspected, report: report, reader: reader)
         }
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
@@ -94,8 +95,20 @@ extension Engine {
             files.append(Candidate(name: name, ext: ext, original: original, first: first))
         }
 
+        var extracted: [String: [String: String]] = [:]
         let (winners, retained, firstTimed) = try match(files, rules: rules, ranked: ranked, only: names,
-                                                       now: now, onProtected: onProtected, onUnavailable: onUnavailable, report: report)
+                                                       now: now, onProtected: onProtected, content: { rule, file in
+            guard let filter = rule.documentMatch, folder.watching, let approved = filter.approval,
+                  filter.fields == nil || filter.allowNames == true,
+                  approved == (approvedRoot ?? folder.selection), DocumentMatch.formats.contains(file.ext),
+                  (1...DocumentMatch.limit).contains(file.original.size),
+                  let text = reader(directory, file.name, file.original) else { return nil }
+            guard text.localizedCaseInsensitiveContains(filter.term) != filter.negative else { return false }
+            if let fields = filter.fields, names?.contains(file.name) ?? true {
+                extracted[file.name] = InvoiceField.extract(fields, from: text)
+            }
+            return true
+        }, onUnavailable: onUnavailable, report: report)
 
         // Reservation order is always alphabetical, independent of ranking.
         var plans: [Plan] = []
@@ -119,7 +132,9 @@ extension Engine {
             }
             let trash = rule.trash == true
             var external = rule.externalDestination
-            let captures = rule.filenamePattern?.captures(in: name) ?? [:]
+            let invoice = extracted[name] ?? [:]
+            var captures = rule.filenamePattern?.captures(in: name) ?? [:]
+            captures.merge(invoice) { first, _ in first }
             var subfolder = rule.destination
             var target = name
             var renderError: String?
@@ -136,6 +151,9 @@ extension Engine {
                 }
             } else {
                 do {
+                    if rule.documentMatch?.fields != nil && invoice.isEmpty {
+                        throw RuleError("Missing, ambiguous or unsafe invoice fields. Check the labelled lines and ISO date.")
+                    }
                     if rule.renameInPlace == true, let kind = rule.captureKind,
                        let date = kind.capturedAt(name, file: original, now: now) {
                         var collision = 1
@@ -146,7 +164,7 @@ extension Engine {
                             guard collision <= 10_000 else { throw RuleError("Too many captures share this timestamp.") }
                         } while true
                     } else {
-                        if rule.filenamePattern != nil && external == nil && rule.renameInPlace != true {
+                        if !captures.isEmpty && external == nil && rule.renameInPlace != true {
                             subfolder = try RenameTemplate.subfolder(rule.destination, fields: captures)
                         }
                         target = try renderedName(for: rule, filename: name, modified: modified, fields: captures)
@@ -204,6 +222,7 @@ extension Engine {
                 plan.conflictPolicy = rule.conflictPolicy ?? .block
             }
             plan.captures = captures
+            plan.invoiceValues = invoice
             plan.datedArchiveBase = datedBase
             plan.renameInPlace = rule.renameInPlace == true
             do {

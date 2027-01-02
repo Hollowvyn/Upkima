@@ -47,11 +47,22 @@ struct SettingsView: View {
     }
 }
 
+struct LoginItemPresentation {
+    let status: SMAppService.Status
+
+    var requested: Bool { status == .enabled || status == .requiresApproval }
+
+    var approvalMessage: String? {
+        guard status == .requiresApproval else { return nil }
+        return "Upkima won’t start at login until you allow it in System Settings."
+    }
+}
+
 private struct GeneralSettings: View {
     let model: AppSession
 
     private var launchAtLogin: Binding<Bool> {
-        Binding(get: { model.login == .enabled || model.login == .requiresApproval },
+        Binding(get: { LoginItemPresentation(status: model.login).requested },
                 set: { model.setLogin($0) })
     }
 
@@ -66,7 +77,8 @@ private struct GeneralSettings: View {
             }
             Toggle("Launch at login", isOn: launchAtLogin)
                 .toggleStyle(.switch).controlSize(.small).disabled(model.testing)
-            if model.login == .requiresApproval {
+            if let explanation = LoginItemPresentation(status: model.login).approvalMessage {
+                Text(explanation).font(.callout).foregroundStyle(.secondary)
                 Button("Review login permission…", action: model.requestLoginSettings)
             }
             Button("Review file access…", action: model.requestFileSettings)

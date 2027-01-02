@@ -130,6 +130,21 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_TEXT_MATCH_ONLY"] == "1" {
+                try await checkTextMatch(in: folder)
+                status = 0
+                return
+            }
+            if ProcessInfo.processInfo.environment["TEST_INVOICE_FIELDS_ONLY"] == "1" {
+                try await checkInvoiceFields(in: folder)
+                status = 0
+                return
+            }
+            if ProcessInfo.processInfo.environment["TEST_WAKE_ACCESS_ONLY"] == "1" {
+                try await checkWakeAccess(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -596,6 +611,8 @@ extension AppDelegate {
         try await checkFolderAlerts(in: folder)
         try await checkNestedFolders(in: folder)
         try await checkActions(in: folder)
+        try await checkTextMatch(in: folder)
+        try await checkInvoiceFields(in: folder)
         try await checkCleanup(in: folder)
         try await checkLifecycle(in: folder)
         try await checkProtectedApplication(in: folder)
@@ -1040,6 +1057,189 @@ extension AppDelegate {
         else { throw TestFailure(message: "Sequence undo failed · \(model.history.prefix(2).compactMap(\.undoError))") }
         try await Task.sleep(for: .seconds(5))
         print("PASS · Preview copy → prefix → verify both files → undo in reverse")
+    }
+
+    private func checkTextMatch(in root: URL) async throws {
+        let inbox = root.appending(component: "Local notes")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        try Data("Invoice 104".utf8).write(to: inbox.appending(component: "April.txt"))
+        try Data("Meeting notes".utf8).write(to: inbox.appending(component: "May.txt"))
+        model.add(inbox)
+        var rule = Rule(name: "File invoices", extensions: ["txt"], destination: "Invoices")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not seed text rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.count == 2 else { throw TestFailure(message: "Expected two metadata matches") }
+        try snapshot("before")
+        try await Task.sleep(for: .seconds(5))
+        rule.documentMatch = DocumentMatch(term: "invoice")
+        rule.documentMatch?.approval = model.folder?.selection
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(6))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing text editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.isEmpty == true else { throw TestFailure(message: "Read while paused") }
+        try snapshot("paused")
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.map(\.displaySource) == ["April.txt"] else { throw TestFailure(message: "Wrong text filter") }
+        try snapshot("filtered")
+        try await Task.sleep(for: .seconds(5))
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: inbox.appending(path: "Invoices/April.txt")) == Data("Invoice 104".utf8),
+              try Data(contentsOf: inbox.appending(component: "May.txt")) == Data("Meeting notes".utf8)
+        else { throw TestFailure(message: "Wrong text action") }
+        try snapshot("result")
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Metadata → pause blocks reads → approved text match → file only April")
+    }
+
+    private func checkInvoiceFields(in root: URL) async throws {
+        let inbox = root.appending(component: "Invoice names")
+        let source = inbox.appending(component: "April.txt")
+        let target = inbox.appending(path: "2026-04-15/INV-104-April.txt")
+        let bytes = Data("Invoice number: INV-104\nInvoice date: 2026-04-15".utf8)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        try bytes.write(to: source)
+        model.add(inbox)
+        var rule = Rule(name: "Name invoices", extensions: ["txt"], destination: "Invoices")
+        rule.documentMatch = DocumentMatch(term: "invoice")
+        rule.documentMatch?.approval = model.folder?.selection
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not seed invoice rule") }
+        try await settle()
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.first?.displayDestination == "Invoices/April.txt"
+        else { throw TestFailure(message: "Expected fixed invoice destination") }
+        try snapshot("before")
+        try await Task.sleep(for: .seconds(5))
+        rule.documentMatch?.fields = [.date, .number]
+        rule.documentMatch?.allowNames = true
+        rule.destination = "{invoice_date}"
+        rule.renamePattern = "{invoice_number}-{name}"
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(6))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing invoice editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard let plan = model.review?.plans.first, plan.blockedReason == nil,
+              plan.displayDestination == "2026-04-15/INV-104-April.txt", plan.captures.count == 2
+        else { throw TestFailure(message: "Missing resolved invoice fields") }
+        try snapshot("resolved")
+        try await Task.sleep(for: .seconds(6))
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: target) == bytes else { throw TestFailure(message: "Missing invoice") }
+        try snapshot("filed")
+        try await Task.sleep(for: .seconds(5))
+        try key("z", 6, .command)
+        try await settle()
+        guard try Data(contentsOf: source) == bytes else { throw TestFailure(message: "Invoice undo failed") }
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Fixed folder → approved date and invoice number → resolved preview → move and undo")
+    }
+
+    private func checkWakeAccess(in root: URL) async throws {
+        let manager = FileManager.default
+        let first = root.appending(component: "Project inbox")
+        let second = root.appending(component: "Other inbox")
+        func start(_ url: URL) async throws -> UUID {
+            try manager.createDirectory(at: url, withIntermediateDirectories: false)
+            model.add(url)
+            let rule = Rule(name: "File reports", extensions: ["pdf"], destination: "Filed")
+            guard model.changeRules({ $0 = [rule] }), let id = model.folder?.id else {
+                throw TestFailure(message: "Could not seed both watches")
+            }
+            try await settle()
+            model.toggleWatch(includingExisting: false)
+            try await settle()
+            return id
+        }
+        func wait(_ message: String, until ready: () -> Bool) async throws {
+            for _ in 0..<150 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw TestFailure(message: message)
+        }
+        let other = try await start(second)
+        let id = try await start(first)
+        let transfer = first.appending(component: "Transfer.pdf")
+        try Data("Ready".utf8).write(to: first.appending(component: "Ready.pdf"))
+        try Data("First".utf8).write(to: transfer)
+        try await wait("Missing pending arrivals") { model.runtime?.pendingTransfers(in: id).count == 2 }
+        try key("r", 15, .command)
+        try await settle()
+        try snapshot("pending")
+        guard model.review?.blockedCount == 2 else { throw TestFailure(message: "Expected both files held") }
+        if ProcessInfo.processInfo.environment["TEST_GUEST_SLEEP"] == "1" {
+            // Only the external guest harness has permission to request system sleep.
+            let marker = URL(filePath: manager.currentDirectoryPath).appending(component: "pending-arrivals")
+            try Data().write(to: marker, options: .withoutOverwriting)
+            try await Task.sleep(for: .seconds(2), clock: .suspending)
+        } else {
+            try await Task.sleep(for: .seconds(2))
+        }
+        model.runtime?.reconcileAfterWake()
+        let writer = try FileHandle(forWritingTo: transfer)
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data(" and last".utf8))
+        try writer.close()
+        try await wait("Did not extend transfer") { model.runtime?.pendingTransfers(in: id)["Transfer.pdf"] == 8 }
+        try key("r", 15, .command)
+        try await settle()
+        try snapshot("extended")
+        try await wait("Missed a pending file") {
+            model.history.filter { $0.folderID == id && $0.canUndo }.count == 2
+        }
+        guard try Data(contentsOf: first.appending(path: "Filed/Transfer.pdf")) == Data("First and last".utf8),
+              try Data(contentsOf: first.appending(path: "Filed/Ready.pdf")) == Data("Ready".utf8)
+        else { throw TestFailure(message: "Incomplete bytes after reconciliation") }
+        model.router.select(id, page: .activity)
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("settled")
+        let mode = try manager.attributesOfItem(atPath: first.path)[.posixPermissions] as? NSNumber ?? 448
+        defer { try? manager.setAttributes([.posixPermissions: mode], ofItemAtPath: first.path) }
+        try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: first.path)
+        model.runtime?.reconcileAfterWake()
+        try await wait("Revoked access did not pause the watch") { model.folder?.watching == false }
+        guard model.runtime?.active.contains(other) == true else { throw TestFailure(message: "Unrelated folder stopped") }
+        try snapshot("denied")
+        try Data("Other".utf8).write(to: second.appending(component: "Other.pdf"))
+        try await wait("Other watch lost its arrival") { model.history.contains { $0.folderID == other && $0.canUndo } }
+        try manager.setAttributes([.posixPermissions: mode], ofItemAtPath: first.path)
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try Data("Back".utf8).write(to: first.appending(component: "Restored.pdf"))
+        try await wait("Restored watch missed a new arrival") { model.history.contains { $0.folderID == id && $0.source == "Restored.pdf" && $0.canUndo } }
+        model.runtime?.reconcileAfterWake()
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("recovered")
+        guard model.history.filter({ $0.folderID == id || $0.folderID == other }).count == 4,
+              try Data(contentsOf: second.appending(path: "Filed/Other.pdf")) == Data("Other".utf8),
+              try Data(contentsOf: first.appending(path: "Filed/Restored.pdf")) == Data("Back".utf8)
+        else { throw TestFailure(message: "Missed or repeated a move") }
+        model.toggleWatch()
+        model.select(other)
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Pending arrival and transfer → reconcile → deny and restore folder access → four moves once")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

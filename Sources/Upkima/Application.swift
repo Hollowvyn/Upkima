@@ -82,6 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func volumeChanged(_ note: Notification) {
+        if note.name == NSWorkspace.didWakeNotification {
+            model.runtime?.reconcileAfterWake()
+            #if DEBUG
+            if model.testing { print("Observed macOS didWake") }
+            #endif
+        }
         if note.name == NSWorkspace.willUnmountNotification,
            let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
             model.volumesChanged(ejecting: url.path)

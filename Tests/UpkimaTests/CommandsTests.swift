@@ -2,11 +2,36 @@ import AppKit
 import FolderFeatures
 import MacFileSystem
 import RuleCore
+import ServiceManagement
 import Testing
 @testable import Upkima
 
 @MainActor
 struct CommandsTests {
+    @Test func pendingLoginExplainsWhyTheRequestedWatchWillNotStart() {
+        let pending = LoginItemPresentation(status: .requiresApproval)
+        #expect(pending.requested)
+        #expect(pending.approvalMessage?.contains("won’t start") == true)
+        for status in [SMAppService.Status.enabled, .notRegistered, .notFound] {
+            let item = LoginItemPresentation(status: status)
+            #expect(item.requested == (status == .enabled))
+            #expect(item.approvalMessage == nil)
+        }
+    }
+
+    @Test func commandSearchStillTogglesWhenGlobalRegistrationFails() throws {
+        let model = AppSession(directory: .temporaryDirectory, testing: true)
+        model.work = nil
+        model.hotkeyWorks = false
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "k",
+            charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        #expect(model.handle(event))
+        #expect(model.showCommands)
+        #expect(model.handle(event))
+        #expect(!model.showCommands)
+    }
+
     @Test func typingResetsSelectionBeforeReturnAndEmptyResultsDoNothing() {
         let model = AppSession(directory: .temporaryDirectory, testing: true)
         model.work = nil

@@ -56,7 +56,7 @@ Uncheck anything you want to leave in place. Click the green **Move** button to 
 
 To sort future downloads automatically, choose **Start Auto-Move → Auto-Move New Files Only**. This leaves existing files alone. You can stop at any time with **Auto · New Files → Pause Automatic Moves**.
 
-Upkima works offline without an account. It checks file names, sizes and dates without reading the contents of your documents. [More about privacy and permissions](#permissions-and-local-storage)
+Upkima works offline without an account. By default it checks file names, sizes and dates. Reading local text requires separate approval for each rule. [More about privacy and permissions](#permissions-and-local-storage)
 
 ## Choose a folder
 
@@ -93,6 +93,8 @@ A rule name is just a label. If a rule is named “File images” but its extens
 | ⌘Z | Undo the latest reversible move or batch in the selected folder. In an active text field it edits text |
 | ⌘F / ⌥⌘F / ⇧⌘F | Search Activity / open date, rule, outcome and trigger filters / clear filters |
 | ⌘, / ⌘W / ⌘Q | Settings / close window / quit |
+
+If the global shortcut is taken, press **⌘K** in Upkima or choose **Search Commands** from its menu bar icon. See the [login and shortcut verification matrix](docs/login-and-shortcuts.md) for tested systems and approval behavior.
 
 ## Make one folder self-cleaning
 
@@ -166,6 +168,8 @@ Use **Review Watches** in the menu bar to see the latest check and pending count
 
 When you edit a rule, automatic moves for that folder wait at the next file boundary. Other folders keep working. Save checks waiting files against the saved rules. Cancel releases the hold under the previous rules, including any previously approved Trash rules.
 
+**Sleep and access changes** · The quiet period for an arriving file counts awake time. When macOS reports a wake, Upkima rechecks active folders without resetting your new-files baseline. If a folder loses access, verify its permissions and restart its watch. Other folders continue independently. See the [lifecycle checks](docs/folder-lifecycle.md) for the recovery steps and tested environments.
+
 **New files only** takes a baseline on first activation or after an intentional pause. Files already present stay in place. A clean quit while watching saves a one-use checkpoint of up to 10,000 file identities per folder. On next launch, new or replaced files can catch up. An in-place edit of a preexisting file does not count as an arrival. After a crash, Upkima can resume saved automatic jobs when the original file and folder still match. Use Preview for other files added while closed or after checkpoint overflow. A manual batch stops at the interrupted file. Check Activity and start a new Preview or Undo for the rest. **Existing & new** also evaluates the initial contents. The mode is saved per folder. Upgrading does not enable backlog processing on an existing watch.
 
 **Waiting for Drive** means an approved external folder is offline. Reconnect the same drive at the same path. Upkima checks its volume ID and the original folder before resuming pending work. Other folders keep running. Choose **Pause Automatic Moves** to cancel automatic resumption. A different drive or replacement folder requires review and reselection with **⌘O**. Select older watches again to save the volume ID. Volumes without a stable ID require manual recovery.
@@ -201,7 +205,13 @@ Choose **Settings → Protected folders → Protect Folder…** to protect anoth
 | Login Items | Optional. Turn on **Launch at login** in Settings to register the bundled app with macOS. If approval is required, the app explains the reason before opening Login Items. |
 | Keyboard | A single Carbon hotkey registration handles the global shortcut. Local keyboard handling is scoped to the app window. No global keyboard monitor, Accessibility, Input Monitoring or screen recording access is needed. If registration fails, use the menu bar or ⌘K. |
 
-The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules never read file bodies. FSEvents triggers a rescan of immediate entries. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
+The app is an unsandboxed local build. It limits file actions in code to selected directories. Folder rules use metadata by default. **Match local text** enables a separate condition. Choose **Allow text access** for that rule and folder, then save and start the watch. Only eligible local UTF-8 TXT, MD, CSV and TSV files up to 256 KiB are read in full, after the cheaper filters pass. A running watch and its full Preview can read those files. Editor samples and paused watches never read text. To revoke access, clear the approval and disable the rule, or remove the condition.
+
+Missing approval, unsupported or unreadable text and cloud placeholders cannot satisfy even a negative match. Unavailable text stops later rules for that file. No PDF, OCR, indexing or network lookup is used. Upkima saves the search phrase with the rule. It never stores the file body or adds excerpts to diagnostics. Format 15 exports and copied rules omit the approval. Review and approve each imported text condition locally before enabling it.
+
+**Invoice fields** can disclose document details in Finder, Activity and any service that syncs your folders. Approve only the fields you want to appear. The rule reads one labelled line for each chosen field. For example, a document with `Invoice date: 2026-04-15` and `Invoice number: INV-104` can use subfolder `{invoice_date}` and template `{invoice_number}-{name}` to file `April.txt` as `2026-04-15/INV-104-April.txt`. Imported rules require fresh local approval for both reading and naming. Only calendar-valid YYYY-MM-DD dates and identifiers of 1–64 ASCII letters, digits, underscores or hyphens with at least one digit and an alphanumeric first character are supported. Repeated or missing labels block the file. Check full Preview before applying. Exports with invoice fields require format 16.
+
+FSEvents triggers a rescan within the configured depth. The app uses temporary name and metadata sets in memory. A clean quit stores encrypted identity digests for catch-up, without a plaintext directory listing. No analytics, telemetry, accounts, cloud sync, plug-ins, marketplaces, embedded scripts or hosted control service are included. A folder or export you place in an externally synced location remains subject to your existing sync software.
 
 - **Database** — Back up all of `~/Library/Application Support/Folder Rules/` while the app is closed. Version 2.0 and later use `FolderRules.sqlite` as a version marker and keeps the active local SwiftData store under `FolderRules.sqlite.stores/`. The first launch imports the older database, verifies the result, and retains an encrypted safety copy until a later verified launch or Clear Activity. Earlier releases cannot open the converted store. AES-GCM protects settings, pending work, checkpoints, exclusions, app inventory and Activity. Record types, order and sizes are visible. History includes paths, rule, file metadata, trigger, batch, times and outcomes. Removing a folder clears its watcher state. Its history remains until rotation or **Clear Activity**. Separate exclusions retain restored identities and up to 500 failures to prevent repeated moves. Stale exclusions are pruned when watching starts.
 - **Key** — generic password **Folder Rules database key**, service **local.FolderRules.storage**, account **database-key-v1**. The app uses the local login Keychain without enabling synchronization. The key is never written to the repository, configuration exports or diagnostics.

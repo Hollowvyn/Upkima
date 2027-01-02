@@ -7,7 +7,7 @@ public enum RenameTemplate {
 
     package static func subfolder(_ template: String, fields: [String: String]) throws -> String {
         let name = try expand(template, fields: fields) { _ in
-            throw RuleError("Use only the named fields from the filename pattern in a subfolder.")
+            throw RuleError("Use only approved fields in a subfolder.")
         }.precomposedStringWithCanonicalMapping
         guard Engine.safeName(name) else { throw RuleError("The resulting subfolder must be one safe, visible name of at most 255 bytes.") }
         return name
@@ -77,7 +77,7 @@ public enum RenameTemplate {
                 guard let field = RenameField(rawValue: spelling) else {
                     let key = String(spelling.dropFirst().dropLast())
                     guard let field = fields[key] else {
-                        throw RuleError("Define \(spelling) in the filename pattern or choose a token from Insert token.")
+                        throw RuleError("Define \(spelling) as a filename or approved invoice field, or choose a token from Insert token.")
                     }
                     output += field
                     continue

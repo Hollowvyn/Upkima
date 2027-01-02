@@ -85,11 +85,11 @@ extension WatchedFolder {
 extension Engine {
     static func nestedScan(_ folder: WatchedFolder, only names: Set<String>?, now: Date,
                            protected: [String], inspected: ((String, Snapshot) -> Void)?,
-                           report: ((UnmatchedFile) -> Void)?) throws -> [Plan] {
+                           report: ((UnmatchedFile) -> Void)?, reader: DocumentReader) throws -> [Plan] {
         var direct = folder
         direct.recursionDepth = nil
         var result = try scan(direct, only: names?.filter { !$0.contains("/") }, now: now,
-                              userProtectedDirectories: protected, inspected: inspected, report: report)
+                              userProtectedDirectories: protected, reader: reader, inspected: inspected, report: report)
         var destinations = Set(result.filter { $0.blockedReason == nil }.map { $0.destination.path.lowercased() })
         try folder.walkChildren(protected: protected) { scope, node in
             let selected = names?.filter { $0.hasPrefix(node.prefix) }.map { String($0.dropFirst(node.prefix.count)) }
@@ -102,6 +102,7 @@ extension Engine {
                 }
             }
             let plans = try scan(scope, only: selected.map(Set.init), now: now, userProtectedDirectories: protected,
+                                 reader: reader, approvedRoot: folder.selection,
                                  inspected: { inspected?(node.prefix + $0, $1) }, report: record)
             for var plan in plans {
                 plan.nested = node

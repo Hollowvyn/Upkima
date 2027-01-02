@@ -148,7 +148,7 @@ private struct WelcomePane: View {
                     .buttonStyle(ActionStyle())
             }
             Spacer(minLength: 0)
-            Label("Only file names and metadata are checked.", systemImage: "lock")
+            Label("Rules check metadata by default. Reading text requires approval.", systemImage: "lock")
                 .font(.callout).foregroundStyle(.secondary).padding(.bottom, 26)
         }
     }

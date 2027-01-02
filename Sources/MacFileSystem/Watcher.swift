@@ -6,14 +6,15 @@ private enum InitialInventory {
     case files(WatchRoot.Inventory)
 }
 
+/// Machine sleep never counts as evidence a writer has finished.
 /// Quiet time measures observed writes, independent of the user's wall clock.
 /// One change restarts the wait. Repeated chunks need a longer quiet interval.
 struct TransferWait {
     let seconds: Int
-    let deadline: ContinuousClock.Instant
+    let deadline: SuspendingClock.Instant
     private let changed: Bool
 
-    init(at tick: ContinuousClock.Instant, empty: Bool, previous: TransferWait?) {
+    init(at tick: SuspendingClock.Instant, empty: Bool, previous: TransferWait?) {
         changed = previous != nil
         seconds = previous?.changed == true ? 30 : (empty || changed ? 8 : 5)
         deadline = tick + .seconds(seconds)
@@ -29,7 +30,7 @@ private final class Subscription {
     let source: FileWatcher
     let includeExisting: Bool
     var consumer: Task<Void, Never>?
-    private(set) var nextCheck: ContinuousClock.Instant?
+    private(set) var nextCheck: SuspendingClock.Instant?
     private var pending: [String: TransferWait] = [:]
     private var markers: Set<String> = []
     private(set) var health = WatchHealth()
@@ -207,7 +208,14 @@ private final class Subscription {
         return replay || evaluation.needsStableFiles ? .full : request
     }
 
-    func wake(at tick: ContinuousClock.Instant, reconcile: Bool) {
+    func reconcileAfterWake() {
+        // Discard a read begun before sleep. Keep pending observations,
+        // deadlines and exclusions until the new full inventory arrives.
+        revision &+= 1
+        wake(at: .now, reconcile: true)
+    }
+
+    func wake(at tick: SuspendingClock.Instant, reconcile: Bool) {
         if reconcile {
             nextCheck = nil
             source.signals.send(.full)
@@ -237,7 +245,7 @@ private final class Subscription {
             markers.formUnion(inventory.markers)
         }
         let files = inventory.ready
-        let tick = ContinuousClock.now
+        let tick = SuspendingClock.now
         var fresh = Set<String>()
         var stable: [String: Snapshot] = [:]
         var peerSettled = false
@@ -348,8 +356,8 @@ public final class ArrivalWatcher {
     private var active: [UUID: Subscription] = [:]
     private var starting: [UUID: UUID] = [:]
     private let reader = InventoryReader()
-    private var recovery: ContinuousClock.Instant?
-    private var scheduled: ContinuousClock.Instant?
+    private var recovery: SuspendingClock.Instant?
+    private var scheduled: SuspendingClock.Instant?
     private var alarm: Task<Void, Never>?
     private let clock: @MainActor @Sendable () -> Date
     private let reconciliationInterval: Duration
@@ -429,6 +437,12 @@ public final class ArrivalWatcher {
 
     deinit { alarm?.cancel() }
 
+    package func reconcileAfterWake() {
+        for watch in active.values { watch.reconcileAfterWake() }
+        recovery = nil
+        reschedule()
+    }
+
     // One cancellable sleep covers every subscription, including the
     // one-minute safety check. No timer survives the last stop.
     private func reschedule() {
@@ -446,10 +460,10 @@ public final class ArrivalWatcher {
         scheduled = deadline
         alarm?.cancel()
         alarm = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, tolerance: .milliseconds(25), clock: .continuous) }
+            do { try await Task.sleep(until: deadline, tolerance: .milliseconds(25), clock: .suspending) }
             catch { return }
             guard let self, !Task.isCancelled else { return }
-            let now = ContinuousClock.now
+            let now = SuspendingClock.now
             self.scheduled = nil
             let reconcile = now >= periodic
             if reconcile { self.recovery = now + self.reconciliationInterval }

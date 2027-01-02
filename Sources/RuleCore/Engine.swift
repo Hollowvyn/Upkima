@@ -15,6 +15,7 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public package(set) var blockedReason: String?
     package var outputs: [ActionOutput] = []
     package var copyFile = false
+    package var invoiceValues: [String: String] = [:]
     package var temporaryBlock = false
     package var nested: NestedParent?
     package var sourcePrefix: String { nested.map { $0.relative + "/" } ?? "" }
@@ -125,6 +126,7 @@ public enum Engine {
             var ids = Set<UUID>()
             try RuleCondition.validate(rows, for: rule, depth: 0, ids: &ids)
         }
+        try rule.documentMatch?.validate(for: rule)
         try rule.conditions?.validate(text: rule.contains)
         if rule.conditions?.ageBasis == .archiveTransfer {
             throw RuleError("Set archive retention on the watched source to use successful transfer age.")
@@ -157,13 +159,13 @@ public enum Engine {
             throw RuleError("Add an extension, filename filter, kind, size or modification date.")
         }
         try validateNames(rule.extensions, text: rule.contains)
-        if let pattern = rule.filenamePattern {
-            try pattern.validate()
+        if !rule.templateFields.isEmpty || rule.filenamePattern != nil {
+            try rule.filenamePattern?.validate()
             if rule.datedArchive == true && rule.destination.contains("{") {
                 throw RuleError("Use a fixed base subfolder for dated archives.")
             }
             if rule.externalDestination == nil && !rule.destination.isEmpty {
-                _ = try RenameTemplate.subfolder(rule.destination, fields: pattern.placeholders)
+                _ = try RenameTemplate.subfolder(rule.destination, fields: rule.fieldExamples)
             }
         }
         if let actions = rule.orderedActions { return try rule.validateActions(actions) }
@@ -207,7 +209,7 @@ public enum Engine {
         }
         if let pattern = rule.renamePattern {
             guard rule.prefix.isEmpty else { throw RuleError("Choose a prefix or a template.") }
-            try RenameTemplate.validate(pattern, fields: rule.filenamePattern?.placeholders ?? [:])
+            try RenameTemplate.validate(pattern, fields: rule.fieldExamples)
         }
         guard rule.prefix.isEmpty || safeName(rule.prefix + "x") else {
             throw RuleError("Use a shorter prefix without a leading dot, leading space, slash or colon.")
@@ -216,7 +218,7 @@ public enum Engine {
 
     package struct Candidate {
         package let name: String
-        let ext: String
+        package let ext: String
         package let original: Snapshot
         let first: Int
         package var modified: Date { original.modificationDate }
@@ -237,6 +239,7 @@ public enum Engine {
 
     package static func match(_ candidates: [Candidate], rules: [Rule], ranked: Bool, only names: Set<String>?,
                               now: Date, onProtected: ((String, UUID) -> Void)?,
+                              content: (Rule, Candidate) -> Bool? = { _, _ in nil },
                               onUnavailable: ((UUID) -> Void)? = nil, report: ((UnmatchedFile) -> Void)?) throws
     -> (winners: [(file: Candidate, rule: Int)], retained: [Int: [String: Snapshot]], firstTimed: Int?) {
         let firstTimed = rules.firstIndex(where: \.isTimed)
@@ -298,6 +301,17 @@ public enum Engine {
                         if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs unavailable file information. Review this file manually.", stoppedBy: rule.id)) }
                         continue nextFile
                     }
+                }
+                if rule.documentMatch != nil {
+                    try Task.checkCancellation()
+                    guard let matched = content(rule, file) else {
+                        if requested {
+                            onUnavailable?(rule.id)
+                            report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs local text access and an active watch. Unsupported, busy or unreadable files stay in place.", stoppedBy: rule.id))
+                        }
+                        continue nextFile
+                    }
+                    if !matched { continue }
                 }
                 if requested {
                     if rule.ignore == true {

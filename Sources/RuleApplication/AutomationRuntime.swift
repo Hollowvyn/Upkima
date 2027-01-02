@@ -17,10 +17,12 @@ package protocol FolderObserving: AnyObject {
     func didRestore(folderID: UUID, names: Set<String>)
     func didMove(folderID: UUID, names: Set<String>)
     func didFail(folderID: UUID, names: Set<String>)
+    func reconcileAfterWake()
     func stop(_ id: UUID)
 }
 
 extension FolderObserving {
+    package func reconcileAfterWake() {}
     package func health(_ id: UUID) -> WatchHealth? { nil }
 }
 
@@ -265,6 +267,11 @@ package final class AutomationRuntime {
 
     package func pendingTransfers(in id: UUID) -> [String: Int] {
         watcher.pendingTransfers(in: id)
+    }
+
+    package func reconcileAfterWake() {
+        guard !stopped, !active.isEmpty else { return }
+        watcher.reconcileAfterWake()
     }
 
     package func reviewArchivesAfterWake() {
