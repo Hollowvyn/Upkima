@@ -137,17 +137,7 @@ package struct PolicyDocument: Sendable {
             data["conditions"] = try decodeOptions(filters)
         }
         if let rows = map["additionalConditions"] as? [[String: Any]] {
-            data["additionalConditions"] = try rows.map { row in
-                try keys(row, allowed: ["id", "field", "text", "options"], label: "condition row")
-                var result = row
-                result["text"] = row["text"] ?? ""
-                if let options = row["options"] as? [String: Any] {
-                    result["options"] = try decodeOptions(options)
-                } else if row["options"] == nil {
-                    result["options"] = try object(Conditions())
-                }
-                return result
-            }
+            data["additionalConditions"] = try decodeRows(rows, depth: 0)
         }
         if let raw = map["externalDestination"] as? [String: Any] {
             try keys(raw, allowed: ["path"], label: "externalDestination")
@@ -155,6 +145,24 @@ package struct PolicyDocument: Sendable {
             data["externalDestination"] = try object(Destination(path: path, stamp: placeholder))
         }
         return data
+    }
+
+    private static func decodeRows(_ rows: [[String: Any]], depth: Int) throws -> [[String: Any]] {
+        guard depth <= RuleCondition.maximumDepth else { throw PolicyError("Condition groups exceed four levels.") }
+        return try rows.map { row in
+            try keys(row, allowed: ["id", "field", "text", "options", "negated", "match", "children"], label: "condition row")
+            var result = row
+            result["text"] = row["text"] ?? ""
+            if let options = row["options"] as? [String: Any] {
+                result["options"] = try decodeOptions(options)
+            } else if row["options"] == nil {
+                result["options"] = try object(Conditions())
+            }
+            if let children = row["children"] as? [[String: Any]] {
+                result["children"] = try decodeRows(children, depth: depth + 1)
+            }
+            return result
+        }
     }
 
     private static func decodeOptions(_ filters: [String: Any]) throws -> [String: Any] {

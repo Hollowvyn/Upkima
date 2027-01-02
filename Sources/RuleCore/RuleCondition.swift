@@ -2,14 +2,27 @@ import Foundation
 
 /// Each row owns one comparison. Keep the legacy parser and its exact unit, case and calendar rules.
 public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
+    public enum Match: String, CaseIterable, Codable, Sendable {
+        case all = "All", any = "Any", none = "None"
+    }
+
     public enum Field: String, CaseIterable, Codable, Sendable {
-        case filename = "Filename", extensions = "Extensions", kind = "Kind", size = "Size", age = "Age"
+        case filename = "Filename", extensions = "Extensions", kind = "Kind", size = "Size", age = "Age", group = "Group"
     }
 
     public let id: UUID
     public let field: Field
     public var text: String
     public var options: Conditions
+    public var negated: Bool?
+    public var match: Match?
+    public var children: [RuleCondition]?
+
+    public static let maximumDepth = 4
+    public static let maximumCount = 32
+
+    public var isTimed: Bool { field == .age || children?.contains(where: \.isTimed) == true }
+    var usesArrival: Bool { options.ageBasis == .arrival || children?.contains(where: \.usesArrival) == true }
 
     public init(_ field: Field, text: String = "") {
         self.field = field
@@ -17,6 +30,9 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
         id = UUID()
         options = Conditions()
         switch field {
+        case .group:
+            match = .all
+            children = []
         case .size: options.sizeOperator = .greater
         case .age: options.age = .older
         case .kind: options.kind = .pdf
@@ -29,7 +45,14 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var summary: String {
+        (negated == true ? "Not " : "") + description
+    }
+
+    private var description: String {
         switch field {
+        case .group:
+            let parts = (children ?? []).map(\.summary).joined(separator: ", ")
+            return "\((match ?? .all).rawValue) of (\(parts))"
         case .filename:
             return ["Name \(options.nameOperator.rawValue) “\(text)”", options.summary]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -38,9 +61,28 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
-    func validate(for rule: Rule) throws {
+    static func validate(_ rows: [RuleCondition], for rule: Rule, depth: Int, ids: inout Set<UUID>) throws {
+        guard !rows.isEmpty else { throw RuleError("Add a condition to each group or remove the empty group.") }
+        guard depth <= maximumDepth else { throw RuleError("Nest groups at most four levels deep.") }
+        for row in rows {
+            guard ids.count < maximumCount, ids.insert(row.id).inserted else {
+                throw RuleError("Use at most 32 distinct rows, including groups.")
+            }
+            if row.field == .group {
+                guard let children = row.children, row.match != nil, row.negated == nil,
+                      row.text.isEmpty, row.options == Conditions() else { throw RuleError("Invalid condition group.") }
+                try validate(children, for: rule, depth: depth + 1, ids: &ids)
+            } else {
+                guard row.match == nil, row.children == nil else { throw RuleError("Only groups can have children.") }
+                try row.validateLeaf(for: rule)
+            }
+        }
+    }
+
+    private func validateLeaf(for rule: Rule) throws {
         var expected = Conditions()
         switch field {
+        case .group: throw RuleError("Expected an individual comparison.")
         case .filename:
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw RuleError("Enter a filename comparison.")
@@ -79,7 +121,7 @@ public struct RuleCondition: Identifiable, Codable, Equatable, Sendable {
 
 extension Rule {
     public var isTimed: Bool {
-        (conditions?.age ?? .any) != .any || additionalConditions?.contains { $0.field == .age } == true
+        (conditions?.age ?? .any) != .any || additionalConditions?.contains(where: \.isTimed) == true
     }
 }
 
@@ -88,19 +130,34 @@ struct ConditionCheck {
     let row: RuleCondition
     let boundary: Date?
     let extensions: Set<String>
+    let children: [ConditionCheck]
 
     init(_ row: RuleCondition, now: Date) {
         self.row = row
+        children = row.children?.map { ConditionCheck($0, now: now) } ?? []
         boundary = row.options.ageBoundary(at: now)
         extensions = row.field == .extensions ? Set(row.extensions) : []
     }
 
-    func matches(_ rule: Rule, name: String, ext: String, file: Snapshot, now: Date) -> Bool? {
+    func matches(_ rule: Rule, name: String, ext: String, file: Snapshot, now: Date, skippingAge: Bool = false) -> Bool? {
+        if let match = row.match {
+            return children.result(for: rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge, match: match)
+        }
+        if skippingAge && row.field == .age { return nil }
+        guard let result = evaluate(rule, name: name, ext: ext, file: file, now: now) else { return nil }
+        return row.negated == true ? !result : result
+    }
+
+    private func evaluate(_ rule: Rule, name: String, ext: String, file: Snapshot, now: Date) -> Bool? {
         let options = row.options
         switch row.field {
+        case .group: return nil
+        case .kind:
+            guard let kind = Conditions.Kind.detect(name) else { return nil }
+            return kind == options.kind
         case .filename: return options.matchesName(name, text: row.text)
         case .extensions: return extensions.contains(ext)
-        case .kind, .size:
+        case .size:
             return options.matchesFile(name: name, size: file.size, date: nil, now: now, boundary: nil)
         case .age:
             guard let date = rule.clock(options.ageBasis ?? .modified, for: name, file: file, now: now),
@@ -111,16 +168,23 @@ struct ConditionCheck {
 }
 
 extension Array where Element == ConditionCheck {
-    /// A definite mismatch wins over unknown evidence in an all-of list.
-    func result(for rule: Rule, name: String, ext: String, file: Snapshot, now: Date, skippingAge: Bool = false) -> Bool? {
-        var result: Bool? = true
-        for check in self where !skippingAge || check.row.field != .age {
-            switch check.matches(rule, name: name, ext: ext, file: file, now: now) {
-            case .some(true): continue
-            case .some(false): return false
-            case nil: result = nil
+    /// Unknown survives negation. Only a decisive comparison can short-circuit a group.
+    func result(for rule: Rule, name: String, ext: String, file: Snapshot, now: Date,
+                skippingAge: Bool = false, match: RuleCondition.Match = .all) -> Bool? {
+        guard !isEmpty else { return nil }
+        var unknown = false
+        for check in self {
+            guard let passed = check.matches(rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge) else {
+                unknown = true
+                continue
+            }
+            switch match {
+            case .all where !passed: return false
+            case .any where passed: return true
+            case .none where passed: return false
+            default: continue
             }
         }
-        return result
+        return unknown ? nil : match != .any
     }
 }

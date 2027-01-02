@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_GROUP_LOGIC_ONLY"] == "1" {
+                try await checkConditionGroups(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_CONDITIONS_ONLY"] == "1" {
                 try await checkConditionRows(in: folder)
                 status = 0
@@ -312,6 +317,7 @@ extension AppDelegate {
             try await checkRuleCopy(in: folder)
             try await checkFolderGroups()
             try await checkConditionRows(in: folder)
+            try await checkConditionGroups(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -466,6 +472,38 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkConditionGroups(in root: URL) async throws {
+        let folder = root.appending(component: "Finance")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in ["Invoice.pdf", "Receipt.pdf", "Notes.pdf", "Invoice.txt"] {
+            try Data([1]).write(to: folder.appending(component: name))
+        }
+        model.add(folder)
+        var rule = Rule(name: "Invoices or receipts", extensions: ["pdf"], destination: "Filed")
+        rule.additionalConditions = [RuleCondition(.filename, text: "Invoice"), RuleCondition(.filename, text: "Receipt")]
+        try await settle()
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .milliseconds(2500))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Group editor did not open") }
+        try key("g", 5, [.shift, .command], target: editor)
+        try await Task.sleep(for: .milliseconds(2400))
+        try snapshot("condition-groups", target: editor)
+        try key("\r", 36, target: editor)
+        try await settle()
+        guard let group = model.folder?.rules.first?.additionalConditions?.first,
+              group.match == .any, group.children == rule.additionalConditions else {
+            throw TestFailure(message: "Group as Any did not preserve the two comparisons")
+        }
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedCount == 2,
+              model.review?.unmatched.map(\.name) == ["Invoice.txt", "Notes.pdf"] else {
+            throw TestFailure(message: "Group did not preserve extension and any-of semantics")
+        }
+        try await Task.sleep(for: .milliseconds(1800))
+        print("PASS · Group as Any → save → both PDFs matched while other files stayed out")
     }
 
     private func checkConditionRows(in root: URL) async throws {

@@ -79,7 +79,7 @@ struct RuleFields: View {
         if draft.limit && draft.effect != .rename {
             return "The newest files by modification date stay put. Age applies to the rest."
         }
-        if draft.rows.contains(where: { $0.field == .age }) {
+        if draft.rows.contains(where: \.isTimed) {
             return "Each age uses its selected date. Watches check dates every minute. Files with missing date evidence stay in place for review."
         }
         switch draft.conditions.ageBasis ?? .modified {
