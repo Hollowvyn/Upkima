@@ -39,7 +39,9 @@ struct ConflictPolicyTests {
             var config = Configuration()
             config.folders = [folder]
             let decoded = try Backup.decode(Backup(config).encoded())
-            #expect(decoded.version == 11 && decoded.configuration == config)
+            var portable = config
+            portable.folders[0].selection = nil
+            #expect(decoded.version == 11 && decoded.configuration == portable)
             #expect(try PolicyDocument.decode(PolicyDocument(config).encode()).configuration.folders[0].rules == folder.rules)
         }
     }

@@ -115,6 +115,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_RESTORE_CONFIG_ONLY"] == "1" {
+                try await checkConfigurationRestore(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -888,6 +893,54 @@ extension AppDelegate {
         await model.folderAlerts.setEnabled(false)
         model.toggleWatch()
         print("PASS · Opt in with simulated permission → two real moves → one private alert → Activity")
+    }
+
+    private func checkConfigurationRestore(in root: URL) async throws {
+        let files = FileManager.default
+        let local = root.appending(component: "Unsorted")
+        let incoming = root.appending(component: "Receipts")
+        let second = root.appending(component: "Contracts")
+        for path in [local, incoming, second] {
+            try files.createDirectory(at: path, withIntermediateDirectories: false)
+        }
+        model.add(local)
+        try await settle()
+        let original = model.config
+        var portable = Configuration()
+        for url in [incoming, second] {
+            var folder = try WatchedFolder.selected(path: url.path)
+            folder.watching = true
+            folder.rules = [Rule(name: "File signed PDFs", extensions: ["pdf"], destination: "Filed")]
+            portable.folders.append(folder)
+        }
+        try portable.setGroup(FolderGroup(name: "Business", members: Set(portable.folders.map(\.id))))
+        let data = try Backup(portable, wholeConfiguration: true).encoded()
+        try await Task.sleep(for: .seconds(3))
+        model.showSettings()
+        try await Task.sleep(for: .seconds(2))
+        let draft = try ConfigurationReview(data: data, current: original, protectedPath: model.directory.path)
+        model.restoreReview = draft
+        try await Task.sleep(for: .seconds(4))
+        guard let sheet = window?.attachedSheet else { throw TestFailure(message: "Missing restore sheet") }
+        try snapshot("restore-review", target: sheet)
+        for path in draft.paths {
+            try draft.approve(path, selected: URL(filePath: path))
+            try await Task.sleep(for: .seconds(2))
+        }
+        try snapshot("restore-approved", target: sheet)
+        try model.applyConfiguration(draft)
+        try await Task.sleep(for: .seconds(5))
+        guard model.config.folders.count == 2, model.config.sidebarGroups.first?.name == "Business",
+              model.active.isEmpty, try model.repository?.load() == model.config else {
+            throw TestFailure(message: "Configuration did not restore paused")
+        }
+        try snapshot("restore-paused")
+        model.showSettings()
+        try await Task.sleep(for: .seconds(3))
+        try model.undoConfiguration()
+        try await Task.sleep(for: .seconds(4))
+        guard model.config == original else { throw TestFailure(message: "Restore undo failed") }
+        print("PASS · Review removed folder → approve two local folders → paused group → undo restore")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

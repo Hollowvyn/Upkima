@@ -69,7 +69,9 @@ struct FilenamePatternTests {
         var config = Configuration()
         config.folders = [folder]
         let backup = try Backup.decode(Backup(config).encoded())
-        #expect(backup.version == 8 && backup.configuration == config)
+        var portable = config
+        portable.folders[0].selection = nil
+        #expect(backup.version == 8 && backup.configuration == portable)
         #expect(try PolicyDocument.decode(PolicyDocument(config).encode()).configuration.folders[0].rules == folder.rules)
         #expect(throws: RuleError.self) { try config.validateRoutes(protectedPath: root.appending(component: "Atlas").path) }
         let receipt = try Engine.perform(Engine.prepare(plan, in: folder))

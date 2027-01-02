@@ -17,6 +17,12 @@ struct SettingsView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    Button("Restore Configuration…", action: model.chooseConfiguration)
+                    if let undo = model.restoreUndo, undo.after == model.config {
+                        Button("Undo Configuration Restore") {
+                            do { try model.undoConfiguration() } catch { model.fail(error) }
+                        }
+                    }
                     GeneralSettings(model: model)
                     Divider()
                     FolderAlertSettings(model: model)
@@ -35,6 +41,9 @@ struct SettingsView: View {
                 }.padding(.vertical, 6).padding(.bottom, 20)
             }
         }.padding(.horizontal, 28).padding(.top, 42)
+        .sheet(item: Binding(get: { model.restoreReview }, set: { model.restoreReview = $0 })) { draft in
+            ConfigurationRestoreView(model: model, draft: draft)
+        }
     }
 }
 

@@ -47,7 +47,9 @@ struct OrdinaryRenameTests {
         var config = Configuration()
         config.folders = [folder]
         let backup = try Backup.decode(Backup(config).encoded())
-        #expect(backup.version == 9 && backup.configuration == config)
+        var portable = config
+        portable.folders[0].selection = nil
+        #expect(backup.version == 9 && backup.configuration == portable)
     }
 
     @Test func occupiedCaseOnlyUnchangedAndOverlongAreBlockedWithoutWriting() throws {
