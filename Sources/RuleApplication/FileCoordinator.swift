@@ -130,6 +130,12 @@ package struct FileCoordinator: Sendable {
             } else if !reversing || entry.undoneAt != nil {
                 state.exclusions.removeAll { $0.folderID == id && $0.filename == entry.source }
                 if let exclusion { state.exclusions.append(exclusion) }
+                if !reversing, entry.error == nil, let receipt = entry.receipt, receipt.copied == true {
+                    // The original remains eligible by name. Suppress only this identity across restarts.
+                    var kept = WatchExclusion(folderID: id, filename: entry.source, restored: false, fingerprint: receipt.original)
+                    kept.renamed = true
+                    state.exclusions.append(kept)
+                }
                 // Journal the output identity with completion, including after a crash.
                 // A new file at the same path must still be eligible.
                 if entry.ordinaryRename == true, let receipt = entry.receipt, receipt.isInPlace == true {
@@ -162,6 +168,15 @@ package struct FileCoordinator: Sendable {
                     throw StorageError("The original activity is no longer available.")
                 }
                 state.history[index] = entry
+                // A verified reversal may advance ctime. Update only its immediate
+                // predecessor, never an unrelated move with the same name.
+                if let sequence = entry.sequenceID, entry.undoneAt != nil, let restored = exclusion?.fingerprint,
+                   let previous = state.history.indices.first(where: { $0 > index && state.history[$0].sequenceID == sequence }),
+                   let receipt = state.history[previous].receipt,
+                   state.history[previous].destination == entry.source,
+                   receipt.result?.matchesAcrossRename(restored) == true {
+                    state.history[previous].receipt = receipt.completed(restored)
+                }
                 if entry.undoneAt != nil, entry.archiveRuleID != nil { work.archives?[entry.id] = nil }
             } else if !retryAutomatic {
                 state.history.insert(entry, at: 0)
@@ -240,9 +255,26 @@ package struct FileCoordinator: Sendable {
     // destination directory. Other operations cannot replace it at an await.
     package func move(_ plan: Plan, in folder: WatchedFolder, batchID: UUID,
                       automatic: Bool, candidate: UUID? = nil) async throws -> Activity {
+        let sequence = plan.outputs.isEmpty ? nil : UUID()
+        var step = plan
+        var result = try await moveOne(plan, in: folder, batchID: batchID, automatic: automatic,
+                                       candidate: candidate, sequence: sequence)
+        for output in plan.outputs.dropFirst() {
+            guard result.error == nil, let receipt = result.receipt, receipt.result != nil else { break }
+            step = try step.following(receipt, to: output)
+            // Only the first effect can consume or retry the original queued arrival.
+            result = try await moveOne(step, in: folder, batchID: batchID, automatic: automatic,
+                                       candidate: nil, sequence: sequence)
+        }
+        return result
+    }
+
+    private func moveOne(_ plan: Plan, in folder: WatchedFolder, batchID: UUID, automatic: Bool,
+                         candidate: UUID?, sequence: UUID?) async throws -> Activity {
         guard plan.folderID == folder.id else { throw StorageError("Select the matching folder.") }
         var entry = Activity(folderID: folder.id, ruleName: plan.ruleName, source: plan.displaySource,
-                             destination: plan.displayDestination)
+                             destination: plan.stepDestination)
+        entry.sequenceID = sequence
         entry.batchID = batchID
         entry.automatic = automatic
         entry.trashed = plan.trash ? true : nil
@@ -290,6 +322,11 @@ package struct FileCoordinator: Sendable {
             entry.error = error.localizedDescription
             entry.receipt = nil
         }
+        if sequence != nil, entry.error == nil, entry.receipt?.result == nil {
+            entry.error = "Action stopped. The output could not be verified. Check both locations."
+            try finish(entry, folder: folder, reversing: false, pause: true)
+            return entry
+        }
         try finish(entry, folder: folder, reversing: false, archiveCompletedAt: Date())
         return entry
     }
@@ -303,6 +340,17 @@ package struct FileCoordinator: Sendable {
         let changed = Date(timeIntervalSince1970: Double(result.changed.seconds) + Double(result.changed.nanoseconds) / 1_000_000_000)
         guard changed >= entry.date, changed <= Date() else { return nil }
         return changed
+    }
+
+    func undoOrder(_ entries: [Activity], in folder: WatchedFolder) throws -> [Activity] {
+        guard entries.contains(where: { $0.sequenceID != nil }) else { return entries }
+        let history = try repository.history()
+        var seen = Set<UUID>()
+        return entries.flatMap { entry -> [Activity] in
+            guard let sequence = entry.sequenceID else { return [entry] }
+            guard seen.insert(sequence).inserted else { return [] }
+            return history.filter { $0.folderID == folder.id && $0.sequenceID == sequence && $0.canUndo }
+        }
     }
 
     package func undo(_ id: UUID, in folder: WatchedFolder) async throws -> Activity {

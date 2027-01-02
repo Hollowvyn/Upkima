@@ -57,7 +57,8 @@ extension AppSession {
                 let count = results.count - failed
                 let suffix = (trashed > 0 ? " \(trashed) sent to Trash." : "")
                     + (failed > 0 ? " \(failed) skipped. See Activity for details." : "")
-                tell("Moved \(count) file\(count == 1 ? "" : "s")." + suffix, error: failed > 0)
+                let verb = batch.contains { !$0.actionPreview.isEmpty } ? "Processed" : "Moved"
+                tell("\(verb) \(count) file\(count == 1 ? "" : "s")." + suffix, error: failed > 0)
             } catch is CancellationError {
                 return
             } catch let error as RuleError {
@@ -106,7 +107,11 @@ extension AppSession {
                 if let blocked {
                     tell(entries.count == 1 ? blocked : "Restored \(restored) of \(entries.count). See Activity for details.", error: true)
                 } else {
-                    tell("Restored \(restored) file\(restored == 1 ? "" : "s"). Restored files stay in place until you move them manually.")
+                    if entries.contains(where: { $0.sequenceID != nil }) {
+                        tell("Reversed \(restored) action\(restored == 1 ? "" : "s"). Restored files stay in place.")
+                    } else {
+                        tell("Restored \(restored) file\(restored == 1 ? "" : "s"). Restored files stay in place until you move them manually.")
+                    }
                 }
             } catch is CancellationError {
                 return

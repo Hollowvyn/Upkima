@@ -207,6 +207,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var trash: Bool?
     public var conditions: Conditions?
     public var additionalConditions: [RuleCondition]?
+    public var orderedActions: [RuleAction]?
     public var conflictPolicy: ConflictPolicy?
     public var filenamePattern: FilenamePattern?
     public var renamePattern: String?
@@ -219,6 +220,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var externalDestination: Destination?
     public var needsDestination: Bool?
     public var destinationLabel: String {
+        if let orderedActions { return orderedActions.map { $0.kind.label + " " + $0.value }.joined(separator: " → ") }
         if ignore == true { return "Keep in place" }
         if trash == true { return "macOS Trash" }
         if renameInPlace == true { return "Rename in place" }
@@ -250,6 +252,7 @@ public struct Activity: Codable, Equatable, Identifiable, Sendable {
     public var batchID: UUID?
     public var automatic: Bool?
     public var trashed: Bool?
+    package var sequenceID: UUID?
     package var ordinaryRename: Bool?
     package var archiveRuleID: UUID?
     package var archiveMemberID: UUID?
@@ -335,6 +338,16 @@ extension Configuration {
             }
             for rule in folder.rules where rule.enabled {
                 try Engine.validate(rule)
+                if let actions = rule.orderedActions {
+                    var path = folder.path
+                    for action in actions where action.kind != .rename {
+                        path += "/" + action.value
+                        guard !protected(path), !insideTrash(path) else {
+                            throw RuleError("Choose a sequence outside Trash and Upkima data.")
+                        }
+                    }
+                    continue
+                }
                 if rule.ignore == true || rule.trash == true || rule.renameInPlace == true { continue }
                 let target = rule.externalDestination?.path ?? folder.path + "/" + rule.destination
                 guard !insideTrash(target) else {

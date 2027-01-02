@@ -5,7 +5,7 @@ import RuleCore
 extension NestedParent {
     func verifiedDirectory() throws -> Directory {
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == chain.count, (1...5).contains(parts.count) else {
+        guard parts.count == chain.count, (1...10).contains(parts.count) else {
             throw RuleError("Invalid nested folder receipt.")
         }
         var directory = try Directory(path, expected: root)
@@ -42,7 +42,9 @@ extension WatchedFolder {
         let root = try Directory(path, expected: selection)
         var visited = Set([root.identity.inode])
         let outputs = rules.filter { $0.externalDestination == nil && $0.renameInPlace != true &&
-            $0.trash != true && $0.ignore != true && !$0.destination.isEmpty }.map(\.destination)
+            $0.trash != true && $0.ignore != true && !$0.destination.isEmpty }.map(\.destination) + rules.flatMap { rule in
+            (rule.orderedActions ?? []).filter { $0.kind != .rename }.map(\.value)
+        }
         let fixed = Set(outputs.filter { !$0.contains("{") }.map { $0.lowercased() })
         let dynamic = outputs.filter { $0.contains("{") }.map { template in
             (template.prefix { $0 != "{" }.lowercased(), template.reversed().prefix { $0 != "}" }.reversed().map(String.init).joined().lowercased())

@@ -120,7 +120,7 @@ extension Engine {
                                         userProtectedDirectories: userProtectedDirectories).first
             guard let refreshed, refreshed.ruleID == plan.ruleID,
                   refreshed.trash == plan.trash, refreshed.destination == plan.destination,
-                  refreshed.original == plan.original, refreshed.blockedReason == nil else {
+                  refreshed.original == plan.original, refreshed.outputs == plan.outputs, refreshed.blockedReason == nil else {
                 throw RuleError("The cleanup conditions changed. Preview again before moving this file.")
             }
         }
@@ -202,6 +202,7 @@ public extension Engine {
                            rootStamp: root.stamp, destinationStamp: output.stamp,
                            retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
                            retained: plan.retained)
+        receipt.copied = plan.copyFile ? true : nil
         receipt.nested = plan.nested
         receipt.dateRoute = dateRoute
         receipt.isInPlace = plan.renameInPlace ? true : nil
@@ -217,6 +218,24 @@ public extension Engine {
         }
         let (from, to) = try receipt.endpoints()
         try from.parent.verifyRetained(receipt.retained)
+        if receipt.copied == true {
+            try from.parent.requireRuleEndpoint(from.name, asWatched: true, userProtectedDirectories: userProtectedDirectories)
+            try to.parent.requireRuleEndpoint(to.name, userProtectedDirectories: userProtectedDirectories)
+            let fd = openat(from.parent.fd, from.name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { throw fileError("Cannot open the file for copying") }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, Identity(info) == receipt.original.identity,
+                  try from.parent.readyFile(from.name) == receipt.original else {
+                throw RuleError("The source changed before copying.")
+            }
+            // APFS creates the clone exclusively. Never fall back to a partial stream copy.
+            guard fclonefileat(fd, to.parent.fd, to.name, 0) == 0 else {
+                throw fileError("Cannot create an exclusive copy. Check the name and use a volume that supports cloning")
+            }
+            guard (try? from.parent.readyFile(from.name)) == receipt.original else { return receipt.completed(nil) }
+            return receipt.completed(try? to.parent.readyFile(to.name))
+        }
         return try receipt.completed(from.rename(to: to, expecting: receipt.original,
                                                  userProtectedDirectories: userProtectedDirectories))
     }
@@ -224,6 +243,20 @@ public extension Engine {
     static func undo(_ receipt: MoveReceipt, userProtectedDirectories: [String] = []) throws {
         guard let expected = receipt.result else { throw RuleError("No verified move is available to undo.") }
         let (from, to) = try receipt.endpoints()
+        if receipt.copied == true {
+            guard try from.parent.readyFile(from.name) == receipt.original else {
+                throw RuleError("The original changed. Keep the copy and review both files.")
+            }
+            let trash = try TrashLocation.resolve(for: URL(filePath: receipt.rootPath))
+            let bin = try to.parent.selectedDestination(trash)
+            let suffix = (to.name as NSString).pathExtension
+            let name = "Upkima copy \(UUID())" + (suffix.isEmpty ? "" : "." + suffix)
+            guard safeName(name), try to.rename(to: Entry(parent: bin, name: name), expecting: expected,
+                                                 userProtectedDirectories: userProtectedDirectories) != nil else {
+                throw RuleError("Check the copy and macOS Trash before continuing.")
+            }
+            return
+        }
         guard try to.rename(to: from, expecting: expected, reversing: true,
                             userProtectedDirectories: userProtectedDirectories) != nil else {
             throw RuleError("The file was returned but couldn’t be verified. Check it in Finder.")
@@ -233,12 +266,24 @@ public extension Engine {
     static func recover(_ receipt: MoveReceipt) throws -> MoveReceipt? {
         guard case .prepared = receipt.state else { throw RuleError("This move was already recorded.") }
         let (from, to) = try receipt.endpoints()
+        if receipt.copied == true {
+            guard try to.parent.vacant(to.name), try from.parent.readyFile(from.name) == receipt.original else {
+                throw RuleError("Copy was interrupted. Check both locations before retrying.")
+            }
+            return nil
+        }
         return try from.reconcile(to: to, expecting: receipt.original).map { receipt.completed($0) }
     }
 
     static func recoveredUndo(_ receipt: MoveReceipt) throws -> Bool {
         guard let expected = receipt.result else { throw RuleError("No verified move is available to reconcile.") }
         let (from, to) = try receipt.endpoints()
+        if receipt.copied == true {
+            guard try to.parent.readyFile(to.name) == expected else {
+                throw RuleError("Copy undo was interrupted. Check macOS Trash and both locations.")
+            }
+            return false
+        }
         return try to.reconcile(to: from, expecting: expected) != nil
     }
 }

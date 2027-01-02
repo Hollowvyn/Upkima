@@ -125,6 +125,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_ACTIONS_ONLY"] == "1" {
+                try await checkActions(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -590,6 +595,7 @@ extension AppDelegate {
         try await checkWatchHealth(in: folder)
         try await checkFolderAlerts(in: folder)
         try await checkNestedFolders(in: folder)
+        try await checkActions(in: folder)
         try await checkCleanup(in: folder)
         try await checkLifecycle(in: folder)
         try await checkProtectedApplication(in: folder)
@@ -987,6 +993,53 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .seconds(4))
         print("PASS · Direct files only → depth one → relative preview → file and undo a nested PDF")
+    }
+
+    private func checkActions(in root: URL) async throws {
+        let folder = root.appending(component: "Action sequence")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let source = folder.appending(component: "Invoice.pdf")
+        let target = folder.appending(path: "Copies/Filed-Invoice.pdf")
+        let bytes = Data("Invoice".utf8)
+        try bytes.write(to: source)
+        model.add(folder)
+        var rule = Rule(name: "File a second copy", extensions: ["pdf"], destination: "Copies")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not seed move rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.first?.displayDestination == "Copies/Invoice.pdf"
+        else { throw TestFailure(message: "Expected original move preview") }
+        try snapshot("before")
+        try await Task.sleep(for: .seconds(5))
+        rule.destination = ""
+        rule.orderedActions = [.init(.copy, "Copies"), .init(.rename, "Filed-")]
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(5))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing sequence editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard let plan = model.review?.plans.first, plan.blockedReason == nil, plan.actionPreview.count == 2,
+              plan.displayDestination == "Copies/Filed-Invoice.pdf" else { throw TestFailure(message: "Missing steps") }
+        try snapshot("steps")
+        try await Task.sleep(for: .seconds(5))
+        try key("\r", 36, .command)
+        try await settle()
+        try snapshot("history")
+        guard model.latestBatch.count == 2, try Data(contentsOf: target) == bytes, try Data(contentsOf: source) == bytes
+        else { throw TestFailure(message: "Missing verified outputs · \(model.history.first?.error ?? "no error")") }
+        try await Task.sleep(for: .seconds(5))
+        try key("z", 6, .command)
+        try await settle()
+        try snapshot("undo")
+        guard model.history.prefix(2).allSatisfy({ $0.undoneAt != nil }), try Data(contentsOf: source) == bytes,
+              !FileManager.default.fileExists(atPath: target.path),
+              !FileManager.default.fileExists(atPath: plan.destination.path)
+        else { throw TestFailure(message: "Sequence undo failed · \(model.history.prefix(2).compactMap(\.undoError))") }
+        try await Task.sleep(for: .seconds(5))
+        print("PASS · Preview copy → prefix → verify both files → undo in reverse")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

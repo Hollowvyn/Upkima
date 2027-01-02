@@ -3,6 +3,19 @@ import Testing
 @testable import FolderFeatures
 
 struct RuleDraftTests {
+    @Test func orderedActionsPreserveOrderAndLeaveLegacyMovesIntact() throws {
+        let original = Rule(name: "Reports", extensions: ["pdf"], destination: "Reports", prefix: "Reviewed-")
+        var draft = RuleDraft(original, in: nil)
+        draft.effect = .sequence
+        draft.actions.swapAt(0, 1)
+        let updated = draft.parsedRule
+        try Engine.validate(updated)
+        #expect(updated.orderedActions == [.init(.move, "Reports"), .init(.rename, "Reviewed-")])
+        #expect(RuleDraft(updated, in: nil).parsedRule == updated)
+        draft.effect = .move
+        #expect(draft.parsedRule == original)
+    }
+
     @Test func normalizesEditsWithoutChangingTheDraftOrRuleID() throws {
         let rule = RuleTemplate.invoices.draft(existing: [])
         var draft = RuleDraft(rule, in: WatchedFolder(path: "/inbox", rules: [rule]))

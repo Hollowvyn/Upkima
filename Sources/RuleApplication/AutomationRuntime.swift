@@ -436,7 +436,7 @@ package final class AutomationRuntime {
                                                        automatic: true, candidate: item.id)
                         }
                         results.append(result)
-                        notifyWatcher(result)
+                        notifyWatcher(result, source: plan.displaySource)
                     } catch let retry as MoveRetry {
                         guard active.contains(id), !stopped else { break }
                         retries[id, default: [:]][name] = retry.due
@@ -502,10 +502,10 @@ package final class AutomationRuntime {
         report(.recovery(error.localizedDescription))
     }
 
-    private func notifyWatcher(_ result: Activity) {
+    private func notifyWatcher(_ result: Activity, source: String) {
         guard result.archiveMemberID == nil else { return }
-        if result.error == nil { watcher.didMove(folderID: result.folderID, names: [result.source]) }
-        else { watcher.didFail(folderID: result.folderID, names: [result.source]) }
+        if result.error == nil { watcher.didMove(folderID: result.folderID, names: [source]) }
+        else { watcher.didFail(folderID: result.folderID, names: [source]) }
     }
 
     // Reserve before suspension. A manual command gets the next file boundary.
@@ -529,7 +529,7 @@ package final class AutomationRuntime {
             let result = try await performFileOperation(in: folder.id) {
                 try await coordinator.move(plan, in: folder, batchID: batch, automatic: false)
             }
-            notifyWatcher(result)
+            notifyWatcher(result, source: plan.displaySource)
             results.append(result)
             progress(results.count)
         }
@@ -540,17 +540,21 @@ package final class AutomationRuntime {
         try await reserve(folder)
         defer { manual = nil; reportPendingIssue(); schedule() }
         var results: [Activity] = []
-        for entry in entries {
+        var failed = Set<UUID>()
+        for entry in try coordinator.undoOrder(entries, in: folder) {
             guard !stopped else { break }
+            if let sequence = entry.sequenceID, failed.contains(sequence) { continue }
             let result: Activity
             do {
                 result = try await performFileOperation(in: folder.id) { try await coordinator.undo(entry.id, in: folder) }
             } catch let error as RuleError {
+                if let sequence = entry.sequenceID { failed.insert(sequence) }
                 var skipped = entry
                 skipped.undoError = error.localizedDescription
                 results.append(skipped)
                 continue
             }
+            if result.undoneAt == nil, let sequence = entry.sequenceID { failed.insert(sequence) }
             if result.undoneAt != nil, result.archiveMemberID == nil { watcher.didRestore(folderID: folder.id, names: [result.source]) }
             results.append(result)
         }
