@@ -37,6 +37,7 @@ struct RuleFields: View {
                             .labelsHidden()
                     }
                 }
+                DocumentOptions(draft: $draft)
                 Toggle("Extract fields from the filename", isOn: Binding(
                     get: { draft.rule.filenamePattern != nil },
                     set: { draft.rule.filenamePattern = $0 ? FilenamePattern("{project}-{number}") : nil }

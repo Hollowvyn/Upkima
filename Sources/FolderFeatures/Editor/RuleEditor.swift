@@ -40,6 +40,11 @@ final class RuleEditorViewModel {
         case .report(let message): problem = message
         case .save:
             do {
+                if let match = draft.rule.documentMatch, draft.rule.enabled,
+                   match.approval == nil || match.approval != draft.localSelection {
+                    problem = "Approve local text access for this folder or remove the text condition."
+                    return
+                }
                 try commit(draft.parsedRule, willStart ? start == .all : nil)
                 problem = nil
                 saved = true

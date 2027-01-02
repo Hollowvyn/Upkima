@@ -10,6 +10,7 @@ struct RuleDraft: Equatable {
     var extensions: String
     var limit: Bool
     var count: String
+    let localSelection: FolderStamp?
     var actions: [RuleAction]
     var effect: Effect {
         didSet {
@@ -28,6 +29,7 @@ struct RuleDraft: Equatable {
         let rule = input ?? Rule(name: "", extensions: [], destination: "")
         isNew = folder?.rules.contains { $0.id == rule.id } != true
         self.rule = rule
+        localSelection = folder?.selection
         extensions = rule.extensions.joined(separator: ", ")
         limit = rule.keepNewest != nil
         count = String(rule.keepNewest ?? 20)
@@ -66,7 +68,7 @@ struct RuleDraft: Equatable {
         rule.filenamePattern != nil || !rows.isEmpty || !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
     }
     var usesLifecycleOptions: Bool {
-        effect == .sequence || effect == .rename || (effect == .move && (rule.datedArchive == true || rule.dateFolders != nil))
+        rule.documentMatch != nil || effect == .sequence || effect == .rename || (effect == .move && (rule.datedArchive == true || rule.dateFolders != nil))
             || rows.contains(where: \.isTimed) || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
     }
 

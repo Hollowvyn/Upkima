@@ -80,7 +80,7 @@ On relaunch, [recovery](Tests/RuleApplicationTests/JournalTests.swift) checks bo
 
 ### Local storage and updates
 
-Rules run offline and inspect direct files in selected folders, plus verified tracked files in dated archive batches. They never read file contents. There’s no account or telemetry.
+Rules run offline and inspect direct files in selected folders, plus verified tracked files in dated archive batches. By default, rules only inspect metadata. An approved text rule can also read small local UTF-8 files while its folder is watching. There’s no account or telemetry.
 
 [Local SwiftData records](GUIDE.md#permissions-and-local-storage) use AES-GCM with a key in the login Keychain. [Configuration exports](GUIDE.md#backup-and-restore) are plain JSON.
 

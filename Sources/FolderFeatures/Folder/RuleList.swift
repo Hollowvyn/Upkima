@@ -95,7 +95,8 @@ private struct RuleRow: View {
             Button(action: edit) { RuleSummary(rule: rule) }
                 .buttonStyle(.plain).opacity(rule.enabled ? 1 : 0.6).help("Edit \(rule.name)")
             Toggle("Enable \(rule.name)", isOn: enabled)
-                .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(rule.needsDestination == true)
+                .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(rule.needsDestination == true ||
+                    (!rule.enabled && rule.documentMatch != nil && rule.documentMatch?.approval == nil))
             Menu {
                 Button("Edit Rule…", action: edit)
                 Button("Copy to Folder…") { model.send(.copyRules(rule)) }
@@ -140,6 +141,9 @@ private struct RuleSummary: View {
 extension Rule {
     var filterSummary: String {
         var parts: [String] = []
+        if let documentMatch {
+            parts.append(documentMatch.approval == nil ? "Edit to approve local text access" : "Local text filter")
+        }
         if let keepNewest { parts.append("Keep newest \(keepNewest)") }
         if !extensions.isEmpty { parts.append(extensions.map { "." + $0 }.joined(separator: ", ")) }
         let comparison = conditions?.nameOperator.rawValue ?? "contains"

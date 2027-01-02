@@ -19,6 +19,7 @@ public struct Backup: Codable, Sendable {
             }
         }
         self.configuration = portable
+        if configuration.folders.contains(where: { $0.rules.contains { $0.documentMatch != nil } }) { version = 15; return }
         if configuration.folders.contains(where: { $0.rules.contains { $0.orderedActions != nil } }) { version = 14; return }
         if configuration.folders.contains(where: { $0.recursionDepth != nil }) { version = 13; return }
         if wholeConfiguration { version = 12; return }
@@ -104,7 +105,9 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard (1...14).contains(archive.version),
+        guard (1...15).contains(archive.version),
+              archive.version >= 15 || !archive.configuration.folders.contains(where: { $0.rules.contains { $0.documentMatch != nil } }),
+              !archive.configuration.folders.contains(where: { $0.rules.contains { $0.documentMatch?.approval != nil } }),
               archive.version >= 14 || !archive.configuration.folders.contains(where: { $0.rules.contains { $0.orderedActions != nil } }),
               archive.configuration.folders.allSatisfy({ folder in
                   guard let depth = folder.recursionDepth else { return true }
@@ -152,7 +155,7 @@ public struct Backup: Codable, Sendable {
         public var errorDescription: String? {
             switch self {
             case .tooLarge: "Configuration exceeds 8 MB. Choose a smaller file."
-            case .format: "Choose a supported version 1–14 JSON export from Upkima or Folder Rules."
+            case .format: "Choose a supported version 1–15 JSON export from Upkima or Folder Rules."
             case .empty: "This backup has no rules to import."
             }
         }
@@ -165,6 +168,7 @@ extension Rule {
         var copy = self
         copy.id = UUID()
         copy.enabled = false
+        copy.documentMatch?.approval = nil
         if externalDestination != nil {
             copy.externalDestination = nil
             copy.needsDestination = true

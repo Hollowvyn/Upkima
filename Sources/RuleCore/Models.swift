@@ -102,6 +102,11 @@ public struct Configuration: Codable, Equatable, Sendable {
         export.protectedDirectoryPaths = effectiveProtectedDirectoryPaths
         export.applicationBackupLocations = nil
         export.sidebarGroups = []
+        for i in export.folders.indices {
+            for j in export.folders[i].rules.indices {
+                export.folders[i].rules[j].documentMatch?.approval = nil
+            }
+        }
         return export
     }
 }
@@ -207,6 +212,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var trash: Bool?
     public var conditions: Conditions?
     public var additionalConditions: [RuleCondition]?
+    public var documentMatch: DocumentMatch?
     public var orderedActions: [RuleAction]?
     public var conflictPolicy: ConflictPolicy?
     public var filenamePattern: FilenamePattern?

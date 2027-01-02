@@ -25,6 +25,7 @@ extension Engine {
 
     static func scan(_ folder: WatchedFolder, only names: Set<String>? = nil, now: Date = Date(),
                      userProtectedDirectories: [String] = [],
+                     reader: DocumentReader = readLocalText, approvedRoot: FolderStamp? = nil,
                      resolveTrash: (URL) throws -> Destination = TrashLocation.resolve(for:),
                      list: (Directory, Bool) throws -> [String] = { directory, _ in try directory.list() },
                      onProtected: ((String, UUID) -> Void)? = nil,
@@ -34,7 +35,7 @@ extension Engine {
                      report: ((UnmatchedFile) -> Void)? = nil) throws -> [Plan] {
         if folder.recursionDepth != nil {
             return try nestedScan(folder, only: names, now: now, protected: userProtectedDirectories,
-                                  inspected: inspected, report: report)
+                                  inspected: inspected, report: report, reader: reader)
         }
         let rules = folder.rules.filter(\.enabled)
         try rules.forEach(validate)
@@ -95,7 +96,13 @@ extension Engine {
         }
 
         let (winners, retained, firstTimed) = try match(files, rules: rules, ranked: ranked, only: names,
-                                                       now: now, onProtected: onProtected, onUnavailable: onUnavailable, report: report)
+                                                       now: now, onProtected: onProtected, content: { rule, file in
+            guard let filter = rule.documentMatch, folder.watching, let approved = filter.approval,
+                  approved == (approvedRoot ?? folder.selection), DocumentMatch.formats.contains(file.ext),
+                  (1...DocumentMatch.limit).contains(file.original.size),
+                  let text = reader(directory, file.name, file.original) else { return nil }
+            return text.localizedCaseInsensitiveContains(filter.term) != filter.negative
+        }, onUnavailable: onUnavailable, report: report)
 
         // Reservation order is always alphabetical, independent of ranking.
         var plans: [Plan] = []

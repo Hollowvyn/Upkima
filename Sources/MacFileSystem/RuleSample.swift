@@ -19,6 +19,7 @@ extension DraftPreview {
     static func scan(folder: WatchedFolder, rule: Rule, limit: Int = scanLimit, keep: Int = displayLimit,
                      userProtectedDirectories: [String] = []) throws -> Self {
         var trial = folder
+        trial.watching = false // An unsaved editor sample never reads documents.
         var candidate = rule
         candidate.enabled = true
         candidate.place(in: &trial.rules)
@@ -45,6 +46,10 @@ extension DraftPreview {
             if protectionReason == nil { protectionReason = reason }
         }, onUnavailable: { id in
             if id == candidate.id && protectionReason == nil {
+                if candidate.documentMatch != nil {
+                    protectionReason = "Text matching is off in editor samples. Save, start the watch and use Preview."
+                    return
+                }
                 protectionReason = "Some files lack required metadata. They stay in place. See Why? in Preview."
             }
         })

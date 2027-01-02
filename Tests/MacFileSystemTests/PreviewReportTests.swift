@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import MacFileSystem
+@testable import MacFileSystem
 import RuleCore
 import Testing
 
@@ -13,6 +13,80 @@ import Testing
         var folder = try WatchedFolder.selected(path: root.path)
         folder.rules = [Rule(name: "Invoices", extensions: ["pdf"], destination: "Filed")]
         try body(root, folder)
+    }
+
+    @Test func localTextSpyRequiresAnActiveApprovedRuleAndCheapMatch() throws {
+        try withInbox { root, original in
+            var folder = original
+            var rule = Rule(name: "Local", extensions: ["txt"], destination: "Matched")
+            rule.documentMatch = DocumentMatch(term: "invoice")
+            rule.documentMatch?.approval = folder.selection
+            folder.rules = [rule]
+            try Data("Private invoice contents".utf8).write(to: root.appending(component: "Note.txt"))
+            var reads = 0
+            let spy: DocumentReader = { _, _, _ in reads += 1; return "Invoice" }
+            #expect(try Engine.scan(folder, reader: spy).isEmpty)
+            folder.watching = true
+            folder.rules[0].enabled = false
+            #expect(try Engine.scan(folder, reader: spy).isEmpty)
+            folder.rules = [rule]
+            folder.rules[0].contains = "other"
+            #expect(try Engine.scan(folder, reader: spy).isEmpty)
+            folder.rules[0].contains = ""
+            folder.rules[0].additionalConditions = [RuleCondition(.filename, text: "absent")]
+            #expect(try Engine.scan(folder, reader: spy).isEmpty)
+            folder.rules = [rule]
+            var config = Configuration()
+            config.folders = [folder]
+            let data = try Backup(config).encoded()
+            let encoded = String(decoding: data, as: UTF8.self)
+            #expect(!encoded.contains("approval") && !encoded.contains("Private invoice contents"))
+            let backup = try Backup.decode(data)
+            #expect(backup.version == 15)
+            let forged = try JSONSerialization.data(withJSONObject: [
+                "version": 15,
+                "configuration": try JSONSerialization.jsonObject(with: JSONEncoder().encode(config))
+            ])
+            #expect(throws: Backup.Invalid.self) { try Backup.decode(forged) }
+            let policy = try PolicyDocument.decode(PolicyDocument(config).encode())
+            #expect(policy.configuration.folders[0].rules[0].documentMatch?.approval == nil)
+            folder.rules = backup.configuration.folders[0].rules
+            #expect(try Engine.scan(folder, reader: spy).isEmpty)
+            folder.rules = [rule.copyForReview()]
+            folder.rules[0].enabled = true
+            #expect(try Engine.scan(folder, reader: spy).isEmpty)
+            folder.rules = [rule]
+            #expect(try Engine.scan(folder, userProtectedDirectories: [root.path], reader: spy).isEmpty)
+            #expect(reads == 0)
+            #expect(try Engine.scan(folder, reader: spy).count == 1)
+            #expect(reads == 1)
+            #expect(try DraftPreview.scan(folder: folder, rule: rule).total == 0)
+        }
+    }
+
+    @Test func localTextUnknownNeverInvertsOrFallsThroughAndTextStaysOutOfJournal() throws {
+        try withInbox { root, original in
+            var folder = original
+            folder.watching = true
+            var rule = Rule(name: "Notes", extensions: ["txt"], destination: "Matched")
+            rule.documentMatch = DocumentMatch(term: "invoice", negative: true)
+            rule.documentMatch?.approval = folder.selection
+            folder.rules = [rule, Rule(name: "Fallback", extensions: ["txt"], destination: "Other")]
+            try Data([0xff, 0xfe]).write(to: root.appending(component: "binary.txt"))
+            try Data(repeating: 42, count: 262145).write(to: root.appending(component: "large.txt"))
+            try Data("Private invoice details".utf8).write(to: root.appending(component: "Invoice.txt"))
+            try Data("Never log this sentence".utf8).write(to: root.appending(component: "Note.txt"))
+            let report = try Engine.review(folder)
+            #expect(report.unmatched.count == 2)
+            #expect(report.unmatched.allSatisfy { $0.stoppedBy == rule.id })
+            #expect(report.plans.map(\.ruleName) == ["Fallback", "Notes"])
+            let note = try #require(report.plans.last)
+            let receipt = try Engine.prepare(note)
+            #expect(!String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self).contains("Never log"))
+            #expect(report.decisions?.trace(note).contains { $0.title == "Local text condition" && $0.result == .passed } == true)
+            let unknown = try Engine.scan(folder, reader: { _, _, _ in nil })
+            #expect(unknown.isEmpty)
+        }
     }
 
     @Test func traceCapturesWinnerNestedShortCircuitAndCollisionWithoutReadingAgain() throws {

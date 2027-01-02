@@ -72,7 +72,7 @@ extension AppSession {
 
     func chooseFolder() {
         guard !busy else { return }
-        let message = "Upkima needs access to check names and move matches to destinations you choose. Watching starts paused. File contents are never read."
+        let message = "Upkima checks names and metadata and moves matches to destinations you choose. Watching starts paused. Reading local text requires separate approval for each rule."
         if let url = NSOpenPanel.chooseDirectory(prompt: "Add Folder", message: message) { add(url) }
     }
 

@@ -130,6 +130,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_TEXT_MATCH_ONLY"] == "1" {
+                try await checkTextMatch(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -596,6 +601,7 @@ extension AppDelegate {
         try await checkFolderAlerts(in: folder)
         try await checkNestedFolders(in: folder)
         try await checkActions(in: folder)
+        try await checkTextMatch(in: folder)
         try await checkCleanup(in: folder)
         try await checkLifecycle(in: folder)
         try await checkProtectedApplication(in: folder)
@@ -1040,6 +1046,51 @@ extension AppDelegate {
         else { throw TestFailure(message: "Sequence undo failed · \(model.history.prefix(2).compactMap(\.undoError))") }
         try await Task.sleep(for: .seconds(5))
         print("PASS · Preview copy → prefix → verify both files → undo in reverse")
+    }
+
+    private func checkTextMatch(in root: URL) async throws {
+        let inbox = root.appending(component: "Local notes")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        try Data("Invoice 104".utf8).write(to: inbox.appending(component: "April.txt"))
+        try Data("Meeting notes".utf8).write(to: inbox.appending(component: "May.txt"))
+        model.add(inbox)
+        var rule = Rule(name: "File invoices", extensions: ["txt"], destination: "Invoices")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not seed text rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.count == 2 else { throw TestFailure(message: "Expected two metadata matches") }
+        try snapshot("before")
+        try await Task.sleep(for: .seconds(5))
+        rule.documentMatch = DocumentMatch(term: "invoice")
+        rule.documentMatch?.approval = model.folder?.selection
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(6))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing text editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.isEmpty == true else { throw TestFailure(message: "Read while paused") }
+        try snapshot("paused")
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.map(\.displaySource) == ["April.txt"] else { throw TestFailure(message: "Wrong text filter") }
+        try snapshot("filtered")
+        try await Task.sleep(for: .seconds(5))
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: inbox.appending(path: "Invoices/April.txt")) == Data("Invoice 104".utf8),
+              try Data(contentsOf: inbox.appending(component: "May.txt")) == Data("Meeting notes".utf8)
+        else { throw TestFailure(message: "Wrong text action") }
+        try snapshot("result")
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Metadata → pause blocks reads → approved text match → file only April")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {
