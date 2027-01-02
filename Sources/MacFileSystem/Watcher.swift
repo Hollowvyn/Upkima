@@ -6,6 +6,20 @@ private enum InitialInventory {
     case files(WatchRoot.Inventory)
 }
 
+/// Quiet time measures observed writes, independent of the user's wall clock.
+/// One change restarts the wait. Repeated chunks need a longer quiet interval.
+struct TransferWait {
+    let seconds: Int
+    let deadline: ContinuousClock.Instant
+    private let changed: Bool
+
+    init(at tick: ContinuousClock.Instant, empty: Bool, previous: TransferWait?) {
+        changed = previous != nil
+        seconds = previous?.changed == true ? 30 : (empty || changed ? 8 : 5)
+        deadline = tick + .seconds(seconds)
+    }
+}
+
 /// One subscription owns the state for one selected directory. Files move
 /// from a pending observation to a stable observation on a later scan. Wall
 /// time is only used by rule predicates, never to measure a quiet interval.
@@ -16,7 +30,8 @@ private final class Subscription {
     let includeExisting: Bool
     var consumer: Task<Void, Never>?
     private(set) var nextCheck: ContinuousClock.Instant?
-    private var pending: [String: ContinuousClock.Instant] = [:]
+    private var pending: [String: TransferWait] = [:]
+    var waiting: [String: Int] { pending.mapValues(\.seconds) }
     private var observations: [String: Snapshot] = [:]
     private var temporarilyUnreadable: Set<String> = []
     private var protectedFiles: [String: FileOrigin] = [:]
@@ -187,7 +202,7 @@ private final class Subscription {
                 return
             }
             var due = Set<String>()
-            for (name, deadline) in pending where deadline <= tick {
+            for (name, wait) in pending where wait.deadline <= tick {
                 guard due.count < ScanRequest.limit else {
                     source.signals.send(.full)
                     return
@@ -246,13 +261,14 @@ private final class Subscription {
                 continue
             }
             if observations[name] != file {
+                let previous = observations[name]?.sameFile(as: file) == true ? pending[name] : nil
                 observations[name] = file
-                pending[name] = tick + .milliseconds(1500)
+                pending[name] = TransferWait(at: tick, empty: file.size == 0, previous: previous)
                 continue
             }
             var arrived = false
-            if let deadline = pending[name] {
-                guard deadline <= tick else { continue }
+            if let wait = pending[name] {
+                guard wait.deadline <= tick else { continue }
                 pending[name] = nil
                 arrived = true
             }
@@ -263,7 +279,7 @@ private final class Subscription {
                 if arrived || replay { fresh.insert(name) }
             }
         }
-        nextCheck = pending.values.min()
+        nextCheck = pending.values.lazy.map(\.deadline).min()
         replay = false
         if peerSettled { fresh.formUnion(stable.keys.filter(evaluation.canRank)) }
         return evaluation.ready(fresh, among: stable, now: now)
@@ -436,6 +452,10 @@ public final class ArrivalWatcher {
 
     public func updateRules(_ folder: WatchedFolder) {
         active[folder.id]?.updateRules(folder.rules)
+    }
+
+    package func pendingTransfers(in id: UUID) -> [String: Int] {
+        active[id]?.waiting ?? [:]
     }
 
     public func isCurrent(_ plan: Plan) -> Bool {

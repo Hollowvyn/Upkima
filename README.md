@@ -56,7 +56,7 @@ The [app session](Sources/Upkima/AppSession.swift) owns the folder and applicati
 The [editor’s live sample](Sources/RuleCore/RuleSample.swift), Preview, and Auto-Move share one read-only planner. [`Engine.scan`](Sources/MacFileSystem/Engine.swift) returns a `Plan` for each proposed move, with a snapshot of the source, the destination, and any conflict.
 
 - **Preview** explains skipped files and submits only [checked, unblocked rows](Sources/FolderFeatures/Folder/PreviewSelection.swift).
-- **Auto-Move** waits for at least 1.5 seconds of stable metadata, then [rechecks each file](Sources/MacFileSystem/Watcher.swift) before moving it.
+- **Auto-Move** waits for 5–30 seconds of stable metadata depending on recent writes, then [rechecks each file](Sources/MacFileSystem/Watcher.swift) before moving it.
 
 The [automation runtime](Sources/RuleApplication/AutomationRuntime.swift) admits one file change at a time. Scans and renames run off the UI thread. Preview and automatic work share the same matching rules.
 

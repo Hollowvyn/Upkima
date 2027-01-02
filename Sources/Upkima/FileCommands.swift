@@ -18,7 +18,9 @@ extension AppSession {
         Task {
             defer { completed() }
             do {
-                let result = await PreviewSelection.prepare(try await readPreview(folder, protectedDirectories: protected, repository: repository))
+                let report = try await readPreview(folder, protectedDirectories: protected, repository: repository)
+                let waiting = runtime?.pendingTransfers(in: folder.id) ?? [:]
+                let result = await PreviewSelection.prepare(report.holdingTransfers(waiting))
                 guard request == router.version, self.folder == folder,
                       config.effectiveProtectedDirectoryPaths == protected else { return }
                 review = result

@@ -269,6 +269,7 @@ private struct SimulatedArchiveEffects: FileEffects {
 }
 
 @MainActor private final class ArchiveWatchProbe: FolderObserving {
+    func pendingTransfers(in id: UUID) -> [String: Int] { [:] }
     private(set) var started: [UUID] = []
     func start(_ folder: WatchedFolder, includingExisting: Bool, excluding: [WatchExclusion],
                restoring: WatchBaseline?, resuming: [String: Snapshot]) async throws { started.append(folder.id) }
