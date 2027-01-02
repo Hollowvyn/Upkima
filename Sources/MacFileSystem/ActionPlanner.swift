@@ -11,8 +11,8 @@ extension Engine {
         var current: Directory? = directory
         var outputs: [ActionOutput] = []
         var problem: String?
-        do {
-            for action in actions {
+        for (index, action) in actions.enumerated() {
+            do {
                 if action.kind == .rename {
                     guard !name.hasPrefix(action.value), safeName(action.value + name) else {
                         throw RuleError("This prefix is already present or would create an invalid filename.")
@@ -34,9 +34,12 @@ extension Engine {
                 guard try current?.vacant(name) != false, !reserved.contains(url.path.lowercased()) else {
                     throw RuleError("The name is taken or reserved in this preview.")
                 }
+            } catch {
+                problem = "Action \(index + 1) · \(error.localizedDescription)"
+                break
             }
-            reserved.formUnion(outputs.map { $0.url.path.lowercased() })
-        } catch { problem = "Action \(max(1, outputs.count)) · \(error.localizedDescription)" }
+        }
+        if problem == nil { reserved.formUnion(outputs.map { $0.url.path.lowercased() }) }
         var plan = Plan(folderID: folder.id, ruleID: rule.id, ruleName: rule.name, source: source,
                         destination: outputs.first?.url ?? source, trash: false, externalDestination: nil,
                         root: directory.identity, original: file.original)

@@ -66,6 +66,13 @@ private final class JournalFixture {
 }
 
 @Suite struct JournalTests {
+    @Test func orderedActionsIdentifyTheBlockedStepBeforeGeneratingItsOutput() throws {
+        let f = try JournalFixture(actions: [.init(.move, "Docs"), .init(.rename, "Confidential-")])
+        #expect(f.plan.blockedReason?.hasPrefix("Action 2 ·") == true)
+        #expect(f.plan.actionPreview.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: f.folder.path + "/Docs"))
+    }
+
     @Test func orderedActionsProjectJournalAndReverseUsingActualOutputs() async throws {
         let f = try JournalFixture(actions: [.init(.rename, "New-"), .init(.move, "Docs"), .init(.rename, "OK-")])
         let c = try f.reopen()
