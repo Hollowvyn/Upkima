@@ -49,7 +49,7 @@ extension AppSession {
               confirm("Remove \(folder.title)?", "This stops watching and removes its rules. Your files stay where they are. Activity stays in local history until cleared.", "Remove")
         else { return }
         var next = config
-        next.folders.removeAll { $0.id == folder.id }
+        next.removeFolder(id: folder.id)
         if save(next) {
             runtime?.stop(folder.id)
             select(next.folders.first?.id)

@@ -25,6 +25,9 @@ struct Sidebar: View {
             HStack {
                 Text("Folders").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer()
+                Button { model.editGroup() } label: {
+                    Image(systemName: "folder.badge.plus").frame(width: 22, height: 22)
+                }.help("New folder group").accessibilityLabel("New folder group")
                 Button(action: model.chooseFolder) {
                     Image(systemName: "plus").fontWeight(.medium).frame(width: 22, height: 22)
                 }.help("Add folder (⌘O)").accessibilityLabel("Add folder")
@@ -87,19 +90,55 @@ private struct FolderList: View {
 
     var body: some View {
         let folders = model.config.folders
-        if folders.isEmpty {
+        let groups = model.config.sidebarGroups
+        let grouped = Set(groups.flatMap(\.members))
+        if folders.isEmpty && groups.isEmpty {
             Text("No folders yet").font(.callout).foregroundStyle(.secondary).padding(.horizontal, 9).padding(.top, 4)
         }
         ScrollView {
             LazyVStack(spacing: 3) {
-                ForEach(folders) { folder in
-                    Button { model.openFolder(folder.id) } label: {
-                        FolderLabel(folder: folder, selected: model.destination == .folder && model.selection == folder.id,
-                                    issue: model.issues[folder.id], watching: model.active.contains(folder.id))
-                    }.help(folder.path)
+                ForEach(groups) { group in
+                    HStack(spacing: 4) {
+                        Button { model.changeGroup(group, .toggle) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: group.collapsed ? "chevron.right" : "chevron.down")
+                                    .font(.caption).frame(width: 12)
+                                Text(group.name).lineLimit(1).fontWeight(.medium)
+                                Spacer()
+                                Text("\(group.members.count)").foregroundStyle(.secondary).monospacedDigit()
+                            }.contentShape(.rect)
+                        }.help(group.collapsed ? "Expand \(group.name)" : "Collapse \(group.name)")
+                        Menu {
+                            Button("Edit Group…") { model.editGroup(group) }
+                            Button("Move Up") { model.changeGroup(group, .up) }.disabled(group.id == groups.first?.id)
+                            Button("Move Down") { model.changeGroup(group, .down) }.disabled(group.id == groups.last?.id)
+                            Divider()
+                            Button("Ungroup Folders") { model.changeGroup(group, .ungroup) }
+                        } label: { Image(systemName: "ellipsis") }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .accessibilityLabel("Options for \(group.name)")
+                    }.padding(.horizontal, 8).frame(height: 30)
+                    if !group.collapsed {
+                        ForEach(folders.filter { group.members.contains($0.id) }) { folder in
+                            row(folder).padding(.leading, 12)
+                        }
+                    }
+                }
+                if !groups.isEmpty && folders.contains(where: { !grouped.contains($0.id) }) {
+                    Divider().padding(.vertical, 4)
+                }
+                ForEach(folders.filter { !grouped.contains($0.id) }) { folder in
+                    row(folder)
                 }
             }
         }
+    }
+
+    private func row(_ folder: WatchedFolder) -> some View {
+        Button { model.openFolder(folder.id) } label: {
+            FolderLabel(folder: folder, selected: model.destination == .folder && model.selection == folder.id,
+                        issue: model.issues[folder.id], watching: model.active.contains(folder.id))
+        }.help(folder.path)
     }
 }
 

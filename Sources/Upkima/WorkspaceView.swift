@@ -1,3 +1,4 @@
+import RuleCore
 import SharedUI
 import FolderFeatures
 import AppUpdatesFeature
@@ -5,11 +6,15 @@ import AppCleanerFeature
 import SwiftUI
 
 private enum Modal: Identifiable {
-    case folder(UUID, Sheet, FolderScreen)
+    case editor(UUID, Rule?, FolderScreen)
+    case restore(UUID, Backup, FolderScreen)
+    case copy(UUID, WatchedFolder, UUID?)
+    case group(UUID, FolderGroup?)
     case approval(UUID)
     var id: UUID {
         switch self {
-        case .folder(let id, _, _), .approval(let id): id
+        case .editor(let id, _, _), .restore(let id, _, _), .copy(let id, _, _),
+             .group(let id, _), .approval(let id): id
         }
     }
 }
@@ -21,8 +26,15 @@ struct WorkspaceView: View {
         let sheetID = model.presentedSheet?.id
         let approvalID = model.appUpdates.quitApproval?.id
         return Binding(get: {
-            if let sheet = model.presentedSheet, let folder = model.folder {
-                return .folder(sheet.id, sheet.value, model.screen(for: folder))
+            if let sheet = model.presentedSheet {
+                switch sheet.value {
+                case .editor(let rule):
+                    return model.folder.map { .editor(sheet.id, rule, model.screen(for: $0)) }
+                case .restore(let backup):
+                    return model.folder.map { .restore(sheet.id, backup, model.screen(for: $0)) }
+                case .copyRules(let source, let initial): return .copy(sheet.id, source, initial)
+                case .group(let group): return .group(sheet.id, group)
+                }
             }
             if let request = model.appUpdates.quitApproval { return .approval(request.id) }
             return nil
@@ -50,9 +62,13 @@ struct WorkspaceView: View {
         .tint(.pine)
         .sheet(item: presentation, onDismiss: model.sheetClosed) { modal in
             switch modal {
-            case .folder(_, .editor(let rule), let screen): RuleEditor(model: screen, original: rule)
-            case .folder(_, .restore(let backup), let screen): ImportSheet(model: screen, backup: backup)
-            case .folder(let id, .copyRules(let source, let ruleID), _):
+            case .editor(_, let rule, let screen): RuleEditor(model: screen, original: rule)
+            case .restore(_, let backup, let screen): ImportSheet(model: screen, backup: backup)
+            case .group(let id, let group):
+                GroupEditor(config: model.config, original: group, selection: model.destination == .folder ? model.selection : nil) { draft in
+                    try model.saveGroup(draft, presentation: id)
+                }
+            case .copy(let id, let source, let ruleID):
                 CopyRulesSheet(source: source, initial: ruleID,
                                destinations: model.config.folders.filter { $0.id != source.id }) { ids, target in
                     try model.copyRules(ids, to: target, presentation: id)

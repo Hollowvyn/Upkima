@@ -9,6 +9,7 @@ enum Sheet {
     case editor(Rule?)
     case restore(Backup)
     case copyRules(WatchedFolder, UUID?)
+    case group(FolderGroup?)
 }
 
 extension AppSession {

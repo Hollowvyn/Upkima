@@ -87,6 +87,7 @@ extension AppSession {
             }
         }
         result += [
+            Command("New folder group", "folder.badge.plus") { self.editGroup() },
             Command("Add folder", "folder.badge.plus", "⌘O") { self.chooseFolder() },
             Command("App Updates", "arrow.triangle.2.circlepath") { self.showAppUpdates() },
             Command("App Cleaner", "sparkles.rectangle.stack") { self.showAppCleaner() },
@@ -102,6 +103,29 @@ extension AppSession {
         }
         if !appCleaner.smartDeleteProposals.isEmpty {
             result.append(Command("Review Leftovers", "trash") { self.showSmartDelete() })
+        }
+        for (index, group) in config.sidebarGroups.enumerated() {
+            let key = "group-\(group.id)"
+            result.append(Command("Edit group \(group.name)", "pencil", id: "\(key)-edit") {
+                self.editGroup(group)
+            })
+            let toggle = group.collapsed ? "Expand" : "Collapse"
+            result.append(Command("\(toggle) group \(group.name)", "sidebar.left", id: "\(key)-toggle") {
+                self.changeGroup(group, .toggle)
+            })
+            if index > 0 {
+                result.append(Command("Move group \(group.name) up", "arrow.up", id: "\(key)-up") {
+                    self.changeGroup(group, .up)
+                })
+            }
+            if index + 1 < config.sidebarGroups.count {
+                result.append(Command("Move group \(group.name) down", "arrow.down", id: "\(key)-down") {
+                    self.changeGroup(group, .down)
+                })
+            }
+            result.append(Command("Ungroup \(group.name)", "folder", id: "\(key)-ungroup") {
+                self.changeGroup(group, .ungroup)
+            })
         }
         for item in config.folders {
             let id = item.id

@@ -38,6 +38,61 @@ struct AutomationIntegrationTests {
         return session
     }
 
+    @Test func sidebarGroupsLeaveLiveWatchesAndExistingFilesAlone() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let first = try watch(inbox)
+        let second = try watch(root.appending(component: "Personal"))
+        let receipt = inbox.appending(component: "Existing.pdf")
+        try Data([1]).write(to: receipt)
+        let session = try await open(root, folders: [first, second])
+        defer { session.runtime?.shutdown() }
+        let repository = try #require(session.repository)
+        let original = session.config.folders
+        let revision = try repository.revision(first.id)
+
+        func run(_ query: String) throws {
+            session.palette()
+            session.searchCommands(query)
+            try #require(session.commands.count == 1)
+            session.runCommand()
+        }
+
+        let work = FolderGroup(name: "Work", members: [first.id])
+        try run("New folder group")
+        let token = try #require(session.presentedSheet?.id)
+        try session.saveGroup(work, presentation: token)
+        #expect(throws: StorageError.self) { try session.saveGroup(work, presentation: token) }
+        var studio = FolderGroup(name: "Studio", members: [second.id])
+        try run("New folder group")
+        try session.saveGroup(studio, presentation: #require(session.presentedSheet?.id))
+        try run("Edit group Studio")
+        studio.name = "Projects"
+        studio.members.insert(first.id)
+        try session.saveGroup(studio, presentation: #require(session.presentedSheet?.id))
+        try run("Move group Projects up")
+        try run("Collapse group Projects")
+        studio.collapsed = true
+        let saved = try repository.load()
+        #expect(saved.sidebarGroups.first == studio)
+        #expect(saved.sidebarGroups.last?.id == work.id)
+        #expect(saved.sidebarGroups.last?.members.isEmpty == true)
+        #expect(Backup(saved).configuration.sidebarGroups.isEmpty)
+        try run("Ungroup Work")
+        #expect(session.config.sidebarGroups == [studio])
+        try run("Ungroup Projects")
+        #expect(session.config.sidebarGroups.isEmpty)
+        #expect(try repository.load().folders == original)
+        #expect(try repository.revision(first.id) == revision)
+        #expect(session.active == [first.id, second.id])
+        // Have the live watcher process a new arrival before checking the original file.
+        try Data([2]).write(to: inbox.appending(component: "New.pdf"))
+        try await waitFor { session.history.contains { $0.source == "New.pdf" } }
+        #expect(session.history.count == 1)
+        #expect(try Data(contentsOf: receipt) == Data([1]))
+    }
+
     @Test func retryWaitsForTheJournaledRename() async throws {
         let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

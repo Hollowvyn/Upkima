@@ -67,6 +67,24 @@ struct AppSessionRulesTests {
         #expect(try model.repository?.load().folders[1].rules[1].name == "Work invoices")
     }
 
+    @Test func legacyFoldersAndInvalidGroupEdits() throws {
+        let legacy = Data(#"{"folders":[],"checkUpdates":false}"#.utf8)
+        var config = try JSONDecoder().decode(Configuration.self, from: legacy)
+        #expect(config.sidebarGroups.isEmpty)
+        let folder = WatchedFolder(path: "/Inbox")
+        config.folders = [folder]
+        try config.setGroup(FolderGroup(name: "  Work  ", members: [folder.id]))
+        #expect(config.sidebarGroups.first?.name == "Work")
+        let original = config
+        for invalid in [FolderGroup(name: "work"), FolderGroup(name: "  "),
+                        FolderGroup(name: "Other", members: [UUID()])] {
+            #expect(throws: RuleError.self) { try config.setGroup(invalid) }
+            #expect(config == original)
+        }
+        config.removeFolder(id: folder.id)
+        #expect(config.sidebarGroups.first?.members.isEmpty == true)
+    }
+
     @Test func rowActionsRespectFolderPositionAndDestination() async throws {
         let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
