@@ -102,10 +102,8 @@ public enum Engine {
             throw RuleError("Use a rule name of 1–80 characters on one line.")
         }
         if let rows = rule.additionalConditions {
-            guard (1...32).contains(rows.count), Set(rows.map(\.id)).count == rows.count else {
-                throw RuleError("Use 1–32 distinct condition rows.")
-            }
-            for row in rows { try row.validate(for: rule) }
+            var ids = Set<UUID>()
+            try RuleCondition.validate(rows, for: rule, depth: 0, ids: &ids)
         }
         try rule.conditions?.validate(text: rule.contains)
         if rule.conditions?.ageBasis == .archiveTransfer {
@@ -211,7 +209,7 @@ public enum Engine {
                 guard index == file.first || rule.acceptsName(name, ext: file.ext) else { continue }
                 if let checks = rows[index], rule.keepNewest != nil || rule.needsClockEvidence {
                     guard checks.result(for: rule, name: name, ext: file.ext, file: file.original,
-                                        now: now, skippingAge: true) == true else { continue }
+                                        now: now, skippingAge: true) != false else { continue }
                 }
                 let date = rule.clock(for: name, file: file.original, now: now)
                 if rule.needsClockEvidence && date == nil {
@@ -247,7 +245,7 @@ public enum Engine {
                     let result = checks.result(for: rule, name: name, ext: file.ext, file: file.original, now: now)
                     if result == false { continue }
                     if result == nil {
-                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs a reliable local date. Review this file manually.")) }
+                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs unavailable file information. Review this file manually.")) }
                         continue nextFile
                     }
                 }

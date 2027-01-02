@@ -64,7 +64,7 @@ struct RuleDraft: Equatable {
     }
     var usesLifecycleOptions: Bool {
         effect == .rename || (effect == .move && rule.datedArchive == true)
-            || rows.contains { $0.field == .age } || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
+            || rows.contains(where: \.isTimed) || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
     }
 
     var parsedRule: Rule {
