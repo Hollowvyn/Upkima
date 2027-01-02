@@ -38,6 +38,40 @@ struct AutomationIntegrationTests {
         return session
     }
 
+    @Test func healthShowsTransferSlowScanStallAndRecoveryWithoutTouchingFiles() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Private Inbox")
+        let folder = try watch(inbox)
+        let session = try await open(root, folders: [folder])
+        let runtime = try #require(session.runtime)
+        defer { runtime.shutdown() }
+        let marker = inbox.appending(component: "Private.pdf.part")
+        try Data([42]).write(to: marker)
+        try await waitFor { runtime.health(folder.id)?.transfers == 1 }
+        let sample = try #require(runtime.health(folder.id))
+        #expect(sample.status(at: Date()) == "Waiting for transfer")
+        let last = try #require(sample.lastCheck)
+        var slow = sample
+        slow.scanningSince = last
+        #expect(slow.status(at: last.addingTimeInterval(11)) == "Slow scan")
+        #expect(slow.status(at: last.addingTimeInterval(121)) == "Watch stalled")
+        slow.disconnected = true
+        #expect(slow.status(at: last.addingTimeInterval(121)) == "Waiting for drive")
+        let encoded = try JSONEncoder().encode(WatchHealth.diagnostics([sample]))
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("Private"))
+        for _ in 0..<500 { _ = runtime.health(folder.id)?.summary(at: Date()) }
+        #expect(runtime.health(folder.id)?.scans == sample.scans)
+        #expect(session.history.isEmpty)
+        #expect(try Data(contentsOf: marker) == Data([42]))
+        try FileManager.default.removeItem(at: marker)
+        for i in 0..<256 { try Data([1]).write(to: inbox.appending(component: "Sample-\(i).txt")) }
+        try await waitFor { runtime.health(folder.id)?.settling == 256 }
+        try await waitFor { runtime.health(folder.id)?.pending == 0 }
+        #expect(runtime.health(folder.id)?.status(at: Date()) == "Watching")
+        #expect(session.history.isEmpty)
+    }
+
     @Test func offlineAtStartupKeepsApprovalUntilExplicitPause() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

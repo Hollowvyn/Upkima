@@ -119,6 +119,7 @@ extension AppSession {
         let sheetID = presentedSheet?.id
         let protected = config.effectiveProtectedDirectoryPaths
         return FolderScreen(folder: folder, page: page, watching: active.contains(folder.id),
+                            health: { [weak self] in self?.runtime?.health(folder.id) },
                             issue: issues[folder.id], loading: work != nil, review: review,
                             activityModel: activityModel, send: { [weak self] action in
             guard let self, self.folder == folder else { return }
@@ -142,6 +143,7 @@ extension AppSession {
         case .select(let page): select(folder.id, page: page)
         case .watch(let mode): toggleWatch(includingExisting: mode)
         case .reveal: NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)])
+        case .reselect: chooseFolder()
         case .requestFileSettings: requestFileSettings()
         case .removeFolder: removeFolder()
         case .archiveRetention(let days): changeArchiveRetention(days)

@@ -34,6 +34,7 @@ final class AppSession {
     // distinguishes two successive edits of the same rule.
     var presentedSheet: (id: UUID, value: Sheet)?
     var pendingUpdate: String?
+    @ObservationIgnored private var retryNotice: (UUID, Notice)?
     var notice: Notice?
     var failure: String?
     var work: String? = "Opening local database…"
@@ -239,6 +240,10 @@ final class AppSession {
         guard failure == nil else { return }
         switch event {
         case .changed(let id, let entries):
+            if retryNotice?.0 == id, notice == retryNotice?.1, runtime?.health(id)?.retries == 0 {
+                notice = nil
+                retryNotice = nil
+            }
             do {
                 history = try repository?.history() ?? []
                 if selection == id { review?.removeFiles(named: Set(entries.map(\.source))) }
@@ -247,7 +252,10 @@ final class AppSession {
                 }
             } catch { stopForRecovery(error.localizedDescription) }
         case .retrying(let id, let attempt):
-            if selection == id { tell("File temporarily unavailable. Automatic retry \(attempt) of 3 is scheduled.") }
+            if selection == id {
+                tell("File temporarily unavailable. Automatic retry \(attempt) of 3 is scheduled.")
+                if let notice { retryNotice = (id, notice) }
+            }
         case .unavailable(let id, let message):
             if let repository, let index = config.folders.firstIndex(where: { $0.id == id }) {
                 var next = config

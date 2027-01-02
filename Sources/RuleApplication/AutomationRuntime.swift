@@ -9,6 +9,7 @@ package protocol FolderObserving: AnyObject {
     func staleResumptions(folderID: UUID) -> Set<String>
     func catchUp(folderID: UUID) -> [String: Snapshot]
     func delivery(folderID: UUID, names: Set<String>) -> [String: Snapshot]
+    func health(_ id: UUID) -> WatchHealth?
     func pendingTransfers(in id: UUID) -> [String: Int]
     func isCurrent(_ plan: Plan) -> Bool
     func checkpoint(folderID: UUID, excluding queued: Set<String>) -> WatchBaseline?
@@ -17,6 +18,10 @@ package protocol FolderObserving: AnyObject {
     func didMove(folderID: UUID, names: Set<String>)
     func didFail(folderID: UUID, names: Set<String>)
     func stop(_ id: UUID)
+}
+
+extension FolderObserving {
+    package func health(_ id: UUID) -> WatchHealth? { nil }
 }
 
 package struct EditSession: Equatable, Sendable {
@@ -87,7 +92,9 @@ package final class AutomationRuntime {
     @ObservationIgnored private let coordinator: FileCoordinator
     @ObservationIgnored private let watcher: any FolderObserving
     @ObservationIgnored private let report: (Event) -> Void
+    @ObservationIgnored private var lastHealth: [UUID: WatchHealth] = [:]
     @ObservationIgnored private var holds: [UUID: EditSession] = [:]
+    @ObservationIgnored private var inFlight: [UUID: Int] = [:]
     @ObservationIgnored private var ready: [UUID: Set<String>] = [:]
     @ObservationIgnored private var order: [UUID] = []
     @ObservationIgnored private var consumer: Task<Void, Never>?
@@ -147,6 +154,7 @@ package final class AutomationRuntime {
                 let fresh = checkpoint == nil ? [:] : watcher.catchUp(folderID: id)
                 try repository.admit(fresh, in: folder, consuming: checkpoint, removing: stale)
             }
+            lastHealth[id] = nil
             waiting.remove(id)
             active.insert(id)
             issues[id] = nil
@@ -170,10 +178,12 @@ package final class AutomationRuntime {
     }
 
     package func stop(_ id: UUID) {
+        if let sample = health(id) { lastHealth[id] = sample }
         waiting.remove(id)
         watcher.stop(id)
         active.remove(id)
         ready[id] = nil
+        inFlight[id] = nil
         retries[id] = nil
         planningFailures[id] = nil
         scheduleRetries()
@@ -239,6 +249,18 @@ package final class AutomationRuntime {
             self.schedule()
             self.scheduleArchiveAlarm()
         }
+    }
+
+    package func health(_ id: UUID) -> WatchHealth? {
+        guard active.contains(id) || issues[id] != nil else { return nil }
+        var result = watcher.health(id) ?? lastHealth[id] ?? WatchHealth()
+        result.disconnected = waiting.contains(id)
+        result.stopped = !active.contains(id)
+        if !result.stopped {
+            result.queued = (ready[id]?.count ?? 0) + (inFlight[id] ?? 0)
+            result.retries = retries[id]?.count ?? 0
+        }
+        return result
     }
 
     package func pendingTransfers(in id: UUID) -> [String: Int] {
@@ -360,6 +382,8 @@ package final class AutomationRuntime {
                 }
                 scheduleRetries()
                 guard !candidates.isEmpty else { continue }
+                inFlight[id] = candidates.count
+                defer { inFlight[id] = nil }
                 let plans: [Plan]
                 do {
                     plans = try await coordinator.plans(folder, names: Set(candidates.keys))
@@ -389,7 +413,9 @@ package final class AutomationRuntime {
                 try repository.retire(finished, in: id)
                 var results: [Activity] = []
                 var deferred: Set<String> = []
+                inFlight[id] = plans.count
                 for plan in plans {
+                    defer { inFlight[id]? -= 1 }
                     let name = plan.source.lastPathComponent
                     guard let item = candidates[name] else { continue }
                     guard !stopped, active.contains(id) else { break }

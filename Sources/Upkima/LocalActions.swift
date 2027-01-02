@@ -153,13 +153,13 @@ extension AppSession {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "\(AppBuild.name) \(diagnostics ? "Diagnostics" : "Backup").json"
         panel.message = diagnostics
-            ? "Includes versions, counts and service status only. No names, paths, file contents or activity entries."
+            ? "Includes versions, counts, scan timings and service status only. No names, paths, file contents or activity entries."
             : "This plain JSON includes folder paths, rules and preferences. Save it somewhere private outside a watched folder."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let data: Data
             if diagnostics {
-                let info: [String: Any] = [
+                var info: [String: Any] = [
                     "version": Updates.version, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                     "folders": config.folders.count, "watching": active.count,
                     "watchIssues": issues.count, "rules": config.folders.reduce(0) { $0 + $1.rules.count },
@@ -167,6 +167,7 @@ extension AppSession {
                     "hotkeyRegistered": hotkeyWorks, "loginItemStatus": login.rawValue,
                     "checksEnabled": config.checkUpdates
                 ]
+                info["watchHealth"] = WatchHealth.diagnostics(config.folders.compactMap { runtime?.health($0.id) })
                 data = try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
             } else { data = try Backup(config).encoded() }
             try data.write(to: url, options: .atomic)

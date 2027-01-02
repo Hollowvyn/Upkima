@@ -42,6 +42,12 @@ package struct WatchRoot: Sendable {
         let request: ScanRequest
         let present: Set<String>
         let ready: [String: Snapshot]
+        let markers: Set<String>
+    }
+
+    private func transferMarker(_ name: String) -> Bool {
+        let suffix = (name as NSString).pathExtension.lowercased()
+        return !suffix.isEmpty && SystemFileFilter.transferMarkers.contains("." + suffix)
     }
 
     package func snapshot() throws -> [String: Snapshot] {
@@ -87,10 +93,12 @@ package struct WatchRoot: Sendable {
                 }
             }
             _ = try open()
-            return Inventory(request: request, present: present, ready: files)
+            return Inventory(request: request, present: present, ready: files,
+                             markers: Set(present.filter { files[$0] == nil && transferMarker($0) }))
         }
         let children = try dir.list()
         var files: [String: Snapshot] = [:]
+        var markers = Set<String>()
         files.reserveCapacity(max(0, children.count - protected.count))
         for name in children {
             try Task.checkCancellation()
@@ -99,10 +107,10 @@ package struct WatchRoot: Sendable {
             if let origin = protected[name], dir.stillContains(name, origin: origin) { continue }
             if let file = try dir.readyFile(name, readArrival: readArrival, readOpened: readOpened) {
                 files[name] = file
-            }
+            } else if transferMarker(name) { markers.insert(name) }
         }
         _ = try open()
-        return Inventory(request: .full, present: Set(children), ready: files)
+        return Inventory(request: .full, present: Set(children), ready: files, markers: markers)
     }
 }
 

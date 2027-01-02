@@ -273,6 +273,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         icon.menu = menu
     }
 
+    @objc private func reviewWatch(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        show()
+        model.select(id)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         func item(_ name: String, _ action: Selector, enabled: Bool = true) {
@@ -286,6 +292,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item(label, #selector(show), enabled: false)
         item("Open \(AppBuild.name)", #selector(show))
         item(model.hotkeyWorks ? "Search Commands…     \(AppBuild.shortcut)" : "Search Commands…", #selector(commands), enabled: ready)
+        let watches = NSMenu()
+        for folder in model.config.folders {
+            guard let sample = model.runtime?.health(folder.id) else { continue }
+            let row = watches.addItem(withTitle: "\(folder.title) — \(sample.summary(at: Date()))",
+                                      action: #selector(reviewWatch(_:)), keyEquivalent: "")
+            row.target = self
+            row.representedObject = folder.id
+            row.isEnabled = ready
+        }
+        if watches.numberOfItems > 0 {
+            watches.autoenablesItems = false
+            menu.addItem(withTitle: "Review Watches", action: nil, keyEquivalent: "").submenu = watches
+        }
         if model.destination == .folder, let folder = model.folder, model.canPreview {
             menu.addItem(.separator())
             item("Preview \(folder.title)", #selector(preview), enabled: ready)

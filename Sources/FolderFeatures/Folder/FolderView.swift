@@ -12,6 +12,9 @@ package struct FolderView: View {
             FolderHeader(model: model, folder: folder)
             FolderTabs(selection: model.page) { model.send(.select($0)) }
             Divider()
+            if model.watching || model.issue != nil {
+                WatchHealthRow(model: model)
+            }
             if let issue = model.issue {
                 Banner(notice: Notice(text: issue, error: true)).padding(.top, 10)
             }
@@ -22,6 +25,33 @@ package struct FolderView: View {
             case .activity: ActivityList(model: model).id(folder.id)
             }
         }.padding(.horizontal, 28).padding(.top, 42)
+    }
+}
+
+private struct WatchHealthRow: View {
+    let model: FolderScreen
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { context in
+            if let sample = model.health() {
+                HStack {
+                    Label(sample.summary(at: context.date),
+                          systemImage: sample.stopped ? "exclamationmark.triangle" : "waveform.path.ecg")
+                        .foregroundStyle(sample.stopped ? Color.orange : Color.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer()
+                    if sample.disconnected {
+                        Button("Pause") { model.send(.watch(nil)) }
+                    } else if sample.stopped {
+                        Button("Reselect Folder…") { model.send(.reselect) }
+                    } else if model.page != .activity {
+                        Button("Review Activity") { model.send(.select(.activity)) }
+                    }
+                }
+                .font(.callout).buttonStyle(.link).padding(.top, 10)
+                .help("Latest scan \(sample.lastMilliseconds) ms. Pause before reviewing access or restarting a stalled watch.")
+            }
+        }
     }
 }
 
