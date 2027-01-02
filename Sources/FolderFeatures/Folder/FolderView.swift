@@ -43,7 +43,8 @@ private struct FolderHeader: View {
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).font(.callout).help(folder.path)
             }
             Spacer()
-            WatchMenu(watching: model.watching, includeExisting: folder.includeExisting == true,
+            WatchMenu(watching: model.watching, waiting: folder.watching && !model.watching,
+                      includeExisting: folder.includeExisting == true,
                       toggle: { model.send(.watch($0)) })
                 .disabled(!model.canWatch)
             Menu {
@@ -118,19 +119,21 @@ private struct ArchiveReviewSettings: View {
 
 private struct WatchMenu: View {
     let watching: Bool
+    let waiting: Bool
     let includeExisting: Bool
     let toggle: (Bool?) -> Void
 
     private var title: String {
+        if waiting { return "Waiting for Drive" }
         guard watching else { return "Start Auto-Move" }
         return includeExisting ? "Auto · Existing & New" : "Auto · New Files"
     }
 
     var body: some View {
         Menu {
-            if watching { Button("Pause Automatic Moves") { toggle(nil) } }
-            Button("Auto-Move New Files Only") { toggle(false) }.disabled(watching && !includeExisting)
-            Button("Auto-Move Existing & New Files") { toggle(true) }.disabled(watching && includeExisting)
+            if watching || waiting { Button("Pause Automatic Moves") { toggle(nil) } }
+            Button("Auto-Move New Files Only") { toggle(false) }.disabled(waiting || (watching && !includeExisting))
+            Button("Auto-Move Existing & New Files") { toggle(true) }.disabled(waiting || (watching && includeExisting))
         } label: {
             Label(title, systemImage: watching ? "bolt.fill" : "play.fill")
         }.menuStyle(.borderedButton).fixedSize()

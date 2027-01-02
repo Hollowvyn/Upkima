@@ -79,7 +79,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         self.model = model
     }
 
+    @objc private func volumeChanged(_ note: Notification) {
+        if note.name == NSWorkspace.willUnmountNotification,
+           let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
+            model.volumesChanged(ejecting: url.path)
+            // An eject can be cancelled without another mount notification.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.model.volumesChanged()
+            }
+        } else { model.volumesChanged() }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        for name in [NSWorkspace.willUnmountNotification, NSWorkspace.didUnmountNotification,
+                     NSWorkspace.didMountNotification, NSWorkspace.didWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(volumeChanged(_:)),
+                                                               name: name, object: nil)
+        }
         setupMenu()
         if !model.testing {
             AppUpdateServices.prepareNotifications()
@@ -272,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if model.destination == .folder, let folder = model.folder, model.canPreview {
             menu.addItem(.separator())
             item("Preview \(folder.title)", #selector(preview), enabled: ready)
-            let actionTitle = model.active.contains(folder.id) ? "Pause " :
+            let actionTitle = folder.watching ? "Pause " :
                 (folder.includeExisting == true ? "Auto-Move Existing and New in " : "Watch New Files in ")
             item(actionTitle + folder.title, #selector(toggle), enabled: ready && model.canWatch)
         }

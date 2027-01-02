@@ -100,6 +100,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_VOLUME_ONLY"] == "1" {
+                try await checkVolume(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -683,6 +688,90 @@ extension AppDelegate {
         try await settle()
         await model.open()
         print("PASS · Simulated busy destination → three retries → one live move")
+    }
+
+    private func checkVolume(in root: URL) async throws {
+        let fm = FileManager.default
+        let name = "Field-" + UUID().uuidString.prefix(8)
+        let mount = URL(filePath: "/Volumes/\(name)", directoryHint: .isDirectory)
+        let folder = mount.appending(component: "Camera")
+        let source = folder.appending(component: "Portrait.jpg")
+        let original = root.appending(component: "original.dmg")
+        let replacement = root.appending(component: "replacement.dmg")
+        let local = root.appending(component: "Local")
+        try fm.createDirectory(at: local, withIntermediateDirectories: false)
+        model.add(local)
+        let rule = Rule(name: "Collect photos", extensions: ["jpg"], destination: "Photos")
+        guard let other = model.folder?.id, model.changeRules({ $0 = [rule] }) else {
+            throw TestFailure(message: "Missing local watch")
+        }
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        for image in [original, replacement] {
+            try await disk(["create", "-quiet", "-size", "64m", "-fs", "APFS", "-volname", String(name), image.path])
+        }
+        guard !fm.fileExists(atPath: mount.path) else { throw TestFailure(message: "Mount already exists") }
+        try await disk(["attach", "-nobrowse", "-noautoopen", original.path])
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            model.add(folder)
+            guard let watched = model.folder, watched.volumeMount == mount.path,
+                  model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "No verified volume") }
+            let id = watched.id
+            model.toggleWatch(includingExisting: false)
+            try await settle()
+            try Data([1]).write(to: source)
+            try await Task.sleep(for: .seconds(2))
+            guard model.runtime?.pendingTransfers(in: id)["Portrait.jpg"] != nil else {
+                throw TestFailure(message: "Expected pending photo before eject")
+            }
+            try await disk(["detach", mount.path])
+            try await Task.sleep(for: .seconds(4))
+            guard model.runtime?.waiting.contains(id) == true, model.active.contains(other),
+                  !fm.fileExists(atPath: mount.path), try model.repository?.checkpoint(for: id) != nil else {
+                throw TestFailure(message: "Missing waiting state or checkpoint")
+            }
+            try await disk(["attach", "-nobrowse", "-noautoopen", original.path])
+            let deadline = ContinuousClock.now + .seconds(18)
+            while !model.history.contains(where: { $0.folderID == id }), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard model.active.isSuperset(of: [other, id]),
+                  try Data(contentsOf: folder.appending(path: "Photos/Portrait.jpg")) == Data([1]),
+                  !fm.fileExists(atPath: source.path) else { throw TestFailure(message: "Failed to resume original") }
+            model.router.select(id, page: .activity)
+            try await Task.sleep(for: .seconds(4))
+            try await disk(["detach", mount.path])
+            try await Task.sleep(for: .seconds(1))
+            try await disk(["attach", "-nobrowse", "-noautoopen", replacement.path])
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            try Data([2]).write(to: source)
+            try await Task.sleep(for: .seconds(7))
+            guard model.active.contains(other), !model.active.contains(id), model.folder?.watching == false,
+                  model.history.filter({ $0.folderID == id }).count == 1,
+                  try Data(contentsOf: source) == Data([2]),
+                  !fm.fileExists(atPath: folder.appending(component: "Photos").path) else {
+                throw TestFailure(message: "Replacement should be paused and untouched")
+            }
+            try await disk(["detach", mount.path])
+        } catch {
+            model.runtime?.shutdown()
+            if fm.fileExists(atPath: mount.path) { try? await disk(["detach", mount.path]) }
+            throw error
+        }
+        print("PASS · Pending photo → unmount → original resumes once → same-name replacement blocked")
+    }
+
+    private func disk(_ arguments: [String]) async throws {
+        let status = try await Task.detached {
+            let task = Process()
+            task.executableURL = URL(filePath: "/usr/bin/hdiutil")
+            task.arguments = arguments
+            try task.run()
+            task.waitUntilExit()
+            return task.terminationStatus
+        }.value
+        if status != 0 { throw TestFailure(message: "hdiutil failed \(arguments): \(status)") }
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

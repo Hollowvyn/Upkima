@@ -182,6 +182,17 @@ package struct FolderRepository: Sendable {
         try records.read().work?.revisions[id] ?? 0
     }
 
+    package func saveWaitingCheckpoint(_ checkpoint: WatchBaseline) throws {
+        try records.transaction { state in
+            state.checkpoints.removeAll { $0.folderID == checkpoint.folderID }
+            state.checkpoints.append(checkpoint)
+        }
+    }
+
+    package func checkpoint(for id: UUID) throws -> WatchBaseline? {
+        try records.read().checkpoints.first { $0.folderID == id }
+    }
+
     package func saveCheckpoints(_ checkpoints: [WatchBaseline]) throws {
         try records.transaction { state in
             let allowed = Set(state.configuration.folders.filter { $0.watching && $0.includeExisting != true }.map(\.id))

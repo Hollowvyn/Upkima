@@ -91,7 +91,7 @@ extension AppSession {
     func toggleWatch(includingExisting: Bool? = nil, approved: WatchedFolder? = nil) {
         guard !busy, canWatch, let folder, let runtime,
               let index = config.folders.firstIndex(where: { $0.id == folder.id }) else { return }
-        if active.contains(folder.id), includingExisting == nil {
+        if folder.watching, includingExisting == nil {
             var next = config
             next.folders[index].watching = false
             if save(next) { runtime.stop(folder.id); tell("Watching paused. Manual previews still work.") }

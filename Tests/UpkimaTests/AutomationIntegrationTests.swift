@@ -38,6 +38,56 @@ struct AutomationIntegrationTests {
         return session
     }
 
+    @Test func offlineAtStartupKeepsApprovalUntilExplicitPause() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = try watch(root.appending(component: "Local"))
+        var absent = local
+        absent.id = UUID()
+        absent.path = "/Volumes/Upkima-\(UUID())/Input"
+        absent.selection?.volumeID = UUID().uuidString
+        let session = AppSession(directory: root.appending(component: "Store"), testing: true)
+        var config = Configuration()
+        config.folders = [absent, local]
+        let repository = FolderRepository(try Store(directory: session.directory, testing: true))
+        try repository.commit(config, replacing: Configuration())
+        await session.open()
+        defer { session.runtime?.shutdown() }
+        #expect(session.active == [local.id])
+        #expect(session.runtime?.waiting == [absent.id])
+        session.volumesChanged()
+        #expect(session.config.folders.first == absent)
+        session.toggleWatch()
+        #expect(session.config.folders.first?.watching == false)
+        #expect(session.runtime?.waiting.isEmpty == true)
+        #expect(session.active == [local.id])
+    }
+
+    @Test func disconnectCheckpointSurvivesQuitAndResumesOnlyNewArrivals() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let folder = try watch(inbox)
+        let old = inbox.appending(component: "Before.pdf")
+        try Data([1]).write(to: old)
+        let session = try await open(root, folders: [folder])
+        let runtime = try #require(session.runtime)
+        defer { runtime.shutdown() }
+        runtime.waitForVolume(folder.id)
+        runtime.waitForVolume(folder.id)
+        try runtime.checkpoint()
+        let checkpoint = try #require(try session.repository?.checkpoint(for: folder.id))
+        let new = inbox.appending(component: "After.pdf")
+        try Data([2]).write(to: new)
+        runtime.resumeAfterCancelledQuit()
+        try await runtime.start(folder, checkpoint: checkpoint)
+        #expect(runtime.waiting.isEmpty)
+        #expect(try session.repository?.checkpoint(for: folder.id) == nil)
+        try await waitFor { session.history.count == 1 }
+        #expect(session.history.first?.source == "After.pdf")
+        #expect(try Data(contentsOf: old) == Data([1]))
+    }
+
     #if DEBUG
     @Test(arguments: ["recovers", "exhausted", "permission", "conflict", "pause", "lateConflict"])
     func automaticRetryIsBoundedAndRevalidates(_ scenario: String) async throws {

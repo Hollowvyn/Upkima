@@ -140,6 +140,7 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
 }
 
 package struct FolderStamp: Codable, Sendable, Equatable {
+    package var volumeID: String?
     package let inode: UInt64
     package let seconds: Int
     package let nanos: Int

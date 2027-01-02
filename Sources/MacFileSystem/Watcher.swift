@@ -485,8 +485,10 @@ public final class ArrivalWatcher {
     }
 
     private func fail(_ id: UUID, _ error: Error) {
-        stop(id)
+        // The owner can checkpoint pending arrivals before a disconnected
+        // subscription is torn down.
         onIssue(id, error.localizedDescription)
+        stop(id)
     }
 
     public func stop(_ id: UUID) {
