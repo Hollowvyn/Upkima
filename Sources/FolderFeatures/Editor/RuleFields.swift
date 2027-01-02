@@ -28,6 +28,18 @@ struct RuleFields: View {
                             .labelsHidden()
                     }
                 }
+                Toggle("Extract fields from the filename", isOn: Binding(
+                    get: { draft.rule.filenamePattern != nil },
+                    set: { draft.rule.filenamePattern = $0 ? FilenamePattern("{project}-{number}") : nil }
+                )).toggleStyle(.checkbox)
+                if draft.rule.filenamePattern != nil {
+                    TextField("Filename pattern", text: Binding(
+                        get: { draft.rule.filenamePattern?.text ?? "" },
+                        set: { draft.rule.filenamePattern = FilenamePattern($0) }
+                    ), prompt: Text("{project}-{number}"))
+                    Text("Match the whole name without its extension. Use {fields} in the subfolder or filename template. Ambiguous matches are skipped.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 ConditionRows(rows: $draft.rows)
                 Picker("Capture type", selection: $draft.rule.captureKind) {
                     Text(draft.effect == .rename ? "Choose capture type" : "Any file")
@@ -60,7 +72,8 @@ struct RuleFields: View {
                         Text("Use the local transfer date (YYYY-MM-DD) for each batch. Keep original filenames. Configure archive cleanup from Folder options.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix)
+                        RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix,
+                                     fields: draft.rule.filenamePattern?.fields ?? [])
                     }
                 } else if draft.effect == .rename {
                     Divider()

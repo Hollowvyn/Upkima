@@ -136,6 +136,7 @@ extension Rule {
         if !extensions.isEmpty { parts.append(extensions.map { "." + $0 }.joined(separator: ", ")) }
         let comparison = conditions?.nameOperator.rawValue ?? "contains"
         if !contains.isEmpty { parts.append("name \(comparison) “\(contains)”") }
+        if let filenamePattern { parts.append(filenamePattern.text) }
         if let captureKind {
             parts.append(captureKind == .screenshot ? "macOS screenshot" : "macOS screen recording")
         }

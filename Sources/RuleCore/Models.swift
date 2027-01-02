@@ -185,6 +185,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var trash: Bool?
     public var conditions: Conditions?
     public var additionalConditions: [RuleCondition]?
+    public var filenamePattern: FilenamePattern?
     public var renamePattern: String?
     /// Restrict matching to captures with verifiable local capture timestamps.
     public var captureKind: CaptureKind?
@@ -310,6 +311,10 @@ extension Configuration {
                 let target = rule.externalDestination?.path ?? folder.path + "/" + rule.destination
                 guard !insideTrash(target) else {
                     throw RuleError("For macOS Trash, select Move to Trash in the rule editor.")
+                }
+                if rule.filenamePattern != nil, rule.externalDestination == nil, rule.destination.contains("{"),
+                   data.split(separator: "/").dropLast().elementsEqual(root.split(separator: "/")) {
+                    throw RuleError("Choose a fixed destination beside the Upkima data directory.")
                 }
                 guard !protected(target) else {
                     throw RuleError("Choose a destination outside the Upkima data directory.")

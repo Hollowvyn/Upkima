@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_PATTERNS_ONLY"] == "1" {
+                try await checkFilenamePatterns(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_DATE_LOGIC_ONLY"] == "1" {
                 try await checkDateConditions(in: folder)
                 status = 0
@@ -330,6 +335,7 @@ extension AppDelegate {
             try await checkConditionGroups(in: folder)
             try await checkDecisionTrace(in: folder)
             try await checkDateConditions(in: folder)
+            try await checkFilenamePatterns(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -484,6 +490,39 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkFilenamePatterns(in root: URL) async throws {
+        let folder = root.appending(component: "Invoices")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in ["Invoice-Atlas-042.pdf", "Invoice-Metro-205.pdf"] {
+            try Data([1]).write(to: folder.appending(component: name))
+        }
+        model.add(folder)
+        var rule = Rule(name: "File invoices", extensions: ["pdf"], destination: "Finance")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Failed to set initial rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.map(\.displayDestination) == ["Finance/Invoice-Atlas-042.pdf", "Finance/Invoice-Metro-205.pdf"]
+        else { throw TestFailure(message: "Expected plain filenames before extraction") }
+        try await Task.sleep(for: .seconds(4))
+        rule.filenamePattern = FilenamePattern("Invoice-{project}-{number}")
+        rule.destination = "{project}"
+        rule.renamePattern = "{number}-{project}"
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(5))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing pattern editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard let review = model.review, review.selectedCount == 2,
+              review.plans.first?.captures == ["project": "Atlas", "number": "042"],
+              review.plans.map(\.displayDestination) == ["Atlas/042-Atlas.pdf", "Metro/205-Metro.pdf"]
+        else { throw TestFailure(message: "Expected two separate project folders and filenames") }
+        try await Task.sleep(for: .seconds(6))
+        print("PASS · Extract two fields → reuse them in the filename and subfolder")
     }
 
     private func checkDateConditions(in root: URL) async throws {

@@ -60,7 +60,7 @@ struct RuleDraft: Equatable {
     var hasRetention: Bool { (limit && effect != .rename) || rule.isTimed }
     var canWatch: Bool { rule.enabled && effect != .protect }
     var hasInput: Bool {
-        !rows.isEmpty || !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
+        rule.filenamePattern != nil || !rows.isEmpty || !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
     }
     var usesLifecycleOptions: Bool {
         effect == .rename || (effect == .move && rule.datedArchive == true)
