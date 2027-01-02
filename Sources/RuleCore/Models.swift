@@ -105,6 +105,7 @@ public struct Configuration: Codable, Equatable, Sendable {
         for i in export.folders.indices {
             for j in export.folders[i].rules.indices {
                 export.folders[i].rules[j].documentMatch?.approval = nil
+                export.folders[i].rules[j].documentMatch?.allowNames = nil
             }
         }
         return export
@@ -359,12 +360,12 @@ extension Configuration {
                 guard !insideTrash(target) else {
                     throw RuleError("For macOS Trash, select Move to Trash in the rule editor.")
                 }
-                if rule.filenamePattern != nil, rule.externalDestination == nil, rule.destination.contains("{"),
+                if !rule.templateFields.isEmpty, rule.externalDestination == nil, rule.destination.contains("{"),
                    data.split(separator: "/").dropLast().elementsEqual(root.split(separator: "/")) {
                     throw RuleError("Choose a fixed destination beside the Upkima data directory.")
                 }
                 if rule.dateFolders != nil {
-                    let dynamic = rule.externalDestination == nil && rule.filenamePattern != nil && rule.destination.contains("{")
+                    let dynamic = rule.externalDestination == nil && !rule.templateFields.isEmpty && rule.destination.contains("{")
                     let prefix = (dynamic ? root : canonical(target)) + "/"
                     guard !data.hasPrefix(prefix), !folders.contains(where: { canonical($0.path).hasPrefix(prefix) }) else {
                         throw RuleError("Choose a date folder outside the parents of watched folders and Upkima data.")

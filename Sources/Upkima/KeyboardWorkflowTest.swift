@@ -135,6 +135,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_INVOICE_FIELDS_ONLY"] == "1" {
+                try await checkInvoiceFields(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -602,6 +607,7 @@ extension AppDelegate {
         try await checkNestedFolders(in: folder)
         try await checkActions(in: folder)
         try await checkTextMatch(in: folder)
+        try await checkInvoiceFields(in: folder)
         try await checkCleanup(in: folder)
         try await checkLifecycle(in: folder)
         try await checkProtectedApplication(in: folder)
@@ -1091,6 +1097,57 @@ extension AppDelegate {
         model.toggleWatch()
         try await settle()
         print("PASS · Metadata → pause blocks reads → approved text match → file only April")
+    }
+
+    private func checkInvoiceFields(in root: URL) async throws {
+        let inbox = root.appending(component: "Invoice names")
+        let source = inbox.appending(component: "April.txt")
+        let target = inbox.appending(path: "2026-04-15/INV-104-April.txt")
+        let bytes = Data("Invoice number: INV-104\nInvoice date: 2026-04-15".utf8)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        try bytes.write(to: source)
+        model.add(inbox)
+        var rule = Rule(name: "Name invoices", extensions: ["txt"], destination: "Invoices")
+        rule.documentMatch = DocumentMatch(term: "invoice")
+        rule.documentMatch?.approval = model.folder?.selection
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not seed invoice rule") }
+        try await settle()
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.first?.displayDestination == "Invoices/April.txt"
+        else { throw TestFailure(message: "Expected fixed invoice destination") }
+        try snapshot("before")
+        try await Task.sleep(for: .seconds(5))
+        rule.documentMatch?.fields = [.date, .number]
+        rule.documentMatch?.allowNames = true
+        rule.destination = "{invoice_date}"
+        rule.renamePattern = "{invoice_number}-{name}"
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(6))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Missing invoice editor") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard let plan = model.review?.plans.first, plan.blockedReason == nil,
+              plan.displayDestination == "2026-04-15/INV-104-April.txt", plan.captures.count == 2
+        else { throw TestFailure(message: "Missing resolved invoice fields") }
+        try snapshot("resolved")
+        try await Task.sleep(for: .seconds(6))
+        try key("\r", 36, .command)
+        try await settle()
+        guard try Data(contentsOf: target) == bytes else { throw TestFailure(message: "Missing invoice") }
+        try snapshot("filed")
+        try await Task.sleep(for: .seconds(5))
+        try key("z", 6, .command)
+        try await settle()
+        guard try Data(contentsOf: source) == bytes else { throw TestFailure(message: "Invoice undo failed") }
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Fixed folder → approved date and invoice number → resolved preview → move and undo")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

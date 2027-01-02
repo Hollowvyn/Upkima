@@ -15,6 +15,79 @@ import Testing
         try body(root, folder)
     }
 
+    private func invoiceFolder(_ original: WatchedFolder) -> WatchedFolder {
+        var folder = original
+        folder.watching = true
+        var rule = Rule(name: "Invoices", extensions: ["txt"], destination: "{invoice_date}")
+        rule.renamePattern = "{invoice_number}-{name}"
+        rule.documentMatch = DocumentMatch(term: "invoice")
+        rule.documentMatch?.approval = folder.selection
+        rule.documentMatch?.fields = [.date, .number]
+        rule.documentMatch?.allowNames = true
+        folder.rules = [rule]
+        return folder
+    }
+
+    @Test func invoiceFieldsRequireDistinctApprovalAndRevalidateBeforeFiling() throws {
+        try withInbox { root, original in
+            var folder = invoiceFolder(original)
+            let bytes = Data("Invoice number: INV-104\nInvoice date: 2024-02-29\nPrivate body".utf8)
+            let file = root.appending(component: "April.txt")
+            try bytes.write(to: file)
+            folder.rules[0].documentMatch?.allowNames = nil
+            var reads = 0
+            #expect(try Engine.scan(folder, reader: { _,_,_ in reads += 1; return nil }).isEmpty)
+            #expect(reads == 0)
+            folder = invoiceFolder(original)
+            var config = Configuration()
+            config.folders = [folder]
+            let archive = Backup(config)
+            #expect(archive.version == 16)
+            let restored = try Backup.decode(archive.encoded()).configuration.folders[0].rules[0]
+            #expect(restored.documentMatch?.approval == nil && restored.documentMatch?.allowNames == nil)
+            let plan = try #require(try Engine.preview(folder).first)
+            #expect(plan.blockedReason == nil)
+            #expect(plan.displayDestination == "2024-02-29/INV-104-April.txt")
+            var changed = plan
+            changed.invoiceValues["invoice_number"] = "INV-999"
+            #expect(throws: RuleError.self) { try Engine.prepare(changed) }
+            try Data("Invoice number: INV-105\nInvoice date: 2024-02-29".utf8).write(to: file)
+            #expect(throws: RuleError.self) { try Engine.prepare(plan) }
+            #expect(!FileManager.default.fileExists(atPath: plan.destination.deletingLastPathComponent().path))
+            try bytes.write(to: file)
+            let current = try #require(try Engine.preview(folder).first)
+            let receipt = try Engine.perform(Engine.prepare(current))
+            #expect(try Data(contentsOf: current.destination) == bytes)
+            #expect(!String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self).contains("Private body"))
+            try Engine.undo(receipt)
+            try Data("occupied".utf8).write(to: current.destination)
+            #expect(try Engine.preview(folder).first?.blockedReason != nil)
+        }
+    }
+
+    @Test func invoiceFieldsBlockMissingAmbiguousMalformedAndUnsafeOutputs() throws {
+        try withInbox { root, original in
+            let folder = invoiceFolder(original)
+            let file = root.appending(component: "April.txt")
+            let date = "Invoice date: 2024-02-29"
+            let number = "Invoice number: INV-104"
+            let attempts = [date, number, date + "\n" + date + "\n" + number, date + "\n" + number + "\n" + number,
+                            "Invoice date: 2023-02-29\n" + number, "Invoice date: 04/05/26\n" + number]
+                + ["../A1", "/tmp/1", "A1/B", "A1\\B", "A1:B", "{name}1", "A1;echo", String(repeating: "1", count: 65)]
+                    .map { date + "\nInvoice number: " + $0 }
+            for text in attempts {
+                try Data(text.utf8).write(to: file)
+                let plan = try #require(try Engine.preview(folder).first)
+                #expect(plan.blockedReason != nil)
+                #expect(throws: RuleError.self) { try Engine.prepare(plan) }
+            }
+            var long = folder
+            long.rules[0].renamePattern = String(repeating: "x", count: 228) + "-{invoice_number}"
+            try Data((date + "\nInvoice number: " + String(repeating: "1", count: 64)).utf8).write(to: file)
+            #expect(try Engine.preview(long).first?.blockedReason != nil)
+        }
+    }
+
     @Test func localTextSpyRequiresAnActiveApprovedRuleAndCheapMatch() throws {
         try withInbox { root, original in
             var folder = original

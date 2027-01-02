@@ -45,6 +45,10 @@ final class RuleEditorViewModel {
                     problem = "Approve local text access for this folder or remove the text condition."
                     return
                 }
+                if let match = draft.rule.documentMatch, draft.rule.enabled, match.fields != nil && match.allowNames != true {
+                    problem = "Approve the invoice details visible in Finder and Activity or remove the fields."
+                    return
+                }
                 try commit(draft.parsedRule, willStart ? start == .all : nil)
                 problem = nil
                 saved = true

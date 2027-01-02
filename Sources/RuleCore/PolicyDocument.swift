@@ -134,7 +134,7 @@ package struct PolicyDocument: Sendable {
         data["prefix"] = map["prefix"] ?? ""
         data["enabled"] = map["enabled"] ?? true
         if let document = map["documentMatch"] as? [String: Any] {
-            try keys(document, allowed: ["term", "negative"], label: "document match")
+            try keys(document, allowed: ["term", "negative", "fields"], label: "document match")
         }
         if let actions = map["orderedActions"] as? [[String: Any]] {
             for action in actions { try keys(action, allowed: ["kind", "value"], label: "action") }

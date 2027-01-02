@@ -147,6 +147,13 @@ public extension Engine {
         }
         try root.requireRuleEndpoint(source, asWatched: true, userProtectedDirectories: userProtectedDirectories)
         try root.verifyRetained(plan.retained)
+        if !plan.invoiceValues.isEmpty {
+            let fields = plan.invoiceValues.keys.compactMap(InvoiceField.init(rawValue:))
+            guard let text = readLocalText(root, source, plan.original),
+                  InvoiceField.extract(fields, from: text) == plan.invoiceValues else {
+                throw RuleError("The invoice fields changed. Preview this file again.")
+            }
+        }
 
         let folder: String
         let output: Directory
