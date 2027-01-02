@@ -22,7 +22,7 @@ struct PreviewList: View {
                 }.padding(.top, 12)
             }
             if let review, review.showUnmatched {
-                UnmatchedList(files: review.unmatched)
+                UnmatchedList(files: review.unmatched, decisions: review.decisions)
             } else if let review, !review.plans.isEmpty {
                 MatchToolbar(review: review, refresh: { model.send(.preview) })
                 FileList(items: review.plans) { plan in
@@ -40,13 +40,20 @@ struct PreviewList: View {
 
 private struct UnmatchedList: View {
     let files: [UnmatchedFile]
+    let decisions: PreviewDecisions?
 
     var body: some View {
         Text("These files won’t move. Your selection in Matches is unchanged.")
             .font(.callout).foregroundStyle(.secondary).padding(.vertical, 12)
         FileList(items: files) { file in
             VStack(alignment: .leading, spacing: 4) {
-                Text(file.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(file.name)
+                HStack {
+                    Text(file.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(file.name)
+                    Spacer()
+                    if let decisions {
+                        ExplainButton(name: file.name, first: files.first?.id == file.id) { decisions.trace(file) }
+                    }
+                }
                 Text(file.reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.vertical, 11)
         }
@@ -81,6 +88,9 @@ private struct MatchRow: View {
         HStack(spacing: 12) {
             Toggle("Select \(name)", isOn: selected).labelsHidden().disabled(plan.blockedReason != nil)
             FileLine(source: name, rule: plan.ruleName, target: plan.displayDestination, error: plan.blockedReason)
+            if let decisions = review.decisions {
+                ExplainButton(name: name, first: review.plans.first?.id == plan.id) { decisions.trace(plan) }
+            }
         }.padding(.vertical, 11)
     }
 }

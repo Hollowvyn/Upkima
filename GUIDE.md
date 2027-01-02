@@ -141,6 +141,7 @@ Select a folder and choose **… → Copy Rules to Folder…** or search for **C
 
 ## Rules and previews
 
+- In Preview, choose **Why?** beside a matched, blocked or unmatched file. **⌘I** opens the first visible result’s explanation. See which checks passed, failed or lacked information, which rule won and what was skipped. The explanation uses the last preview. It leaves your selection and files untouched.
 - Rules run from top to bottom. The first enabled match wins, even when blocked. Click a rule to edit it and use its menu to change priority. A rule needs at least one condition. All specified conditions must pass. List up to 32 comma-separated extensions without dots. Any one extension matches, ignoring case.
 - Use **Add condition** (⇧⌘N for a filename) to add up to 32 more checks. Choose an attribute from its menu, change the comparison or value, and use the minus button to remove a row. For example, combine **Larger than 1 MiB** with **Smaller than 5 MiB**. Each row must pass. The live preview updates as you edit. Rules with extra rows use backup format 5.
 - Choose **Add condition → Group** and set **All**, **Any** or **None**. Add comparisons inside the group. **Group as Any** (⇧⌘G) wraps the extra rows while keeping the original fields required. **Not** inverts one known result. Missing information stays unknown, including under **Not** or **None**. An unresolved rule stops evaluation for review. Groups require at least one child. Use at most four nested groups and 32 rows in total, counting groups. Grouping or negation uses backup format 6.

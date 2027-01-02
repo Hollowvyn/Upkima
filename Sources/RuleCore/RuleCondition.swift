@@ -139,9 +139,10 @@ struct ConditionCheck {
         extensions = row.field == .extensions ? Set(row.extensions) : []
     }
 
-    func matches(_ rule: Rule, name: String, ext: String, file: Snapshot, now: Date, skippingAge: Bool = false) -> Bool? {
+    func matches(_ rule: Rule, name: String, ext: String, file: Snapshot, now: Date, skippingAge: Bool = false,
+                 record: ((RuleCondition, Bool?) -> Void)? = nil) -> Bool? {
         if let match = row.match {
-            return children.result(for: rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge, match: match)
+            return children.result(for: rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge, match: match, record: record)
         }
         if skippingAge && row.field == .age { return nil }
         guard let result = evaluate(rule, name: name, ext: ext, file: file, now: now) else { return nil }
@@ -170,11 +171,14 @@ struct ConditionCheck {
 extension Array where Element == ConditionCheck {
     /// Unknown survives negation. Only a decisive comparison can short-circuit a group.
     func result(for rule: Rule, name: String, ext: String, file: Snapshot, now: Date,
-                skippingAge: Bool = false, match: RuleCondition.Match = .all) -> Bool? {
+                skippingAge: Bool = false, match: RuleCondition.Match = .all,
+                record: ((RuleCondition, Bool?) -> Void)? = nil) -> Bool? {
         guard !isEmpty else { return nil }
         var unknown = false
         for check in self {
-            guard let passed = check.matches(rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge) else {
+            let value = check.matches(rule, name: name, ext: ext, file: file, now: now, skippingAge: skippingAge, record: record)
+            record?(check.row, value)
+            guard let passed = value else {
                 unknown = true
                 continue
             }
