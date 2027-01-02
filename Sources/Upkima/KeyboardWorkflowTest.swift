@@ -140,6 +140,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_WAKE_ACCESS_ONLY"] == "1" {
+                try await checkWakeAccess(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -1148,6 +1153,93 @@ extension AppDelegate {
         model.toggleWatch()
         try await settle()
         print("PASS · Fixed folder → approved date and invoice number → resolved preview → move and undo")
+    }
+
+    private func checkWakeAccess(in root: URL) async throws {
+        let manager = FileManager.default
+        let first = root.appending(component: "Project inbox")
+        let second = root.appending(component: "Other inbox")
+        func start(_ url: URL) async throws -> UUID {
+            try manager.createDirectory(at: url, withIntermediateDirectories: false)
+            model.add(url)
+            let rule = Rule(name: "File reports", extensions: ["pdf"], destination: "Filed")
+            guard model.changeRules({ $0 = [rule] }), let id = model.folder?.id else {
+                throw TestFailure(message: "Could not seed both watches")
+            }
+            try await settle()
+            model.toggleWatch(includingExisting: false)
+            try await settle()
+            return id
+        }
+        func wait(_ message: String, until ready: () -> Bool) async throws {
+            for _ in 0..<150 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw TestFailure(message: message)
+        }
+        let other = try await start(second)
+        let id = try await start(first)
+        let transfer = first.appending(component: "Transfer.pdf")
+        try Data("Ready".utf8).write(to: first.appending(component: "Ready.pdf"))
+        try Data("First".utf8).write(to: transfer)
+        try await wait("Missing pending arrivals") { model.runtime?.pendingTransfers(in: id).count == 2 }
+        try key("r", 15, .command)
+        try await settle()
+        try snapshot("pending")
+        guard model.review?.blockedCount == 2 else { throw TestFailure(message: "Expected both files held") }
+        if ProcessInfo.processInfo.environment["TEST_GUEST_SLEEP"] == "1" {
+            // Only the external guest harness has permission to request system sleep.
+            let marker = URL(filePath: manager.currentDirectoryPath).appending(component: "pending-arrivals")
+            try Data().write(to: marker, options: .withoutOverwriting)
+            try await Task.sleep(for: .seconds(2), clock: .suspending)
+        } else {
+            try await Task.sleep(for: .seconds(2))
+        }
+        model.runtime?.reconcileAfterWake()
+        let writer = try FileHandle(forWritingTo: transfer)
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data(" and last".utf8))
+        try writer.close()
+        try await wait("Did not extend transfer") { model.runtime?.pendingTransfers(in: id)["Transfer.pdf"] == 8 }
+        try key("r", 15, .command)
+        try await settle()
+        try snapshot("extended")
+        try await wait("Missed a pending file") {
+            model.history.filter { $0.folderID == id && $0.canUndo }.count == 2
+        }
+        guard try Data(contentsOf: first.appending(path: "Filed/Transfer.pdf")) == Data("First and last".utf8),
+              try Data(contentsOf: first.appending(path: "Filed/Ready.pdf")) == Data("Ready".utf8)
+        else { throw TestFailure(message: "Incomplete bytes after reconciliation") }
+        model.router.select(id, page: .activity)
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("settled")
+        let mode = try manager.attributesOfItem(atPath: first.path)[.posixPermissions] as? NSNumber ?? 448
+        defer { try? manager.setAttributes([.posixPermissions: mode], ofItemAtPath: first.path) }
+        try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: first.path)
+        model.runtime?.reconcileAfterWake()
+        try await wait("Revoked access did not pause the watch") { model.folder?.watching == false }
+        guard model.runtime?.active.contains(other) == true else { throw TestFailure(message: "Unrelated folder stopped") }
+        try snapshot("denied")
+        try Data("Other".utf8).write(to: second.appending(component: "Other.pdf"))
+        try await wait("Other watch lost its arrival") { model.history.contains { $0.folderID == other && $0.canUndo } }
+        try manager.setAttributes([.posixPermissions: mode], ofItemAtPath: first.path)
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try Data("Back".utf8).write(to: first.appending(component: "Restored.pdf"))
+        try await wait("Restored watch missed a new arrival") { model.history.contains { $0.folderID == id && $0.source == "Restored.pdf" && $0.canUndo } }
+        model.runtime?.reconcileAfterWake()
+        try await Task.sleep(for: .seconds(4))
+        try snapshot("recovered")
+        guard model.history.filter({ $0.folderID == id || $0.folderID == other }).count == 4,
+              try Data(contentsOf: second.appending(path: "Filed/Other.pdf")) == Data("Other".utf8),
+              try Data(contentsOf: first.appending(path: "Filed/Restored.pdf")) == Data("Back".utf8)
+        else { throw TestFailure(message: "Missed or repeated a move") }
+        model.toggleWatch()
+        model.select(other)
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Pending arrival and transfer → reconcile → deny and restore folder access → four moves once")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {
