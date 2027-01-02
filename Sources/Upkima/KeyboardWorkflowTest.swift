@@ -90,6 +90,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_TRANSFERS_ONLY"] == "1" {
+                try await checkSlowTransfer(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -354,6 +359,7 @@ extension AppDelegate {
             try await checkOrdinaryRename(in: folder)
             try await checkDateFolders(in: folder)
             try await checkConflictPolicy(in: folder)
+            try await checkSlowTransfer(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -586,6 +592,54 @@ extension AppDelegate {
         else { throw TestFailure(message: "Expected two unique targets and unchanged original") }
         try await Task.sleep(for: .seconds(6))
         print("PASS · Block two conflicts → skip → two numbered targets without overwrite")
+    }
+
+    private func checkSlowTransfer(in root: URL) async throws {
+        let folder = root.appending(component: "Transfers")
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        let source = folder.appending(component: "Lecture.pdf")
+        let target = folder.appending(path: "Reading/Lecture.pdf")
+        try Data("first chunk".utf8).write(to: source)
+        model.add(folder)
+        let rule = Rule(name: "File lecture notes", extensions: ["pdf"], destination: "Reading")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Missing transfer rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedCount == 1 else { throw TestFailure(message: "Expected initial manual match") }
+        try await Task.sleep(for: .seconds(4))
+        model.toggleWatch(includingExisting: true)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.blockedCount == 1 else { throw TestFailure(message: "Pending transfer was selectable") }
+        try await Task.sleep(for: .seconds(3))
+        guard files.fileExists(atPath: source.path), !files.fileExists(atPath: target.path)
+        else { throw TestFailure(message: "Moved before the final chunk") }
+        let writer = try FileHandle(forWritingTo: source)
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data(" + final chunk".utf8))
+        try writer.close()
+        try await Task.sleep(for: .milliseconds(900))
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.first?.blockedReason?.contains("8 seconds") == true
+        else { throw TestFailure(message: "Missing extended wait after another chunk") }
+        try snapshot("pending-transfer")
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !files.fileExists(atPath: target.path) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await settle()
+        guard try Data(contentsOf: target) == Data("first chunk + final chunk".utf8),
+              model.history.filter({ $0.source == "Lecture.pdf" }).count == 1
+        else { throw TestFailure(message: "Expected one complete file in Reading") }
+        if let id = model.folder?.id { model.router.select(id, page: .activity) }
+        try await Task.sleep(for: .seconds(5))
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Unmarked slow transfer waits for the final chunk and moves once")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

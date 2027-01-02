@@ -13,6 +13,17 @@ public struct PreviewReport: Equatable, Sendable {
         self.unmatched = unmatched
     }
 
+    package func holdingTransfers(_ waiting: [String: Int]) -> Self {
+        guard !waiting.isEmpty else { return self }
+        let reviewed = plans.map { plan in
+            guard plan.blockedReason == nil, plan.archiveSource == nil, let seconds = waiting[plan.displaySource] else { return plan }
+            var held = plan
+            held.blockedReason = "Possible transfer. Auto-Move waits for \(seconds) seconds without changes. Refresh Preview after the write finishes."
+            return held
+        }
+        return Self(plans: reviewed, unmatched: unmatched, decisions: decisions)
+    }
+
     package func mergingArchive(_ archive: Self) -> Self {
         var reserved = Set(plans.filter { $0.blockedReason == nil }.map { $0.destination.path.lowercased() })
         let nested = archive.plans.map { plan in

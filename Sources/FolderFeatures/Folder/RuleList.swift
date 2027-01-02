@@ -62,6 +62,10 @@ private struct WatchStatus: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).fontWeight(.medium).foregroundStyle(watching ? Color.pine : .primary)
             Text(detail).foregroundStyle(.secondary).font(.callout)
+            if watching {
+                Text("Transfers wait for 5–30 seconds without changes. Preview shows pending files.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }

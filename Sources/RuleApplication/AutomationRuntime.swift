@@ -9,6 +9,7 @@ package protocol FolderObserving: AnyObject {
     func staleResumptions(folderID: UUID) -> Set<String>
     func catchUp(folderID: UUID) -> [String: Snapshot]
     func delivery(folderID: UUID, names: Set<String>) -> [String: Snapshot]
+    func pendingTransfers(in id: UUID) -> [String: Int]
     func isCurrent(_ plan: Plan) -> Bool
     func checkpoint(folderID: UUID, excluding queued: Set<String>) -> WatchBaseline?
     func updateRules(_ folder: WatchedFolder)
@@ -213,6 +214,10 @@ package final class AutomationRuntime {
             self.schedule()
             self.scheduleArchiveAlarm()
         }
+    }
+
+    package func pendingTransfers(in id: UUID) -> [String: Int] {
+        watcher.pendingTransfers(in: id)
     }
 
     package func reviewArchivesAfterWake() {
