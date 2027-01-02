@@ -95,6 +95,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_RETRIES_ONLY"] == "1" {
+                try await checkAutomaticRetry(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -360,6 +365,7 @@ extension AppDelegate {
             try await checkDateFolders(in: folder)
             try await checkConflictPolicy(in: folder)
             try await checkSlowTransfer(in: folder)
+            try await checkAutomaticRetry(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -640,6 +646,43 @@ extension AppDelegate {
         model.toggleWatch()
         try await settle()
         print("PASS · Unmarked slow transfer waits for the final chunk and moves once")
+    }
+
+    private func checkAutomaticRetry(in root: URL) async throws {
+        let fixture = RetryWorkflowFixture(failures: 3)
+        await model.open(files: fixture)
+        let folder = root.appending(component: "Incoming")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        model.add(folder)
+        let rule = Rule(name: "File statements", extensions: ["pdf"], destination: "Statements")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Missing retry rule") }
+        try await settle()
+        let source = folder.appending(component: "March.pdf")
+        try Data([42]).write(to: source)
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedCount == 1 else { throw TestFailure(message: "Missing preview") }
+        try await Task.sleep(for: .seconds(3))
+        model.toggleWatch(includingExisting: true)
+        try await settle()
+        let deadline = ContinuousClock.now + .seconds(22)
+        while fixture.count < 3 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        guard model.history.allSatisfy({ $0.source != "March.pdf" }), FileManager.default.fileExists(atPath: source.path)
+        else { throw TestFailure(message: "Retry published an intermediate operation") }
+        try await settle()
+        try snapshot("retrying")
+        while !model.history.contains(where: { $0.source == "March.pdf" }) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard fixture.count == 4, model.history.filter({ $0.source == "March.pdf" }).count == 1,
+              try Data(contentsOf: folder.appending(path: "Statements/March.pdf")) == Data([42])
+        else { throw TestFailure(message: "Expected a single successful automatic retry") }
+        if let id = model.folder?.id { model.router.select(id, page: .activity) }
+        try await Task.sleep(for: .seconds(5))
+        model.toggleWatch()
+        try await settle()
+        await model.open()
+        print("PASS · Simulated busy destination → three retries → one live move")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

@@ -229,6 +229,7 @@ extension Engine {
                     throw RuleError("Another file in this preview has the same destination.")
                 }
             } catch {
+                plan.temporaryBlock = (error as? RuleError)?.temporary == true
                 plan.blockedReason = trash
                     ? renderError ?? "Can’t move this file to Trash. Check for a name conflict or an access restriction."
                     : error.localizedDescription
@@ -242,8 +243,9 @@ extension Engine {
 }
 
 func fileError(_ message: String) -> RuleError {
-    let description = NSError(domain: NSPOSIXErrorDomain, code: Int(errno)).localizedDescription
-    return RuleError("\(message). \(description)")
+    let code = errno
+    let description = NSError(domain: NSPOSIXErrorDomain, code: Int(code)).localizedDescription
+    return RuleError("\(message). \(description)", temporary: [EBUSY, EAGAIN, EINTR, ETIMEDOUT].contains(code))
 }
 
 /// Pin the selected directory while listing, inspecting or applying a plan.

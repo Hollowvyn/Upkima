@@ -13,6 +13,7 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public package(set) var captures: [String: String] = [:]
     public let trash: Bool
     public package(set) var blockedReason: String?
+    package var temporaryBlock = false
     public var displaySource: String { archiveSource?.relativePath ?? source.lastPathComponent }
     public var displayDestination: String {
         if trash { return "Trash/" + source.lastPathComponent }
@@ -54,7 +55,11 @@ public struct Plan: Identifiable, Sendable, Equatable {
 
 package struct RuleError: LocalizedError {
     let message: String
-    package init(_ message: String) { self.message = message }
+    package let temporary: Bool
+    package init(_ message: String, temporary: Bool = false) {
+        self.message = message
+        self.temporary = temporary
+    }
     package var errorDescription: String? { message }
 }
 

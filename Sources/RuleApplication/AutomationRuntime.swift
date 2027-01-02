@@ -73,6 +73,7 @@ package final class RuleService {
 package final class AutomationRuntime {
     package enum Event {
         case changed(UUID, [Activity])
+        case retrying(UUID, Int)
         case unavailable(UUID, String)
         case recovery(String)
     }
@@ -89,6 +90,9 @@ package final class AutomationRuntime {
     @ObservationIgnored private var ready: [UUID: Set<String>] = [:]
     @ObservationIgnored private var order: [UUID] = []
     @ObservationIgnored private var consumer: Task<Void, Never>?
+    @ObservationIgnored private var retries: [UUID: [String: Date]] = [:]
+    @ObservationIgnored private var planningFailures: [UUID: Int] = [:]
+    @ObservationIgnored private var retryAlarm: Task<Void, Never>?
     @ObservationIgnored private var archiveFolders: Set<UUID> = []
     @ObservationIgnored private var archiveDue: Set<UUID> = []
     @ObservationIgnored private var archiveAlarm: Task<Void, Never>?
@@ -155,6 +159,9 @@ package final class AutomationRuntime {
         watcher.stop(id)
         active.remove(id)
         ready[id] = nil
+        retries[id] = nil
+        planningFailures[id] = nil
+        scheduleRetries()
         order.removeAll { $0 == id }
         issues[id] = nil
         archiveFolders.remove(id)
@@ -174,6 +181,9 @@ package final class AutomationRuntime {
     package func didSave(_ folder: WatchedFolder) {
         if !folder.watching { stop(folder.id) }
         else {
+            planningFailures[folder.id] = nil
+            retries[folder.id] = nil
+            scheduleRetries()
             watcher.updateRules(folder)
             updateArchiveSchedule(folder)
         }
@@ -260,6 +270,8 @@ package final class AutomationRuntime {
             guard let queue = try repository.queue(for: id) else { return }
             try repository.retire(queue.candidates(named: names), in: id)
             ready[id]?.subtract(names)
+            for name in names { retries[id]?[name] = nil }
+            scheduleRetries()
         } catch { failStore(error) }
     }
 
@@ -274,6 +286,24 @@ package final class AutomationRuntime {
         } catch let error as WatchCapacityExceeded {
             failed(id, message: error.localizedDescription)
         } catch { failStore(error) }
+    }
+
+    private func scheduleRetries() {
+        retryAlarm?.cancel()
+        retryAlarm = nil
+        guard !stopped, let due = retries.values.compactMap({ $0.values.min() }).min() else { return }
+        retryAlarm = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, min(4, due.timeIntervalSinceNow)))) }
+            catch { return }
+            guard let self, !self.stopped else { return }
+            let now = Date()
+            for (id, pending) in self.retries {
+                let ready = Set(pending.compactMap { $0.value <= now ? $0.key : nil })
+                for name in ready { self.retries[id]?[name] = nil }
+                self.enqueue(id, names: ready)
+            }
+            self.scheduleRetries()
+        }
     }
 
     private func enqueue(_ id: UUID, names: Set<String>) {
@@ -303,11 +333,31 @@ package final class AutomationRuntime {
             do {
                 guard let folder = try repository.load().folders.first(where: { $0.id == id && $0.watching }),
                       let queue = try repository.queue(for: id) else { continue }
-                let candidates = queue.candidates(named: names)
+                let candidates = queue.candidates(named: names).filter { name, item in
+                    if let scheduled = retries[id]?[name], scheduled > Date() { return false }
+                    if let retry = item.retry, retry.due > Date() {
+                        retries[id, default: [:]][name] = retry.due
+                        return false
+                    }
+                    retries[id]?[name] = nil
+                    return true
+                }
+                scheduleRetries()
                 guard !candidates.isEmpty else { continue }
                 let plans: [Plan]
-                do { plans = try await coordinator.plans(folder, names: Set(candidates.keys)) }
-                catch { failed(id, message: error.localizedDescription); continue }
+                do {
+                    plans = try await coordinator.plans(folder, names: Set(candidates.keys))
+                    planningFailures[id] = nil
+                } catch let error as RuleError where error.temporary && (planningFailures[id] ?? 0) < 3 {
+                    guard !stopped, active.contains(id) else { continue }
+                    let attempt = (planningFailures[id] ?? 0) + 1
+                    planningFailures[id] = attempt
+                    let due = Date().addingTimeInterval([1, 2, 4][attempt - 1])
+                    for name in candidates.keys { retries[id, default: [:]][name] = due }
+                    report(.retrying(id, attempt))
+                    scheduleRetries()
+                    continue
+                } catch { failed(id, message: error.localizedDescription); continue }
                 guard !stopped, active.contains(id), let current = try repository.queue(for: id),
                       current.generation == queue.generation else { continue }
                 if finishing || current.revision != queue.revision || holds[id] != nil || manual != nil {
@@ -338,13 +388,20 @@ package final class AutomationRuntime {
                         continue
                     }
                     guard try repository.queue(for: id)?[name]?.id == item.id else { continue }
-                    let result = try await performFileOperation(in: id) {
-                        try await coordinator.move(plan, in: folder, batchID: batchID,
-                                                   automatic: true, candidate: item.id)
+                    do {
+                        let result = try await performFileOperation(in: id) {
+                            try await coordinator.move(plan, in: folder, batchID: batchID,
+                                                       automatic: true, candidate: item.id)
+                        }
+                        results.append(result)
+                        notifyWatcher(result)
+                    } catch let retry as MoveRetry {
+                        guard active.contains(id), !stopped else { break }
+                        retries[id, default: [:]][name] = retry.due
+                        report(.retrying(id, retry.attempt))
                     }
-                    results.append(result)
-                    notifyWatcher(result)
                 }
+                scheduleRetries()
                 enqueue(id, names: deferred)
                 if !stopped, !results.isEmpty { report(.changed(id, results)) }
             } catch { failStore(error) }

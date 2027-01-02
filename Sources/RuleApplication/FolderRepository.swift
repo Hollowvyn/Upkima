@@ -7,6 +7,7 @@ package struct WatchQueue: Codable, Sendable, Equatable {
     package struct Candidate: Codable, Sendable, Equatable {
         let id: UUID
         let observation: Snapshot
+        var retry: MoveRetry?
     }
     var generation = UUID()
     var revision: UInt64 = 0
@@ -152,6 +153,14 @@ package struct FolderRepository: Sendable {
                 let enabledRulesChanged = new?.rules.filter(\.enabled) != old.rules.filter(\.enabled)
                 state.exclusions.removeAll {
                     $0.folderID == old.id && (!sameRoot || (!$0.restored && enabledRulesChanged))
+                }
+                if enabledRulesChanged, var queue = ledger.queues[old.id] {
+                    for index in queue.pages.indices {
+                        for name in queue.pages[index].keys where queue.pages[index][name]?.retry != nil {
+                            queue.pages[index][name]?.retry = nil
+                        }
+                    }
+                    ledger.queues[old.id] = queue
                 }
                 if !sameRoot || new?.watching != true || new?.includeExisting != old.includeExisting {
                     ledger.queues[old.id] = nil
