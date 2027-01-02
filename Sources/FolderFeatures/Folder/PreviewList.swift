@@ -89,6 +89,9 @@ private struct MatchRow: View {
             Toggle("Select \(name)", isOn: selected).labelsHidden().disabled(plan.blockedReason != nil)
             VStack(alignment: .leading, spacing: 4) {
                 FileLine(source: name, rule: plan.ruleName, target: plan.displayDestination, error: plan.blockedReason)
+                ForEach(plan.actionPreview, id: \.self) { line in
+                    Text(line).font(.callout).textSelection(.enabled)
+                }
                 if let policy = plan.conflictPolicy {
                     Text("If taken · \(policy.rawValue)").font(.caption).foregroundStyle(.secondary)
                 }

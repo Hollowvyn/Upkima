@@ -13,11 +13,19 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public package(set) var captures: [String: String] = [:]
     public let trash: Bool
     public package(set) var blockedReason: String?
+    package var outputs: [ActionOutput] = []
+    package var copyFile = false
     package var temporaryBlock = false
     package var nested: NestedParent?
     package var sourcePrefix: String { nested.map { $0.relative + "/" } ?? "" }
     public var displaySource: String { archiveSource?.relativePath ?? sourcePrefix + source.lastPathComponent }
     public var displayDestination: String {
+        if let final = outputs.last {
+            return sourcePrefix + final.url.path.dropFirst(source.deletingLastPathComponent().path.count + 1)
+        }
+        return stepDestination
+    }
+    package var stepDestination: String {
         if trash { return "Trash/" + source.lastPathComponent }
         if renameInPlace { return sourcePrefix + destination.lastPathComponent }
         if externalDestination != nil { return destination.path }
@@ -158,6 +166,7 @@ public enum Engine {
                 _ = try RenameTemplate.subfolder(rule.destination, fields: pattern.placeholders)
             }
         }
+        if let actions = rule.orderedActions { return try rule.validateActions(actions) }
         if rule.renameInPlace == true {
             guard rule.ignore != true, rule.trash != true, rule.keepNewest == nil,
                   rule.datedArchive != true, rule.destination.isEmpty, rule.externalDestination == nil,

@@ -3,13 +3,14 @@ import RuleCore
 
 /// Keep partially typed values and hidden options until preview or save.
 struct RuleDraft: Equatable {
-    enum Effect { case move, trash, protect, rename }
+    enum Effect { case move, trash, protect, rename, sequence }
 
     let isNew: Bool
     var rule: Rule
     var extensions: String
     var limit: Bool
     var count: String
+    var actions: [RuleAction]
     var effect: Effect {
         didSet {
             guard isNew, oldValue != effect,
@@ -30,7 +31,9 @@ struct RuleDraft: Equatable {
         extensions = rule.extensions.joined(separator: ", ")
         limit = rule.keepNewest != nil
         count = String(rule.keepNewest ?? 20)
-        if rule.ignore == true { effect = .protect }
+        actions = rule.orderedActions ?? [RuleAction(.rename, rule.prefix), RuleAction(.move, rule.destination)]
+        if rule.orderedActions != nil { effect = .sequence }
+        else if rule.ignore == true { effect = .protect }
         else if rule.trash == true { effect = .trash }
         else if rule.renameInPlace == true { effect = .rename }
         else { effect = .move }
@@ -57,13 +60,13 @@ struct RuleDraft: Equatable {
         set { rule.additionalConditions = newValue.isEmpty ? nil : newValue }
     }
 
-    var hasRetention: Bool { (limit && effect != .rename) || rule.isTimed }
+    var hasRetention: Bool { (limit && effect != .rename && effect != .sequence) || rule.isTimed }
     var canWatch: Bool { rule.enabled && effect != .protect }
     var hasInput: Bool {
         rule.filenamePattern != nil || !rows.isEmpty || !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
     }
     var usesLifecycleOptions: Bool {
-        effect == .rename || (effect == .move && (rule.datedArchive == true || rule.dateFolders != nil))
+        effect == .sequence || effect == .rename || (effect == .move && (rule.datedArchive == true || rule.dateFolders != nil))
             || rows.contains(where: \.isTimed) || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
     }
 
@@ -78,6 +81,7 @@ struct RuleDraft: Equatable {
         result.extensions = entered.isEmpty ? [] : entered.components(separatedBy: ",").map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+        result.orderedActions = effect == .sequence ? actions : nil
         result.ignore = effect == .protect ? true : nil
         result.trash = effect == .trash ? true : nil
         result.renameInPlace = effect == .rename ? true : nil
@@ -85,7 +89,7 @@ struct RuleDraft: Equatable {
         if effect != .move || result.datedArchive == true { result.dateFolders = nil }
         if !supportsConflictPolicy { result.conflictPolicy = nil }
         result.keepNewest = nil
-        if limit && effect != .protect && effect != .rename {
+        if limit && effect != .protect && effect != .rename && effect != .sequence {
             // Invalid input must reach validation, never silently turn retention off.
             result.keepNewest = count.allSatisfy { $0.isNumber && $0.isASCII } ? Int(count) ?? 0 : 0
         }

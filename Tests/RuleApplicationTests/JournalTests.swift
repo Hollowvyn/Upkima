@@ -14,7 +14,7 @@ private final class JournalFixture {
     let bytes = Data("original".utf8)
     let batch = UUID()
 
-    init() throws {
+    init(actions: [RuleAction]? = nil) throws {
         let path = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
         defer { free(path) }
         root = URL(filePath: String(cString: path), directoryHint: .isDirectory)
@@ -24,6 +24,11 @@ private final class JournalFixture {
         try bytes.write(to: inbox.appending(component: "Confidential-Receipt.pdf"))
         var selected = try WatchedFolder.selected(path: inbox.path)
         selected.rules = [.init(name: "Private invoice rule", extensions: ["pdf"], destination: "Filed", prefix: "Done-")]
+        if let actions {
+            selected.rules[0].prefix = ""
+            selected.rules[0].destination = ""
+            selected.rules[0].orderedActions = actions
+        }
         selected.watching = true
         selected.includeExisting = true
         folder = selected
@@ -61,6 +66,98 @@ private final class JournalFixture {
 }
 
 @Suite struct JournalTests {
+    @Test func orderedActionsProjectJournalAndReverseUsingActualOutputs() async throws {
+        let f = try JournalFixture(actions: [.init(.rename, "New-"), .init(.move, "Docs"), .init(.rename, "OK-")])
+        let c = try f.reopen()
+        let plan = f.plan
+        #expect(plan.blockedReason == nil)
+        #expect(plan.actionPreview.count == 3)
+        #expect(plan.displayDestination == "Docs/OK-New-Confidential-Receipt.pdf")
+        #expect(!FileManager.default.fileExists(atPath: f.folder.path + "/Docs"))
+        let backup = Backup(try c.repository.load())
+        #expect(backup.version == 14)
+        #expect(try Backup.decode(backup.encoded()).configuration.folders.first?.rules == f.folder.rules)
+        let final = try await c.move(plan, in: f.folder, batchID: f.batch, automatic: false)
+        #expect(final.canUndo)
+        let reopened = try f.reopen()
+        let order = try reopened.undoOrder([final], in: f.folder)
+        #expect(order.map(\.source) == ["Docs/New-" + plan.displaySource, "New-" + plan.displaySource, plan.displaySource])
+        for entry in order {
+            let restored = try await reopened.undo(entry.id, in: f.folder)
+            #expect(restored.undoError == nil)
+        }
+        #expect(try Data(contentsOf: plan.source) == f.bytes)
+        #expect(try reopened.repository.history().allSatisfy { $0.undoneAt != nil })
+    }
+
+    @Test func orderedActionsStopAtNewMiddleConflictAndDoNotReplayOnRestart() async throws {
+        let f = try JournalFixture(actions: [.init(.rename, "New-"), .init(.move, "Docs"), .init(.move, "Done")])
+        let c = try f.reopen()
+        let plan = f.plan
+        let docs = plan.source.deletingLastPathComponent().appending(component: "Docs")
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: false)
+        let occupied = docs.appending(component: "New-" + plan.displaySource)
+        try Data("other".utf8).write(to: occupied)
+        try c.repository.admit([plan.displaySource: plan.original], in: f.folder)
+        let candidate = try #require(try c.repository.queue(for: f.folder.id)?[plan.displaySource])
+        let failed = try await c.move(plan, in: f.folder, batchID: f.batch, automatic: true, candidate: candidate.id)
+        #expect(failed.error != nil)
+        #expect(try Data(contentsOf: occupied) == Data("other".utf8))
+        #expect(try Data(contentsOf: plan.destination) == f.bytes)
+        #expect(!FileManager.default.fileExists(atPath: docs.appending(component: "Done").path))
+        let reopened = try f.reopen()
+        #expect(try reopened.reconcile() == nil)
+        #expect(try reopened.repository.history().count == 2)
+        #expect(try reopened.repository.pending(in: f.folder.id).isEmpty)
+        #expect(try Engine.preview(f.folder).first?.blockedReason != nil)
+        let first = try #require(try reopened.repository.history().last)
+        #expect(try await reopened.undo(first.id, in: f.folder).undoneAt != nil)
+    }
+
+    @Test func orderedActionsUseFreshCopyIdentityAndSuppressOriginalAcrossRestart() async throws {
+        let f = try JournalFixture(actions: [.init(.copy, "Copies"), .init(.rename, "Filed-")])
+        let c = try f.reopen()
+        let plan = f.plan
+        try c.repository.admit([plan.displaySource: plan.original], in: f.folder)
+        let candidate = try #require(try c.repository.queue(for: f.folder.id)?[plan.displaySource])
+        let final = try await c.move(plan, in: f.folder, batchID: f.batch, automatic: true, candidate: candidate.id)
+        #expect(final.error == nil)
+        #expect(try Data(contentsOf: plan.source) == f.bytes)
+        #expect(try Data(contentsOf: URL(filePath: f.folder.path + "/" + plan.displayDestination)) == f.bytes)
+        let reopened = try f.reopen()
+        let copy = try #require(try reopened.repository.history().last?.receipt)
+        #expect(copy.result?.identity != plan.original.identity)
+        #expect(copy.result == final.receipt?.original)
+        try reopened.repository.admit([plan.displaySource: plan.original], in: f.folder)
+        #expect(try reopened.repository.pending(in: f.folder.id).isEmpty)
+        #expect(try await reopened.undo(final.id, in: f.folder).undoneAt != nil)
+        try Data("changed".utf8).write(to: plan.source)
+        #expect(throws: RuleError.self) { try Engine.undo(copy) }
+    }
+
+    @Test func orderedActionsInterruptedCopyDoesNotClaimOrReplayAnUnverifiedOutput() throws {
+        let f = try JournalFixture(actions: [.init(.copy, "Copies"), .init(.rename, "Filed-")])
+        _ = try f.interruptMove(afterRename: true)
+        let c = try f.reopen()
+        let result = try #require(try c.reconcile())
+        #expect(!result.canUndo && result.error != nil)
+        #expect(try c.repository.load().folders.first?.watching == false)
+        #expect(try c.reconcile() == nil)
+        #expect(try Data(contentsOf: f.plan.source) == f.bytes)
+        #expect(try Data(contentsOf: f.plan.destination) == f.bytes)
+        #expect(try c.repository.history().count == 1)
+    }
+
+    @Test func orderedActionsRejectUnsafeNamesAndStaleChainRetry() throws {
+        let f = try JournalFixture(actions: [.init(.move, "Copies"), .init(.rename, "Filed-")])
+        var folder = f.folder
+        let retry = try #require(MoveRetry(after: nil, plan: f.plan))
+        folder.rules[0].orderedActions?[1].value = "Other-"
+        #expect(try !retry.permits(#require(try Engine.preview(folder).first)))
+        folder.rules[0].orderedActions?[1].value = "../"
+        #expect(throws: RuleError.self) { try Engine.preview(folder) }
+    }
+
     @Test func ordinaryRenameOutputIsNotRequeuedAfterReopeningButReplacementIs() async throws {
         let f = try JournalFixture()
         let coordinator = try f.reopen()

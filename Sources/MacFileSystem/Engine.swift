@@ -110,6 +110,13 @@ extension Engine {
             try Task.checkCancellation()
             let name = file.name, original = file.original, modified = file.modified
             let rule = rules[index]
+            if let actions = rule.orderedActions {
+                var plan = project(actions, for: rule, file: file, in: folder, root: root, directory: directory,
+                                   protected: userProtectedDirectories, reserved: &reserved)
+                plan.timeSensitive = (firstTimed.map { $0 <= index } ?? false) || rule.captureKind != nil
+                plans.append(plan)
+                continue
+            }
             let trash = rule.trash == true
             var external = rule.externalDestination
             let captures = rule.filenamePattern?.captures(in: name) ?? [:]

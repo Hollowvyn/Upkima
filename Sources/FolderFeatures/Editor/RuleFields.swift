@@ -16,6 +16,7 @@ struct RuleFields: View {
                     .focused($nameFocused)
                 Divider()
                 ActionPicker(isNew: draft.isNew, effect: $draft.effect)
+                if draft.effect == .sequence { ActionRows(actions: $draft.actions) }
                 if draft.supportsConflictPolicy {
                     Picker("If the name is taken", selection: Binding(
                         get: { draft.rule.conflictPolicy ?? .block },
@@ -55,7 +56,7 @@ struct RuleFields: View {
                     Text("macOS screenshot").tag(Optional(Rule.CaptureKind.screenshot))
                     Text("macOS screen recording").tag(Optional(Rule.CaptureKind.screenRecording))
                 }
-                if draft.effect != .protect && draft.effect != .rename {
+                if draft.effect != .protect && draft.effect != .rename && draft.effect != .sequence {
                     HStack(spacing: 8) {
                         Toggle("Keep the newest", isOn: $draft.limit).toggleStyle(.checkbox)
                         if draft.limit {
@@ -134,7 +135,8 @@ private struct ActionPicker: View {
             Text("Move to Trash").tag(RuleDraft.Effect.trash)
             Text("Protect").tag(RuleDraft.Effect.protect)
             Text("Rename in place").tag(RuleDraft.Effect.rename)
-        }.pickerStyle(.segmented)
+            Text("Sequence").tag(RuleDraft.Effect.sequence)
+        }.pickerStyle(.menu)
         if effect == .trash {
             Label("Moves matches to macOS Trash. Undo works only while the file remains there. Upkima never empties Trash.", systemImage: "trash")
                 .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

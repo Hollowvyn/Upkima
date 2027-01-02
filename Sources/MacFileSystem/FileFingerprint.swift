@@ -30,7 +30,7 @@ package struct WatchRoot: Sendable {
     func current(_ name: String, includeBusy: Bool = false) throws -> Snapshot? {
         var parent = try open()
         let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard let leaf = parts.last, parts.count <= 6 else { return nil }
+        guard let leaf = parts.last, parts.count <= 11 else { return nil }
         var url = URL(filePath: path)
         for child in parts.dropLast() {
             url.append(component: child)

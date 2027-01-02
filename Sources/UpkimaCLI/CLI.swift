@@ -157,6 +157,7 @@ import RuleCore
             if let reason = plan.blockedReason {
                 print("  BLOCKED \(plan.source.path) → \(plan.displayDestination) [\(plan.ruleName)]: \(reason)")
             } else {
+                for step in plan.actionPreview { print("    \(step)") }
                 print("  MATCH   \(plan.source.path) → \(plan.displayDestination) [\(plan.ruleName)]")
             }
         }

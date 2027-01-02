@@ -29,6 +29,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     package var state: Phase = .prepared
     package let retainedCount: Int?
     // Optional fields decode pre-archive receipts without migration.
+    package var copied: Bool?
     package var nested: NestedParent?
     package var dateRoute: DateRoute?
     package var isInPlace: Bool?
@@ -49,7 +50,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: CodingKey {
-        case rootPath, source, folder, target, isExternal, original, nested
+        case rootPath, source, folder, target, isExternal, original, nested, copied
         case rootID, destinationID, rootStamp, destinationStamp, state, retainedCount
         case dateRoute, isInPlace, datedArchiveBase, archiveBaseStamp, archiveSourcePath, archiveSourceParentStamp, archiveSourceStamp, archiveSourceID
     }
@@ -65,7 +66,11 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     }
 
     package var result: Snapshot? {
-        guard case let .moved(snapshot?) = state, original.matchesAcrossRename(snapshot) else { return nil }
+        guard case let .moved(snapshot?) = state else { return nil }
+        if copied == true {
+            guard original.identity != snapshot.identity, original.size == snapshot.size,
+                  original.modified == snapshot.modified else { return nil }
+        } else if !original.matchesAcrossRename(snapshot) { return nil }
         return snapshot
     }
 
