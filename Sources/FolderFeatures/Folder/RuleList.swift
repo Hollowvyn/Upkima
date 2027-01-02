@@ -29,7 +29,8 @@ struct RuleList: View {
         }
         Divider()
         HStack {
-            WatchStatus(watching: model.watching, cleanup: folder.hasCleanup,
+            WatchStatus(watching: model.watching, waiting: folder.watching && !model.watching,
+                        cleanup: folder.hasCleanup,
                         includeExisting: folder.includeExisting == true)
             Spacer()
             Button("Preview Matches", systemImage: "eye", action: { model.send(.preview) })
@@ -40,15 +41,18 @@ struct RuleList: View {
 
 private struct WatchStatus: View {
     let watching: Bool
+    let waiting: Bool
     let cleanup: Bool
     let includeExisting: Bool
 
     private var title: String {
+        if waiting { return "Auto-move is waiting" }
         guard watching else { return "Auto-move is off" }
         return cleanup ? "Automatic cleanup is on" : "Auto-move is on"
     }
 
     private var detail: String {
+        if waiting { return "Reconnect the original drive or pause this watch." }
         guard watching else { return "Choose Start Auto-Move to run enabled rules." }
         if cleanup {
             return includeExisting ? "Checks this folder every minute and on arrivals."

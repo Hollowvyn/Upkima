@@ -105,6 +105,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_WATCH_HEALTH_ONLY"] == "1" {
+                try await checkWatchHealth(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -149,6 +154,11 @@ extension AppDelegate {
             if ProcessInfo.processInfo.environment["TEST_CLEANUP_ONLY"] == "1" {
                 try await checkCleanup(in: folder)
                 try await checkProtectedApplication(in: folder)
+                status = 0
+                return
+            }
+            if ProcessInfo.processInfo.environment["TEST_FOLDER_RULES_ONLY"] == "1" {
+                try await checkFolderRules(in: folder)
                 status = 0
                 return
             }
@@ -361,19 +371,7 @@ extension AppDelegate {
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
             try await checkRuleCopy(in: folder)
             try await checkFolderGroups()
-            try await checkConditionRows(in: folder)
-            try await checkConditionGroups(in: folder)
-            try await checkDecisionTrace(in: folder)
-            try await checkDateConditions(in: folder)
-            try await checkFilenamePatterns(in: folder)
-            try await checkOrdinaryRename(in: folder)
-            try await checkDateFolders(in: folder)
-            try await checkConflictPolicy(in: folder)
-            try await checkSlowTransfer(in: folder)
-            try await checkAutomaticRetry(in: folder)
-            try await checkCleanup(in: folder)
-            try await checkLifecycle(in: folder)
-            try await checkProtectedApplication(in: folder)
+            try await checkFolderRules(in: folder)
             try await checkAppCleaner()
             try await checkSmartDelete()
             try await checkComponents()
@@ -563,8 +561,25 @@ extension AppDelegate {
         print("PASS · Flat preview → read-only year/month preview → both months filed")
     }
 
+    private func checkFolderRules(in folder: URL) async throws {
+        try await checkConditionRows(in: folder)
+        try await checkConditionGroups(in: folder)
+        try await checkDecisionTrace(in: folder)
+        try await checkDateConditions(in: folder)
+        try await checkFilenamePatterns(in: folder)
+        try await checkOrdinaryRename(in: folder)
+        try await checkDateFolders(in: folder)
+        try await checkConflictPolicy(in: folder)
+        try await checkSlowTransfer(in: folder)
+        try await checkAutomaticRetry(in: folder)
+        try await checkWatchHealth(in: folder)
+        try await checkCleanup(in: folder)
+        try await checkLifecycle(in: folder)
+        try await checkProtectedApplication(in: folder)
+    }
+
     private func checkConflictPolicy(in root: URL) async throws {
-        let folder = root.appending(component: "Receipts")
+        let folder = root.appending(component: "Collisions")
         let output = folder.appending(component: "Filed")
         let files = FileManager.default
         try files.createDirectory(at: output, withIntermediateDirectories: true)
@@ -711,8 +726,14 @@ extension AppDelegate {
             try await disk(["create", "-quiet", "-size", "64m", "-fs", "APFS", "-volname", String(name), image.path])
         }
         guard !fm.fileExists(atPath: mount.path) else { throw TestFailure(message: "Mount already exists") }
-        try await disk(["attach", "-nobrowse", "-noautoopen", original.path])
+        try await disk(["attach", "-nobrowse", "-noautoopen", replacement.path])
         do {
+            // Mount notifications can arrive before hdiutil exits. Prepare
+            // the lookalike first so both paths already exist at validation.
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            try Data([2]).write(to: source)
+            try await disk(["detach", mount.path])
+            try await disk(["attach", "-nobrowse", "-noautoopen", original.path])
             try fm.createDirectory(at: folder, withIntermediateDirectories: false)
             model.add(folder)
             guard let watched = model.folder, watched.volumeMount == mount.path,
@@ -725,8 +746,13 @@ extension AppDelegate {
             guard model.runtime?.pendingTransfers(in: id)["Portrait.jpg"] != nil else {
                 throw TestFailure(message: "Expected pending photo before eject")
             }
+            try snapshot("pending")
             try await disk(["detach", mount.path])
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(5))
+            try snapshot("disconnected")
+            guard model.runtime?.health(id)?.disconnected == true else {
+                throw TestFailure(message: "Missing drive health")
+            }
             guard model.runtime?.waiting.contains(id) == true, model.active.contains(other),
                   !fm.fileExists(atPath: mount.path), try model.repository?.checkpoint(for: id) != nil else {
                 throw TestFailure(message: "Missing waiting state or checkpoint")
@@ -740,13 +766,13 @@ extension AppDelegate {
                   try Data(contentsOf: folder.appending(path: "Photos/Portrait.jpg")) == Data([1]),
                   !fm.fileExists(atPath: source.path) else { throw TestFailure(message: "Failed to resume original") }
             model.router.select(id, page: .activity)
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(5))
+            try snapshot("recovered")
             try await disk(["detach", mount.path])
             try await Task.sleep(for: .seconds(1))
             try await disk(["attach", "-nobrowse", "-noautoopen", replacement.path])
-            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
-            try Data([2]).write(to: source)
             try await Task.sleep(for: .seconds(7))
+            try snapshot("replacement")
             guard model.active.contains(other), !model.active.contains(id), model.folder?.watching == false,
                   model.history.filter({ $0.folderID == id }).count == 1,
                   try Data(contentsOf: source) == Data([2]),
@@ -772,6 +798,50 @@ extension AppDelegate {
             return task.terminationStatus
         }.value
         if status != 0 { throw TestFailure(message: "hdiutil failed \(arguments): \(status)") }
+    }
+
+    private func checkWatchHealth(in root: URL) async throws {
+        let folder = root.appending(component: "Watch Inbox")
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        model.add(folder)
+        let rule = Rule(name: "File receipts", extensions: ["pdf"], destination: "Receipts")
+        guard let id = model.folder?.id, model.changeRules({ $0 = [rule] }) else {
+            throw TestFailure(message: "Missing watch health rule")
+        }
+        model.toggleWatch(includingExisting: false)
+        try await settle()
+        try await Task.sleep(for: .seconds(4))
+        let marker = folder.appending(component: "Ticket.pdf.part")
+        try Data([42]).write(to: marker)
+        try await Task.sleep(for: .seconds(4))
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
+        guard let state = model.runtime?.health(id), state.transfers == 1,
+              let row = menu.item(withTitle: "Review Watches")?.submenu?.items.first(where: { $0.representedObject as? UUID == id }),
+              row.title.contains("Waiting for transfer"), row.title.contains("1 pending"),
+              state.lastCheck != nil else { throw TestFailure(message: "Missing transfer in watch health") }
+        try snapshot("transfer")
+        let source = folder.appending(component: "Ticket.pdf")
+        try fm.moveItem(at: marker, to: source)
+        try await Task.sleep(for: .seconds(3))
+        guard model.runtime?.health(id)?.settling == 1, fm.fileExists(atPath: source.path)
+        else { throw TestFailure(message: "Expected settling file") }
+        try snapshot("settling")
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !model.history.contains(where: { $0.folderID == id }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        model.select(id, page: .activity)
+        try await Task.sleep(for: .seconds(5))
+        guard model.runtime?.health(id)?.pending == 0, model.history.filter({ $0.folderID == id }).count == 1,
+              try Data(contentsOf: folder.appending(path: "Receipts/Ticket.pdf")) == Data([42]) else {
+            throw TestFailure(message: "Health did not return to watching")
+        }
+        try snapshot("watching")
+        model.toggleWatch()
+        try await settle()
+        print("PASS · Watching → transfer marker → settling → one receipt in Activity")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {

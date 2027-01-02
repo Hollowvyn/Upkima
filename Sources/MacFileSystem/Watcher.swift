@@ -31,6 +31,21 @@ private final class Subscription {
     var consumer: Task<Void, Never>?
     private(set) var nextCheck: ContinuousClock.Instant?
     private var pending: [String: TransferWait] = [:]
+    private var markers: Set<String> = []
+    private(set) var health = WatchHealth()
+
+    func checking() { health.scanningSince = Date() }
+
+    func checked(since start: ContinuousClock.Instant) {
+        let duration = start.duration(to: .now).components
+        health.lastMilliseconds = Int(duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000)
+        health.lastCheck = Date()
+        health.scanningSince = nil
+        health.scans += 1
+        health.settling = pending.count
+        health.transfers = markers.count
+    }
+
     var waiting: [String: Int] { pending.mapValues(\.seconds) }
     private var observations: [String: Snapshot] = [:]
     private var temporarilyUnreadable: Set<String> = []
@@ -214,6 +229,12 @@ private final class Subscription {
     }
 
     func inspect(_ inventory: WatchRoot.Inventory, now: Date) -> Set<String> {
+        switch inventory.request {
+        case .full: markers = inventory.markers
+        case .items(let names):
+            markers.subtract(names)
+            markers.formUnion(inventory.markers)
+        }
         let files = inventory.ready
         let tick = ContinuousClock.now
         var fresh = Set<String>()
@@ -321,6 +342,8 @@ private actor InventoryReader {
 
 @MainActor
 public final class ArrivalWatcher {
+    package func health(_ id: UUID) -> WatchHealth? { active[id]?.health }
+
     private var active: [UUID: Subscription] = [:]
     private var starting: [UUID: UUID] = [:]
     private let reader = InventoryReader()
@@ -362,6 +385,7 @@ public final class ArrivalWatcher {
         let baselineOnly = !includingExisting && excluding.isEmpty && restoring == nil && resuming.isEmpty
             && !TimeEvaluation(folder.rules).ranking
         let evaluation = TimeEvaluation(folder.rules)
+        let started = ContinuousClock.now
         let initial = try await reader.initial(root, originsOnly: baselineOnly, readArrival: evaluation.needsArrivalEvidence,
                                                readOpened: evaluation.needsLastOpened)
         try Task.checkCancellation()
@@ -369,6 +393,7 @@ public final class ArrivalWatcher {
 
         let watch = Subscription(folder: folder, root: root, source: source, includeExisting: includingExisting,
                                  exclusions: excluding, restoring: restoring, resuming: resuming, initial: initial)
+        watch.checked(since: started)
         active[id] = watch
         reschedule()
         watch.consumer = Task { [weak self, weak watch, reader, changes = source.signals.changes] in
@@ -376,6 +401,8 @@ public final class ArrivalWatcher {
                 guard let version = watch?.revision, !Task.isCancelled else { break }
                 guard let request = watch?.nextRequest() else { continue }
                 do {
+                    let start = ContinuousClock.now
+                    watch?.checking()
                     let files = try await reader.read(root, request, skipping: watch?.skippable ?? [:], readArrival: watch?.readsArrival ?? false,
                                                       readOpened: watch?.readsOpened ?? false)
                     guard let self, let watch, !Task.isCancelled else { break }
@@ -386,6 +413,7 @@ public final class ArrivalWatcher {
                         continue
                     }
                     let due = watch.inspect(files, now: self.clock())
+                    watch.checked(since: start)
                     self.reschedule()
                     let stale = watch.takeStaleResumptions()
                     if !stale.isEmpty { self.onInvalidation(id, stale) }

@@ -158,6 +158,8 @@ Select a folder and choose **… → Copy Rules to Folder…** or search for **C
 
 ## Watching and recovery
 
+Use **Review Watches** in the menu bar to see the latest check and pending count for each watch. Select a folder to review its status and Activity. A transfer marker keeps a download waiting. Settling means Upkima is waiting for writes to finish. A scan taking ten seconds shows **Slow scan**. After two minutes without a completed check, review a **Watch stalled** warning, check drive access and pause before restarting. Review missed files with Preview after a pause. Status updates reuse existing watch data. Optional diagnostics include aggregate scan durations and queue counts.
+
 When you edit a rule, automatic moves for that folder wait at the next file boundary. Other folders keep working. Save checks waiting files against the saved rules. Cancel releases the hold under the previous rules, including any previously approved Trash rules.
 
 **New files only** takes a baseline on first activation or after an intentional pause. Files already present stay in place. A clean quit while watching saves a one-use checkpoint of up to 10,000 file identities per folder. On next launch, new or replaced files can catch up. An in-place edit of a preexisting file does not count as an arrival. After a crash, Upkima can resume saved automatic jobs when the original file and folder still match. Use Preview for other files added while closed or after checkpoint overflow. A manual batch stops at the interrupted file. Check Activity and start a new Preview or Undo for the rest. **Existing & new** also evaluates the initial contents. The mode is saved per folder. Upgrading does not enable backlog processing on an existing watch.
