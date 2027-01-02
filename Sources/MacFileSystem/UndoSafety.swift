@@ -126,7 +126,7 @@ extension Engine {
 
 public extension Engine {
     static func prepare(_ plan: Plan, userProtectedDirectories: [String] = []) throws -> MoveReceipt {
-        if let reason = plan.blockedReason { throw RuleError(reason) }
+        if let reason = plan.blockedReason { throw RuleError(reason, temporary: plan.temporaryBlock) }
         if plan.archiveSource != nil || plan.datedArchiveBase != nil { return try prepareArchivePlan(plan, userProtectedDirectories: userProtectedDirectories) }
 
         let rootPath = plan.source.deletingLastPathComponent().path

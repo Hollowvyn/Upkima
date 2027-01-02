@@ -154,6 +154,7 @@ private final class RunningRuntime {
             [weak events] event in
             switch event {
             case .changed(_, let rows): events?.reported += rows
+            case .retrying: break
             case .unavailable(_, let message), .recovery(let message): events?.fault = message
             }
         }

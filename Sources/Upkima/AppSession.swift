@@ -212,6 +212,8 @@ final class AppSession {
                     tell("Some automatic moves were blocked. See Activity.", error: true)
                 }
             } catch { stopForRecovery(error.localizedDescription) }
+        case .retrying(let id, let attempt):
+            if selection == id { tell("File temporarily unavailable. Automatic retry \(attempt) of 3 is scheduled.") }
         case .unavailable(let id, let message):
             if let repository, let index = config.folders.firstIndex(where: { $0.id == id }) {
                 var next = config

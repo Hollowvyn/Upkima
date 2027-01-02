@@ -107,7 +107,8 @@ package struct FileCoordinator: Sendable {
     /// Do the live inspection outside the writer. The final transaction either
     /// publishes every consequence of the effect or leaves its intent intact.
     private func finish(_ entry: Activity, folder: WatchedFolder, reversing: Bool,
-                        pause: Bool = false, retryAutomatic: Bool = false, archiveCompletedAt: Date? = nil) throws {
+                        pause: Bool = false, retryAutomatic: Bool = false, archiveCompletedAt: Date? = nil,
+                        deferred: MoveRetry? = nil) throws {
         let protect = entry.archiveMemberID == nil && !pause && !retryAutomatic && (reversing ? entry.undoneAt != nil : entry.error != nil)
         let exclusion = protect ? try? files.exclusion(folder, name: entry.source, restored: reversing) : nil
         if protect && reversing && exclusion == nil {
@@ -174,6 +175,10 @@ package struct FileCoordinator: Sendable {
                         work.archives?[entry.id] = member
                     }
                 }
+            }
+            if let deferred, let candidate = prior.candidate,
+               work.queues[id]?[entry.source]?.id == candidate {
+                work.queues[id]?[entry.source]?.retry = deferred
             }
             if let candidate = prior.candidate, !retryAutomatic,
                work.queues[id]?[entry.source]?.id == candidate {
@@ -245,11 +250,23 @@ package struct FileCoordinator: Sendable {
             entry.ordinaryRename = true
         }
         entry.archiveMemberID = plan.archiveSource?.id
+        let prior = candidate == nil ? nil : try repository.queue(for: folder.id)?[entry.source]?.retry
         try stage(entry, source: plan.original, expected: folder, candidate: candidate)
+        func deferIfSafe(_ error: Error, entry: Activity) throws {
+            guard automatic, candidate != nil, (error as? RuleError)?.temporary == true,
+                  let retry = MoveRetry(after: prior, plan: plan),
+                  files.matches(plan.original, plan.displaySource, in: folder) else { return }
+            try finish(entry, folder: folder, reversing: false, retryAutomatic: true, deferred: retry)
+            throw retry
+        }
         let prepared: MoveReceipt
         do {
+            if let prior, !prior.permits(plan) {
+                throw RuleError("The destination changed during retry. Preview again.")
+            }
             prepared = try files.prepare(plan, in: folder)
         } catch {
+            try deferIfSafe(error, entry: entry)
             entry.error = error.localizedDescription
             try finish(entry, folder: folder, reversing: false)
             return entry
@@ -259,6 +276,16 @@ package struct FileCoordinator: Sendable {
         try promote(entry)
         do { entry.receipt = try await files.perform(prepared) }
         catch {
+            if automatic, candidate != nil, (error as? RuleError)?.temporary == true {
+                // Never retry a rename whose result is unknown. Reconcile both
+                // endpoints first and retain the intent if inspection fails.
+                if let completed = try files.recover(prepared) {
+                    entry.receipt = completed
+                    try finish(entry, folder: folder, reversing: false, archiveCompletedAt: Date())
+                    return entry
+                }
+                try deferIfSafe(error, entry: entry)
+            }
             entry.error = error.localizedDescription
             entry.receipt = nil
         }

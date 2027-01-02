@@ -38,6 +38,54 @@ struct AutomationIntegrationTests {
         return session
     }
 
+    #if DEBUG
+    @Test(arguments: ["recovers", "exhausted", "permission", "conflict", "pause", "lateConflict"])
+    func automaticRetryIsBoundedAndRevalidates(_ scenario: String) async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        let folder = try watch(inbox)
+        let source = inbox.appending(component: "March.pdf")
+        let output = inbox.appending(component: "Old")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        let target = output.appending(component: "March.pdf")
+        if scenario == "conflict" { try Data([2]).write(to: target) }
+        let failures = scenario == "exhausted" ? 10 : 1
+        let effects = RetryWorkflowFixture(failures: failures, temporary: scenario != "permission")
+        let session = try await open(root, folders: [folder], files: effects)
+        defer { session.runtime?.shutdown() }
+        try Data([1]).write(to: source)
+        try await waitFor { effects.count > 0 }
+        if scenario == "pause" {
+            session.toggleWatch()
+            try await Task.sleep(for: .seconds(2))
+            #expect(session.active.isEmpty && session.history.isEmpty && effects.count == 1)
+            #expect(try Data(contentsOf: source) == Data([1]))
+            return
+        }
+        if scenario == "lateConflict" { try Data([2]).write(to: target) }
+        try await waitFor { !session.history.isEmpty }
+        #expect(session.history.count == 1)
+        #expect(try session.repository?.pending(in: folder.id).isEmpty == true)
+        if scenario == "recovers" {
+            #expect(effects.count == 2 && session.history.first?.canUndo == true)
+            #expect(try Data(contentsOf: target) == Data([1]))
+            #expect(!FileManager.default.fileExists(atPath: source.path))
+        } else {
+            #expect(session.history.first?.error != nil)
+            #expect(effects.count == (scenario == "exhausted" ? 4 : 1))
+            #expect(try Data(contentsOf: source) == Data([1]))
+            if scenario == "lateConflict" {
+                // Replanning rejects a changed endpoint before preparing another receipt.
+                #expect(session.history.first?.error?.contains("destination changed") == true)
+            }
+            if scenario == "conflict" || scenario == "lateConflict" {
+                #expect(try Data(contentsOf: target) == Data([2]))
+            }
+        }
+    }
+    #endif
+
     @Test func restoredWatchEnforcesAllFilenameConditions() async throws {
         let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
