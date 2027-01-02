@@ -21,7 +21,14 @@ extension MoveReceipt {
             guard input.identity == archiveSourceID else { throw RuleError("The recorded source batch changed.") }
         } else { input = origin }
         let output: Directory
-        if isInPlace == true {
+        if var route = dateRoute {
+            guard isInPlace != true, archiveSourcePath == nil, datedArchiveBase == nil,
+                  route.path == folder, (route.base != nil) == isExternal,
+                  let recorded = try route.traverse(from: origin, for: .reopen) else {
+                throw RuleError("The recorded date folders are invalid.")
+            }
+            output = recorded
+        } else if isInPlace == true {
             guard archiveSourcePath == nil, datedArchiveBase == nil, !isExternal, folder == rootPath else {
                 throw RuleError("The in-place rename receipt is invalid.")
             }
@@ -136,7 +143,22 @@ public extension Engine {
 
         let folder: String
         let output: Directory
-        if plan.renameInPlace {
+        var dateRoute = plan.dateRoute
+        if var route = dateRoute {
+            guard route.base == plan.externalDestination, !plan.renameInPlace, !plan.trash else {
+                throw RuleError("Invalid date folder destination.")
+            }
+            if let reason = ApplicationPathProtection.reason(for: target)
+                ?? ApplicationPathProtection.userProtectionReason(for: plan.destination.path, userProtectedDirectories: userProtectedDirectories) {
+                throw RuleError(reason)
+            }
+            guard let prepared = try route.traverse(from: root, for: .prepare, protected: userProtectedDirectories) else {
+                throw RuleError("The date folders could not be prepared.")
+            }
+            folder = route.path
+            output = prepared
+            dateRoute = route
+        } else if plan.renameInPlace {
             guard !plan.trash, plan.externalDestination == nil,
                   plan.destination.deletingLastPathComponent().path == rootPath, source != target else {
                 throw RuleError("The in-place target is invalid. Preview again.")
@@ -173,6 +195,7 @@ public extension Engine {
                            rootStamp: root.stamp, destinationStamp: output.stamp,
                            retainedCount: plan.retained.isEmpty ? nil : plan.retained.count,
                            retained: plan.retained)
+        receipt.dateRoute = dateRoute
         receipt.isInPlace = plan.renameInPlace ? true : nil
         return receipt
     }

@@ -155,6 +155,9 @@ extension Rule {
             return "Rename in place · YYYY-MM-DD_HHmmss_\(marker)"
         }
         if datedArchive == true { return destination + "/YYYY-MM-DD/{filename}" }
+        if let dateFolders {
+            return destinationLabel + "/" + dateFolders.layout.rawValue + "/" + (renamePattern ?? prefix + "{filename}") + " · " + dateFolders.source.rawValue
+        }
         return destinationLabel + "/" + (renamePattern ?? prefix + "{filename}")
     }
 

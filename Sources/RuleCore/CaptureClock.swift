@@ -73,7 +73,7 @@ extension Rule.CaptureKind {
 
 extension Rule {
     package var needsArrivalEvidence: Bool {
-        conditions?.ageBasis == .arrival || captureKind != nil || additionalConditions?.contains(where: \.usesArrival) == true
+        dateFolders?.source == .arrival || conditions?.ageBasis == .arrival || captureKind != nil || additionalConditions?.contains(where: \.usesArrival) == true
     }
 
     var needsClockEvidence: Bool {

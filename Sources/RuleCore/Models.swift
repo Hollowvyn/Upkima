@@ -190,6 +190,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     /// Restrict matching to captures with verifiable local capture timestamps.
     public var captureKind: CaptureKind?
     public var renameInPlace: Bool?
+    public var dateFolders: DateFolders?
     /// Place files in a dated direct child of the named archive directory.
     public var datedArchive: Bool?
     public var externalDestination: Destination?
@@ -316,6 +317,13 @@ extension Configuration {
                 if rule.filenamePattern != nil, rule.externalDestination == nil, rule.destination.contains("{"),
                    data.split(separator: "/").dropLast().elementsEqual(root.split(separator: "/")) {
                     throw RuleError("Choose a fixed destination beside the Upkima data directory.")
+                }
+                if rule.dateFolders != nil {
+                    let dynamic = rule.externalDestination == nil && rule.filenamePattern != nil && rule.destination.contains("{")
+                    let prefix = (dynamic ? root : canonical(target)) + "/"
+                    guard !data.hasPrefix(prefix), !folders.contains(where: { canonical($0.path).hasPrefix(prefix) }) else {
+                        throw RuleError("Choose a date folder outside the parents of watched folders and Upkima data.")
+                    }
                 }
                 guard !protected(target) else {
                     throw RuleError("Choose a destination outside the Upkima data directory.")

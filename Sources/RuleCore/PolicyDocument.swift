@@ -126,13 +126,16 @@ package struct PolicyDocument: Sendable {
     private static func decodeRule(_ map: [String: Any]) throws -> [String: Any] {
         try keys(map, allowed: ["id", "name", "extensions", "contains", "destination", "prefix", "enabled",
                                 "keepNewest", "ignore", "trash", "conditions", "additionalConditions", "filenamePattern", "renamePattern", "externalDestination",
-                                "needsDestination", "captureKind", "renameInPlace", "datedArchive"], label: "rule")
+                                "needsDestination", "captureKind", "renameInPlace", "dateFolders", "datedArchive"], label: "rule")
         var data = map
         data["extensions"] = map["extensions"] ?? []
         data["contains"] = map["contains"] ?? ""
         data["destination"] = map["destination"] ?? ""
         data["prefix"] = map["prefix"] ?? ""
         data["enabled"] = map["enabled"] ?? true
+        if let route = map["dateFolders"] as? [String: Any] {
+            try keys(route, allowed: ["source", "layout"], label: "date folders")
+        }
         if let filters = map["conditions"] as? [String: Any] {
             data["conditions"] = try decodeOptions(filters)
         }

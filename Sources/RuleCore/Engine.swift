@@ -17,6 +17,7 @@ public struct Plan: Identifiable, Sendable, Equatable {
         if trash { return "Trash/" + source.lastPathComponent }
         if renameInPlace { return destination.lastPathComponent }
         if externalDestination != nil { return destination.path }
+        if let dateRoute { return dateRoute.path + "/" + destination.lastPathComponent }
         if let datedArchiveBase { return datedArchiveBase + "/" + destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent }
         return destination.deletingLastPathComponent().lastPathComponent + "/" + destination.lastPathComponent
     }
@@ -31,6 +32,7 @@ public struct Plan: Identifiable, Sendable, Equatable {
     package var retained: [String: Snapshot] = [:]
     package var timeSensitive = false
     package var renameInPlace = false
+    package var dateRoute: DateRoute?
     package var datedArchiveBase: String?
     package var archiveBaseStamp: FolderStamp?
     package var archiveSource: ArchiveMember?
@@ -113,6 +115,12 @@ public enum Engine {
         }
         if rule.conditions?.ageBasis == .capture && rule.captureKind == nil {
             throw RuleError("Choose a capture kind to use capture time.")
+        }
+        if let folders = rule.dateFolders {
+            guard rule.datedArchive != true, rule.renameInPlace != true, rule.ignore != true, rule.trash != true,
+                  folders.source != .capture || rule.captureKind != nil else {
+                throw RuleError("Date folders require a move action and a capture type when using capture time.")
+            }
         }
         if rule.datedArchive == true {
             guard rule.ignore != true, rule.trash != true, rule.externalDestination == nil,

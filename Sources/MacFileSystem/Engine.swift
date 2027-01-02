@@ -145,7 +145,15 @@ extension Engine {
                 ?? (rule.renameInPlace == true ? root : root.appending(component: trash ? "Trash" : subfolder, directoryHint: .isDirectory))
             let datedBase = rule.datedArchive == true ? subfolder : nil
             let batchDay = datedBase == nil ? nil : datedDay
-            let parent = batchDay.map { ordinaryParent.appending(component: $0, directoryHint: .isDirectory) } ?? ordinaryParent
+            var parent = batchDay.map { ordinaryParent.appending(component: $0, directoryHint: .isDirectory) } ?? ordinaryParent
+            var route: DateRoute?
+            if let folders = rule.dateFolders, renderError == nil {
+                do {
+                    let dates = try folders.components(for: rule, name: name, file: original, now: now)
+                    for date in dates { parent.append(component: date, directoryHint: .isDirectory) }
+                    route = DateRoute(base: external, names: (external == nil ? [subfolder] : []) + dates)
+                } catch { renderError = error.localizedDescription }
+            }
             let destination = parent.appending(component: target, directoryHint: .notDirectory)
             var plan = Plan(folderID: folder.id, ruleID: rule.id, ruleName: rule.name,
                             source: root.appending(component: name, directoryHint: .notDirectory),
@@ -156,7 +164,12 @@ extension Engine {
             plan.renameInPlace = rule.renameInPlace == true
             do {
                 if let renderError { throw RuleError(renderError) }
-                if let datedBase, let batchDay {
+                if var route {
+                    let output = try route.traverse(from: directory, for: .preview, protected: userProtectedDirectories)
+                    plan.dateRoute = route
+                    plan.destinationFolder = output?.identity
+                    if let output, try !output.vacant(target) { throw RuleError("The date folder already contains this filename.") }
+                } else if let datedBase, let batchDay {
                     let inspected = try inspectArchiveTarget(root: directory, base: datedBase, batch: batchDay, target: target)
                     plan.archiveBaseStamp = inspected.base
                     plan.destinationFolder = inspected.batch
@@ -188,7 +201,7 @@ extension Engine {
                     : error.localizedDescription
             }
             plan.retained = retained[index] ?? [:]
-            plan.timeSensitive = (firstTimed.map { $0 <= index } ?? false) || rule.captureKind != nil
+            plan.timeSensitive = (firstTimed.map { $0 <= index } ?? false) || rule.captureKind != nil || rule.dateFolders != nil
             plans.append(plan)
         }
         return plans

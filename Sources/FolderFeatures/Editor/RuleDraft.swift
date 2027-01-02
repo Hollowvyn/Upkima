@@ -63,7 +63,7 @@ struct RuleDraft: Equatable {
         rule.filenamePattern != nil || !rows.isEmpty || !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
     }
     var usesLifecycleOptions: Bool {
-        effect == .rename || (effect == .move && rule.datedArchive == true)
+        effect == .rename || (effect == .move && (rule.datedArchive == true || rule.dateFolders != nil))
             || rows.contains(where: \.isTimed) || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
     }
 
@@ -78,6 +78,7 @@ struct RuleDraft: Equatable {
         result.trash = effect == .trash ? true : nil
         result.renameInPlace = effect == .rename ? true : nil
         result.datedArchive = effect == .move && rule.datedArchive == true ? true : nil
+        if effect != .move || result.datedArchive == true { result.dateFolders = nil }
         result.keepNewest = nil
         if limit && effect != .protect && effect != .rename {
             // Invalid input must reach validation, never silently turn retention off.
