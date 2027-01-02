@@ -140,6 +140,7 @@ extension Rule {
             parts.append(captureKind == .screenshot ? "macOS screenshot" : "macOS screen recording")
         }
         if let info = conditions?.summary, !info.isEmpty { parts.append(info) }
+        if let rows = additionalConditions { parts.append(contentsOf: rows.map(\.summary)) }
         return parts.joined(separator: " · ")
     }
 

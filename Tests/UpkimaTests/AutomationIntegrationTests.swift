@@ -38,6 +38,24 @@ struct AutomationIntegrationTests {
         return session
     }
 
+    @Test func restoredWatchEnforcesAllFilenameConditions() async throws {
+        let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(component: "Inbox")
+        var folder = try watch(inbox)
+        folder.rules[0].additionalConditions = [RuleCondition(.filename, text: "invoice"), RuleCondition(.filename, text: "may")]
+        let session = try await open(root, folders: [folder])
+        defer { session.runtime?.shutdown() }
+        #expect(try session.repository?.load().folders == [folder])
+        for name in ["Invoice-April.pdf", "Notes-May.pdf", "Invoice-May.pdf"] {
+            try Data([1]).write(to: inbox.appending(component: name))
+        }
+        try await waitFor { session.history.contains { $0.source == "Invoice-May.pdf" } }
+        #expect(try Data(contentsOf: inbox.appending(path: "Old/Invoice-May.pdf")) == Data([1]))
+        #expect(try Data(contentsOf: inbox.appending(component: "Invoice-April.pdf")) == Data([1]))
+        #expect(try Data(contentsOf: inbox.appending(component: "Notes-May.pdf")) == Data([1]))
+    }
+
     @Test func sidebarGroupsLeaveLiveWatchesAndExistingFilesAlone() async throws {
         let root = URL.temporaryDirectory.resolvingSymlinksInPath().appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -28,6 +28,7 @@ struct RuleFields: View {
                             .labelsHidden()
                     }
                 }
+                ConditionRows(rows: $draft.rows)
                 Picker("Capture type", selection: $draft.rule.captureKind) {
                     Text(draft.effect == .rename ? "Choose capture type" : "Any file")
                         .tag(nil as Rule.CaptureKind?)
@@ -77,6 +78,9 @@ struct RuleFields: View {
     private var retentionHelp: String {
         if draft.limit && draft.effect != .rename {
             return "The newest files by modification date stay put. Age applies to the rest."
+        }
+        if draft.rows.contains(where: { $0.field == .age }) {
+            return "Each age uses its selected date. Watches check dates every minute. Files with missing date evidence stay in place for review."
         }
         switch draft.conditions.ageBasis ?? .modified {
         case .modified:

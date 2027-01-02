@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_CONDITIONS_ONLY"] == "1" {
+                try await checkConditionRows(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_ORGANIZATION_ONLY"] == "1" {
                 try await checkRuleCopy(in: folder)
                 try await checkFolderGroups()
@@ -306,6 +311,7 @@ extension AppDelegate {
             print("PASS · editor → ⌘K preview → ⌘Return move → log → settings → automatic move → ⌘Z → pause → existing files → external folder → batch undo → no repeat")
             try await checkRuleCopy(in: folder)
             try await checkFolderGroups()
+            try await checkConditionRows(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -460,6 +466,42 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkConditionRows(in root: URL) async throws {
+        let folder = root.appending(component: "Receipts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in ["Invoice-April.pdf", "Invoice-May.pdf", "Notes-May.pdf"] {
+            try Data([1]).write(to: folder.appending(component: name))
+        }
+        model.add(folder)
+        var rule = Rule(name: "May invoices", extensions: ["pdf"], destination: "Filed")
+        rule.additionalConditions = [RuleCondition(.filename, text: "Invoice")]
+        try await settle()
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .milliseconds(1400))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Condition editor did not open") }
+        try key("n", 45, [.shift, .command], target: editor)
+        try await Task.sleep(for: .milliseconds(650))
+        for (letter, code) in [("m", 46), ("a", 0), ("y", 16)] {
+            try key(letter, UInt16(code), target: editor)
+            try await Task.sleep(for: .milliseconds(160))
+        }
+        try await Task.sleep(for: .milliseconds(1300))
+        try snapshot("condition-rows", target: editor)
+        try key("\r", 36, target: editor)
+        try await settle()
+        guard model.folder?.rules.first?.additionalConditions?.map(\.text) == ["Invoice", "may"] else {
+            throw TestFailure(message: "Adding a second filename condition did not preserve the first")
+        }
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedCount == 1,
+              model.review?.unmatched.map(\.name) == ["Invoice-April.pdf", "Notes-May.pdf"] else {
+            throw TestFailure(message: "The preview did not combine both filename conditions")
+        }
+        try await Task.sleep(for: .milliseconds(1500))
+        print("PASS · Add a repeated filename condition → save → one matching invoice in Preview")
     }
 
     private func checkRuleCopy(in root: URL) async throws {

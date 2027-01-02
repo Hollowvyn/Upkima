@@ -52,14 +52,19 @@ struct RuleDraft: Equatable {
         }
     }
 
-    var hasRetention: Bool { (limit && effect != .rename) || conditions.age != .any }
+    var rows: [RuleCondition] {
+        get { rule.additionalConditions ?? [] }
+        set { rule.additionalConditions = newValue.isEmpty ? nil : newValue }
+    }
+
+    var hasRetention: Bool { (limit && effect != .rename) || rule.isTimed }
     var canWatch: Bool { rule.enabled && effect != .protect }
     var hasInput: Bool {
-        !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
+        !rows.isEmpty || !rule.name.isEmpty || !extensions.isEmpty || !rule.contains.isEmpty || rule.captureKind != nil
     }
     var usesLifecycleOptions: Bool {
         effect == .rename || (effect == .move && rule.datedArchive == true)
-            || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
+            || rows.contains { $0.field == .age } || rule.captureKind != nil || (conditions.ageBasis ?? .modified) != .modified
     }
 
     var parsedRule: Rule {

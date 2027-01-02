@@ -11,7 +11,7 @@ package struct TimeEvaluation: Sendable {
     package var needsStableFiles: Bool { ranking || !timed.isEmpty }
 
     package init(_ rules: [Rule]) {
-        timed = rules.filter { $0.enabled && ($0.conditions?.age ?? .any) != .any }
+        timed = rules.filter { $0.enabled && $0.isTimed }
         ranked = rules.filter { $0.enabled && $0.keepNewest != nil }
     }
 
@@ -30,14 +30,18 @@ package struct TimeEvaluation: Sendable {
     package mutating func ready(_ newlySettled: Set<String>, among delivered: [String: Snapshot], now: Date) -> Set<String> {
         var due = newlySettled
         if !timed.isEmpty {
-            let checks = timed.map { ($0, $0.conditions?.ageBoundary(at: now)) }
+            let checks = timed.map { rule in
+                (rule, rule.conditions?.ageBoundary(at: now), rule.additionalConditions?.map { ConditionCheck($0, now: now) })
+            }
             var next: [String: Set<UUID>] = [:]
             next.reserveCapacity(delivered.count)
             for (name, file) in delivered {
                 var passes = Set<UUID>()
-                for (rule, boundary) in checks where accepts(rule, name) {
+                for (rule, boundary, rows) in checks where accepts(rule, name) {
+                    if let rows, rows.result(for: rule, name: name, ext: (name as NSString).pathExtension.lowercased(),
+                                             file: file, now: now) != true { continue }
                     if rule.conditions?.matchesFile(name: name, size: file.size,
-                                                    date: rule.clock(for: name, file: file, now: now), now: now, boundary: boundary) == true {
+                                                    date: rule.clock(for: name, file: file, now: now), now: now, boundary: boundary) ?? true {
                         passes.insert(rule.id)
                     }
                 }

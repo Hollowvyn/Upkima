@@ -73,7 +73,7 @@ extension Rule.CaptureKind {
 
 extension Rule {
     package var needsArrivalEvidence: Bool {
-        conditions?.ageBasis == .arrival || captureKind != nil
+        conditions?.ageBasis == .arrival || captureKind != nil || additionalConditions?.contains { $0.options.ageBasis == .arrival } == true
     }
 
     var needsClockEvidence: Bool {
@@ -85,12 +85,17 @@ extension Rule {
             guard let capture = captureKind.capturedAt(name, file: file, now: now) else { return nil }
             if conditions?.ageBasis == .capture { return capture }
         }
-        switch conditions?.ageBasis ?? .modified {
+        return clock(conditions?.ageBasis ?? .modified, for: name, file: file, now: now)
+    }
+
+    func clock(_ basis: Conditions.AgeBasis, for name: String, file: Snapshot, now: Date) -> Date? {
+        switch basis {
         case .modified: return file.modificationDate
         case .arrival:
             guard let added = file.arrivalDate, added >= file.creationDate.addingTimeInterval(-2), added <= now else { return nil }
             return added
-        case .capture, .archiveTransfer: return nil
+        case .capture: return captureKind?.capturedAt(name, file: file, now: now)
+        case .archiveTransfer: return nil
         }
     }
 }
