@@ -5,9 +5,11 @@ struct RenameEditor: View {
     @Binding var pattern: String?
     @Binding var prefix: String
     let fields: [String]
+    var inPlace = false
     @State private var lastPattern = "{date_modified}-{name}"
 
     private var title: String {
+        if inPlace { return "Set the new name" }
         if pattern != nil { return "Rename · Template" }
         return prefix.isEmpty ? "Rename files (optional)" : "Rename · Prefix “\(prefix)”"
     }
@@ -42,7 +44,7 @@ struct RenameEditor: View {
                         .font(.caption).lineLimit(2).truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    TextField("Optional prefix, e.g. paid-", text: $prefix).textFieldStyle(.roundedBorder)
+                    TextField(inPlace ? "Prefix, e.g. paid-" : "Optional prefix, e.g. paid-", text: $prefix).textFieldStyle(.roundedBorder)
                 }
             }.frame(maxWidth: 450, alignment: .leading)
         } label: {

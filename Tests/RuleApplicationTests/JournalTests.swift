@@ -61,6 +61,38 @@ private final class JournalFixture {
 }
 
 @Suite struct JournalTests {
+    @Test func ordinaryRenameOutputIsNotRequeuedAfterReopeningButReplacementIs() async throws {
+        let f = try JournalFixture()
+        let coordinator = try f.reopen()
+        var config = try coordinator.repository.load()
+        var folder = f.folder
+        folder.rules[0].destination = ""
+        folder.rules[0].prefix = ""
+        folder.rules[0].renameInPlace = true
+        folder.rules[0].renamePattern = "Filed-{name}"
+        config.folders = [folder]
+        try coordinator.repository.commit(config, replacing: coordinator.repository.load())
+        let plan = try #require(try Engine.preview(folder).first)
+        let original = plan.displaySource
+        let name = plan.displayDestination
+        try coordinator.repository.admit([original: plan.original], in: folder)
+        let candidate = try #require(try coordinator.repository.queue(for: folder.id)?[original])
+        let result = try await coordinator.move(plan, in: folder, batchID: f.batch, automatic: true, candidate: candidate.id)
+        #expect(result.canUndo)
+        let reopened = try f.reopen()
+        let output = try #require(result.receipt?.result)
+        for _ in 0..<3 {
+            try reopened.repository.admit([name: output], in: folder)
+            #expect(try reopened.repository.pending(in: folder.id).isEmpty)
+        }
+        #expect(try reopened.exclusions(for: folder).contains { $0.filename == name })
+        try FileManager.default.moveItem(at: plan.destination, to: f.root.appending(component: "original.pdf"))
+        try Data("replacement".utf8).write(to: plan.destination)
+        let replacement = try #require(try Engine.preview(folder).first?.original)
+        try reopened.repository.admit([name: replacement], in: folder)
+        #expect(try reopened.repository.pending(in: folder.id)[name] == replacement)
+    }
+
     @Test @MainActor func quitCheckpointAdmitsOfflineArrivalsOnceAndIsDiscardedOnPauseOrRemoval() async throws {
         let f = try JournalFixture()
         var folder = f.folder

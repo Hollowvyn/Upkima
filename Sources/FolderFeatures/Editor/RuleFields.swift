@@ -42,7 +42,7 @@ struct RuleFields: View {
                 }
                 ConditionRows(rows: $draft.rows)
                 Picker("Capture type", selection: $draft.rule.captureKind) {
-                    Text(draft.effect == .rename ? "Choose capture type" : "Any file")
+                    Text("Any file")
                         .tag(nil as Rule.CaptureKind?)
                     Text("macOS screenshot").tag(Optional(Rule.CaptureKind.screenshot))
                     Text("macOS screen recording").tag(Optional(Rule.CaptureKind.screenRecording))
@@ -77,7 +77,12 @@ struct RuleFields: View {
                     }
                 } else if draft.effect == .rename {
                     Divider()
-                    CaptureRenameExample(kind: draft.rule.captureKind)
+                    if let kind = draft.rule.captureKind {
+                        CaptureRenameExample(kind: kind)
+                    } else {
+                        RenameEditor(pattern: $draft.rule.renamePattern, prefix: $draft.rule.prefix,
+                                     fields: draft.rule.filenamePattern?.fields ?? [], inPlace: true)
+                    }
                 }
             }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: 402).textFieldStyle(.roundedBorder)
@@ -117,7 +122,7 @@ private struct ActionPicker: View {
             Text("Move to folder").tag(RuleDraft.Effect.move)
             Text("Move to Trash").tag(RuleDraft.Effect.trash)
             Text("Protect").tag(RuleDraft.Effect.protect)
-            Text("Rename capture").tag(RuleDraft.Effect.rename)
+            Text("Rename in place").tag(RuleDraft.Effect.rename)
         }.pickerStyle(.segmented)
         if effect == .trash {
             Label("Moves matches to macOS Trash. Undo works only while the file remains there. Upkima never empties Trash.", systemImage: "trash")
@@ -128,7 +133,7 @@ private struct ActionPicker: View {
                 systemImage: "shield").font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else if effect == .rename {
-            Label("Rename confirmed captures in place using their original local time, including seconds.", systemImage: "pencil")
+            Label("Keep the extension. Existing names and case-only changes are skipped. Native captures use their original time.", systemImage: "pencil")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

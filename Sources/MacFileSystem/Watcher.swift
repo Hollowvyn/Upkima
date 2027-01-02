@@ -58,7 +58,7 @@ private final class Subscription {
             }
         }
         for item in exclusions where item.folderID == id {
-            if item.restored { protectedFiles[item.filename] = FileOrigin(item.fingerprint) }
+            if item.restored || item.renamed == true { protectedFiles[item.filename] = FileOrigin(item.fingerprint) }
             else { failures[item.filename] = item.fingerprint }
         }
         if !includeExisting {
