@@ -125,7 +125,7 @@ package struct PolicyDocument: Sendable {
 
     private static func decodeRule(_ map: [String: Any]) throws -> [String: Any] {
         try keys(map, allowed: ["id", "name", "extensions", "contains", "destination", "prefix", "enabled",
-                                "keepNewest", "ignore", "trash", "conditions", "renamePattern", "externalDestination",
+                                "keepNewest", "ignore", "trash", "conditions", "additionalConditions", "renamePattern", "externalDestination",
                                 "needsDestination", "captureKind", "renameInPlace", "datedArchive"], label: "rule")
         var data = map
         data["extensions"] = map["extensions"] ?? []
@@ -134,10 +134,20 @@ package struct PolicyDocument: Sendable {
         data["prefix"] = map["prefix"] ?? ""
         data["enabled"] = map["enabled"] ?? true
         if let filters = map["conditions"] as? [String: Any] {
-            var defaults = try object(Conditions())
-            try keys(filters, allowed: Set(defaults.keys).union(["ageBasis"]), label: "conditions")
-            for (key, value) in filters { defaults[key] = value }
-            data["conditions"] = defaults
+            data["conditions"] = try decodeOptions(filters)
+        }
+        if let rows = map["additionalConditions"] as? [[String: Any]] {
+            data["additionalConditions"] = try rows.map { row in
+                try keys(row, allowed: ["id", "field", "text", "options"], label: "condition row")
+                var result = row
+                result["text"] = row["text"] ?? ""
+                if let options = row["options"] as? [String: Any] {
+                    result["options"] = try decodeOptions(options)
+                } else if row["options"] == nil {
+                    result["options"] = try object(Conditions())
+                }
+                return result
+            }
         }
         if let raw = map["externalDestination"] as? [String: Any] {
             try keys(raw, allowed: ["path"], label: "externalDestination")
@@ -145,6 +155,13 @@ package struct PolicyDocument: Sendable {
             data["externalDestination"] = try object(Destination(path: path, stamp: placeholder))
         }
         return data
+    }
+
+    private static func decodeOptions(_ filters: [String: Any]) throws -> [String: Any] {
+        var defaults = try object(Conditions())
+        try keys(filters, allowed: Set(defaults.keys).union(["ageBasis"]), label: "conditions")
+        for (key, value) in filters { defaults[key] = value }
+        return defaults
     }
 
     private static func keys(_ values: [String: Any], allowed: Set<String>, label: String) throws {

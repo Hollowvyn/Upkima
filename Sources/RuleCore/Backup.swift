@@ -9,7 +9,9 @@ public struct Backup: Codable, Sendable {
     public init(_ configuration: Configuration) {
         self.configuration = configuration.rulesExportConfiguration()
         // An old client must not silently drop a retention limit or protection.
-        if Self.hasLifecycleRules(self.configuration) {
+        if Self.hasAdditionalConditions(self.configuration) {
+            version = 5
+        } else if Self.hasLifecycleRules(self.configuration) {
             version = 4
         } else if !self.configuration.protectedDirectoryPaths.isEmpty {
             version = 3
@@ -18,6 +20,10 @@ public struct Backup: Codable, Sendable {
                 folder.rules.contains { $0.ignore == true || $0.keepNewest != nil || $0.trash == true }
             } ? 2 : 1
         }
+    }
+
+    private static func hasAdditionalConditions(_ configuration: Configuration) -> Bool {
+        configuration.folders.contains { $0.rules.contains { $0.additionalConditions != nil } }
     }
 
     private static func hasLifecycleRules(_ configuration: Configuration) -> Bool {
@@ -42,9 +48,10 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard [1, 2, 3, 4].contains(archive.version),
+        guard [1, 2, 3, 4, 5].contains(archive.version),
               archive.configuration.applicationBackupLocations == nil,
-              !hasLifecycleRules(archive.configuration) || archive.version == 4,
+              !hasAdditionalConditions(archive.configuration) || archive.version >= 5,
+              !hasLifecycleRules(archive.configuration) || archive.version >= 4,
               archive.configuration.protectedDirectoryPaths.isEmpty || archive.version >= 3,
               archive.configuration.protectedDirectoryPaths.allSatisfy(Engine.validDirectoryPath) else { throw Invalid.format }
         let folders = archive.configuration.folders

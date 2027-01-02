@@ -124,7 +124,7 @@ public struct WatchedFolder: Codable, Equatable, Identifiable, Sendable {
 
     public var hasCleanup: Bool {
         archiveRetentionDays != nil || rules.contains { rule in
-            rule.enabled && (rule.keepNewest != nil || (rule.conditions?.age ?? .any) != .any || rule.trash == true)
+            rule.enabled && (rule.keepNewest != nil || rule.isTimed || rule.trash == true)
         }
     }
 
@@ -184,6 +184,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var ignore: Bool?
     public var trash: Bool?
     public var conditions: Conditions?
+    public var additionalConditions: [RuleCondition]?
     public var renamePattern: String?
     /// Restrict matching to captures with verifiable local capture timestamps.
     public var captureKind: CaptureKind?

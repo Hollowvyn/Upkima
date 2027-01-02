@@ -160,6 +160,65 @@ import Testing
         #expect(imported.allSatisfy { !$0.enabled })
     }
 
+    @Test func repeatedFieldsAgreeAcrossSamplesScansImportsAndPolicy() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = ["Invoice-May.pdf": 5, "Invoice-April.pdf": 5, "Invoice-May-Draft.pdf": 5,
+                     "Invoice-May-Small.pdf": 3, "Invoice-May-Large.pdf": 7, "Invoice-May.txt": 5]
+        for (name, count) in files { try Data(repeating: 1, count: count).write(to: root.appending(component: name)) }
+        var rule = Rule(name: "Final invoices", extensions: ["pdf"], contains: "Invoice", destination: "Filed")
+        var minimum = RuleCondition(.size)
+        minimum.options.unit = .bytes
+        minimum.options.amount = "3"
+        var maximum = RuleCondition(.size)
+        maximum.options.unit = .bytes
+        maximum.options.sizeOperator = .less
+        maximum.options.amount = "7"
+        var skipDraft = RuleCondition(.filename, text: "Draft")
+        skipDraft.options.nameOperator = .doesNotContain
+        rule.additionalConditions = [RuleCondition(.filename, text: "may"), skipDraft, minimum, maximum]
+        var folder = try WatchedFolder.selected(path: root.path)
+        folder.rules = [rule]
+        let sample = try await DraftPreview.load(folder: folder, rule: rule)
+        let preview = try Engine.review(folder)
+        #expect(sample.matches.map(\.name) == ["Invoice-May.pdf"])
+        #expect(preview.plans.map(\.source.lastPathComponent) == sample.matches.map(\.name))
+        #expect(preview.unmatched.count == 5)
+        #expect(try Engine.preview(folder, only: Set(files.keys)) == preview.plans)
+
+        var config = Configuration()
+        config.folders = [folder]
+        let backup = try Backup(config).encoded()
+        let decoded = try Backup.decode(backup)
+        #expect(decoded.version == 5)
+        #expect(decoded.configuration == config)
+        #expect(decoded.rules(forIndex: 0).first?.additionalConditions == rule.additionalConditions)
+        let policy = try PolicyDocument.decode(PolicyDocument(config).encode())
+        #expect(policy.configuration.folders.first?.rules == [rule])
+        var raw = try #require(JSONSerialization.jsonObject(with: backup) as? [String: Any])
+        raw["version"] = 4
+        #expect(throws: Backup.Invalid.self) { try Backup.decode(JSONSerialization.data(withJSONObject: raw)) }
+    }
+
+    @Test func invalidAdditionalFieldsCannotSilentlyBroadenARule() throws {
+        var rule = Rule(name: "Check", extensions: [], destination: "Filed")
+        let row = RuleCondition(.filename, text: "invoice")
+        var mixed = row
+        mixed.options.kind = .image
+        var badAge = RuleCondition(.age)
+        badAge.options.days = "5"
+        badAge.options.ageBasis = .capture
+        for rows in [[], [RuleCondition(.filename)], [RuleCondition(.size)], [RuleCondition(.age)], [badAge],
+                     [RuleCondition(.extensions, text: "pdf, PDF")], [mixed], [row, row],
+                     (0..<33).map { RuleCondition(.filename, text: String($0)) }] {
+            rule.additionalConditions = rows
+            #expect(throws: RuleError.self) { try Engine.validate(rule) }
+        }
+        rule.additionalConditions = [row]
+        try Engine.validate(rule)
+    }
+
     @Test func fullAndArrivalScansAgreeWhenEachRejectedFileFailsOneCriterion() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(component: UUID().uuidString)

@@ -80,13 +80,33 @@ public enum Engine {
             path.utf8.count < 4096 && path.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
+    static func validateNames(_ extensions: [String], text: String) throws {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-+"))
+        guard extensions.count <= 32,
+              extensions.allSatisfy({ (1...32).contains($0.count) &&
+                  $0.rangeOfCharacter(from: allowed.inverted) == nil }) else {
+            throw RuleError("Enter up to 32 extensions without dots, such as pdf or jpg. Use letters, digits, _, - or +.")
+        }
+        guard Set(extensions.map { $0.lowercased() }).count == extensions.count else {
+            throw RuleError("Remove duplicate extensions.")
+        }
+        guard text.utf8.count <= 255, text.rangeOfCharacter(from: forbidden) == nil else {
+            throw RuleError("Enter part of a filename without path separators or control characters.")
+        }
+    }
+
     public static func validate(_ rule: Rule) throws {
         guard (1...80).contains(rule.name.count),
               !rule.name.trimmingCharacters(in: .whitespaces).isEmpty,
               rule.name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else {
             throw RuleError("Use a rule name of 1–80 characters on one line.")
         }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-+"))
+        if let rows = rule.additionalConditions {
+            guard (1...32).contains(rows.count), Set(rows.map(\.id)).count == rows.count else {
+                throw RuleError("Use 1–32 distinct condition rows.")
+            }
+            for row in rows { try row.validate(for: rule) }
+        }
         try rule.conditions?.validate(text: rule.contains)
         if rule.conditions?.ageBasis == .archiveTransfer {
             throw RuleError("Set archive retention on the watched source to use successful transfer age.")
@@ -105,20 +125,10 @@ public enum Engine {
         }
         guard !rule.extensions.isEmpty || !rule.contains.trimmingCharacters(in: .whitespaces).isEmpty ||
                 rule.captureKind != nil ||
-                rule.conditions?.hasFileFilter == true || (rule.keepNewest != nil && rule.ignore != true) else {
+                rule.additionalConditions != nil || rule.conditions?.hasFileFilter == true || (rule.keepNewest != nil && rule.ignore != true) else {
             throw RuleError("Add an extension, filename filter, kind, size or modification date.")
         }
-        guard rule.extensions.count <= 32,
-              rule.extensions.allSatisfy({ (1...32).contains($0.count) &&
-                  $0.rangeOfCharacter(from: allowed.inverted) == nil }) else {
-            throw RuleError("Enter up to 32 extensions without dots, such as pdf or jpg. Use letters, digits, _, - or +.")
-        }
-        guard Set(rule.extensions.map { $0.lowercased() }).count == rule.extensions.count else {
-            throw RuleError("Remove duplicate extensions.")
-        }
-        guard rule.contains.utf8.count <= 255, rule.contains.rangeOfCharacter(from: forbidden) == nil else {
-            throw RuleError("Enter part of a filename without path separators or control characters.")
-        }
+        try validateNames(rule.extensions, text: rule.contains)
         if rule.renameInPlace == true {
             guard rule.captureKind != nil, rule.ignore != true, rule.trash != true, rule.keepNewest == nil,
                   rule.datedArchive != true, rule.destination.isEmpty, rule.externalDestination == nil,
@@ -183,7 +193,8 @@ public enum Engine {
                               now: Date, onProtected: ((String, UUID) -> Void)?,
                               report: ((UnmatchedFile) -> Void)?) throws
     -> (winners: [(file: Candidate, rule: Int)], retained: [Int: [String: Snapshot]], firstTimed: Int?) {
-        let firstTimed = rules.firstIndex { ($0.conditions?.age ?? .any) != .any }
+        let firstTimed = rules.firstIndex(where: \.isTimed)
+        let rows = rules.map { $0.additionalConditions?.map { ConditionCheck($0, now: now) } }
         let boundaries = firstTimed == nil ? nil : rules.map { $0.conditions?.ageBoundary(at: now) }
         // Visiting newest first lets every rule count only the files that
         // reached it. Earlier matches, including protected files, never enter
@@ -198,6 +209,10 @@ public enum Engine {
             for index in file.first..<rules.count {
                 let rule = rules[index]
                 guard index == file.first || rule.acceptsName(name, ext: file.ext) else { continue }
+                if let checks = rows[index], rule.keepNewest != nil || rule.needsClockEvidence {
+                    guard checks.result(for: rule, name: name, ext: file.ext, file: file.original,
+                                        now: now, skippingAge: true) == true else { continue }
+                }
                 let date = rule.clock(for: name, file: file.original, now: now)
                 if rule.needsClockEvidence && date == nil {
                     var filters = rule.conditions ?? Conditions()
@@ -228,6 +243,14 @@ public enum Engine {
                 }
                 guard rule.conditions?.matchesFile(name: name, size: file.original.size, date: date,
                                                    now: now, boundary: boundaries?[index]) ?? true else { continue }
+                if let checks = rows[index] {
+                    let result = checks.result(for: rule, name: name, ext: file.ext, file: file.original, now: now)
+                    if result == false { continue }
+                    if result == nil {
+                        if requested { report?(UnmatchedFile(name: name, reason: "“\(rule.name)” needs a reliable local date. Review this file manually.")) }
+                        continue nextFile
+                    }
+                }
                 if requested {
                     if rule.ignore == true {
                         onProtected?(name, rule.id)
@@ -243,6 +266,13 @@ public enum Engine {
                 if rules[file.first].renameInPlace == true,
                    rules[file.first].captureKind?.isCanonical(name) == true {
                     report?(UnmatchedFile(name: name, reason: "Already uses the capture name."))
+                    continue nextFile
+                }
+                if let report, let checks = rows[file.first],
+                   let mismatch = checks.first(where: {
+                       $0.matches(rules[file.first], name: name, ext: file.ext, file: file.original, now: now) == false
+                   }) {
+                    report(UnmatchedFile(name: name, reason: "“\(rules[file.first].name)” requires \(mismatch.row.summary)."))
                     continue nextFile
                 }
                 report?(UnmatchedFile.explain(name: name, ext: file.ext,

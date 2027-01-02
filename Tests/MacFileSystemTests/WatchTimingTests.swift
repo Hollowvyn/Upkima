@@ -43,6 +43,32 @@ struct WatchTimingTests {
         #expect(schedule.ready([], among: files, now: later).isEmpty)
     }
 
+    @Test func extraAgeRowsTriggerOnlyWhenTheCombinedWindowChanges() throws {
+        let inbox = try WatchFixture()
+        defer { try? inbox.cleanup() }
+        let name = "invoice.pdf"
+        try inbox.write(name)
+        let files = try WatchRoot(folder: inbox.folder).snapshot()
+        let modified = try #require(files[name]?.modificationDate)
+        var rule = Rule(name: "Window", extensions: [], destination: "Archive")
+        var lower = RuleCondition(.age)
+        lower.options.days = "1"
+        var upper = RuleCondition(.age)
+        upper.options.age = .within
+        upper.options.days = "3"
+        rule.additionalConditions = [RuleCondition(.extensions, text: "PDF, jpg"), RuleCondition(.kind), lower, upper]
+        var folder = inbox.folder
+        folder.rules = [rule]
+        var schedule = TimeEvaluation(folder.rules)
+        #expect(schedule.awaitsChange(name))
+        for day in 0...4 {
+            let now = try #require(Calendar.current.date(byAdding: .day, value: day, to: modified))
+            let due = schedule.ready([], among: files, now: now)
+            #expect(due.contains(name) == (day == 2 || day == 4))
+            #expect(try Engine.preview(folder, now: now).count == (day == 2 || day == 3 ? 1 : 0))
+        }
+    }
+
     @Test func periodicAgeCheckSurvivesQuitButLeavesInitialFilesAlone() async throws {
         let inbox = try WatchFixture()
         defer { try? inbox.cleanup() }
