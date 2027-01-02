@@ -9,7 +9,9 @@ public struct Backup: Codable, Sendable {
     public init(_ configuration: Configuration) {
         self.configuration = configuration.rulesExportConfiguration()
         // An old client must not silently drop a retention limit or protection.
-        if Self.hasOrdinaryRename(self.configuration) {
+        if Self.hasDateFolders(self.configuration) {
+            version = 10
+        } else if Self.hasOrdinaryRename(self.configuration) {
             version = 9
         } else if Self.hasPatterns(self.configuration) {
             version = 8
@@ -28,6 +30,10 @@ public struct Backup: Codable, Sendable {
                 folder.rules.contains { $0.ignore == true || $0.keepNewest != nil || $0.trash == true }
             } ? 2 : 1
         }
+    }
+
+    private static func hasDateFolders(_ configuration: Configuration) -> Bool {
+        configuration.folders.contains { $0.rules.contains { $0.dateFolders != nil } }
     }
 
     private static func hasOrdinaryRename(_ configuration: Configuration) -> Bool {
@@ -78,7 +84,8 @@ public struct Backup: Codable, Sendable {
         let archive: Backup
         do { archive = try JSONDecoder().decode(Self.self, from: data) }
         catch { throw Invalid.format }
-        guard (1...9).contains(archive.version),
+        guard (1...10).contains(archive.version),
+              !hasDateFolders(archive.configuration) || archive.version >= 10,
               !hasOrdinaryRename(archive.configuration) || archive.version >= 9,
               !hasPatterns(archive.configuration) || archive.version >= 8,
               archive.configuration.applicationBackupLocations == nil,

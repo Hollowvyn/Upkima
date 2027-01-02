@@ -14,6 +14,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     package var state: Phase = .prepared
     package let retainedCount: Int?
     // Optional fields decode pre-archive receipts without migration.
+    package var dateRoute: DateRoute?
     package var isInPlace: Bool?
     package var datedArchiveBase: String?
     package var archiveBaseStamp: FolderStamp?
@@ -34,7 +35,7 @@ public struct MoveReceipt: Codable, Equatable, Sendable {
     private enum CodingKeys: CodingKey {
         case rootPath, source, folder, target, isExternal, original
         case rootID, destinationID, rootStamp, destinationStamp, state, retainedCount
-        case isInPlace, datedArchiveBase, archiveBaseStamp, archiveSourcePath, archiveSourceParentStamp, archiveSourceStamp, archiveSourceID
+        case dateRoute, isInPlace, datedArchiveBase, archiveBaseStamp, archiveSourcePath, archiveSourceParentStamp, archiveSourceStamp, archiveSourceID
     }
 
     public func matches(_ folder: WatchedFolder) -> Bool {

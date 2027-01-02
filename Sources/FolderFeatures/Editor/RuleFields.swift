@@ -64,7 +64,10 @@ struct RuleFields: View {
                 if draft.effect == .move {
                     Divider()
                     MoveDestination(choose: choose, folderTitle: folderTitle, rule: $draft.rule, problem: $problem)
-                    if draft.rule.externalDestination == nil && draft.rule.needsDestination != true {
+                    if draft.rule.datedArchive != true {
+                        DateFolderEditor(folders: $draft.rule.dateFolders)
+                    }
+                    if draft.rule.dateFolders == nil && draft.rule.externalDestination == nil && draft.rule.needsDestination != true {
                         Toggle("Create a dated batch inside this subfolder", isOn: datedArchive)
                             .toggleStyle(.checkbox)
                     }
@@ -135,6 +138,28 @@ private struct ActionPicker: View {
         } else if effect == .rename {
             Label("Keep the extension. Existing names and case-only changes are skipped. Native captures use their original time.", systemImage: "pencil")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct DateFolderEditor: View {
+    @Binding var folders: DateFolders?
+
+    var body: some View {
+        Toggle("Sort into date folders", isOn: Binding(get: { folders != nil }, set: {
+            folders = $0 ? DateFolders() : nil
+        })).toggleStyle(.checkbox)
+        if let value = Binding($folders) {
+            HStack {
+                Picker("Date", selection: value.source) {
+                    ForEach(DateFolders.Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Folders", selection: value.layout) {
+                    ForEach(DateFolders.Layout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            }
+            Text("Uses local dates. Missing dates stay in Preview for review. Archive retention does not apply.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_DATE_FOLDERS_ONLY"] == "1" {
+                try await checkDateFolders(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -342,6 +347,7 @@ extension AppDelegate {
             try await checkDateConditions(in: folder)
             try await checkFilenamePatterns(in: folder)
             try await checkOrdinaryRename(in: folder)
+            try await checkDateFolders(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -496,6 +502,42 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkDateFolders(in root: URL) async throws {
+        let folder = root.appending(component: "Statements")
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        for (name, stamp) in [("December.pdf", "2025-12-20T12:00:00Z"), ("January.pdf", "2026-01-15T12:00:00Z")] {
+            let file = folder.appending(component: name)
+            try Data([1]).write(to: file)
+            guard let modified = ISO8601DateFormatter().date(from: stamp) else { throw TestFailure(message: "Invalid test date") }
+            try files.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        }
+        model.add(folder)
+        var rule = Rule(name: "File monthly statements", extensions: ["pdf"], destination: "Receipts")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not set flat destination") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.map(\.displayDestination) == ["Receipts/December.pdf", "Receipts/January.pdf"]
+        else { throw TestFailure(message: "Expected two flat destinations") }
+        try await Task.sleep(for: .seconds(4))
+        rule.dateFolders = DateFolders()
+        try await saveLifecycleDraft(rule)
+        try key("r", 15, .command)
+        try await settle()
+        let expected = ["Receipts/2025/12/December.pdf", "Receipts/2026/01/January.pdf"]
+        guard model.review?.plans.map(\.displayDestination) == expected, model.review?.selectedCount == 2,
+              !files.fileExists(atPath: folder.appending(component: "Receipts").path)
+        else { throw TestFailure(message: "Monthly preview was incorrect or wrote to disk") }
+        try await Task.sleep(for: .seconds(6))
+        try key("\r", 36, .command)
+        try await settle()
+        guard expected.allSatisfy({ files.fileExists(atPath: folder.appending(path: $0).path) })
+        else { throw TestFailure(message: "Expected both monthly folders on disk") }
+        try await Task.sleep(for: .seconds(5))
+        print("PASS · Flat preview → read-only year/month preview → both months filed")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {
