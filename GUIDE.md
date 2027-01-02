@@ -94,6 +94,8 @@ A rule name is just a label. If a rule is named “File images” but its extens
 | ⌘F / ⌥⌘F / ⇧⌘F | Search Activity / open date, rule, outcome and trigger filters / clear filters |
 | ⌘, / ⌘W / ⌘Q | Settings / close window / quit |
 
+If the global shortcut is taken, press **⌘K** in Upkima or choose **Search Commands** from its menu bar icon. See the [login and shortcut verification matrix](docs/login-and-shortcuts.md) for tested systems and approval behavior.
+
 ## Make one folder self-cleaning
 
 1. Select the folder. To review a busy folder in peace, pause its automatic moves first. Open **Templates** or press **⌘K** and search for **cleanup**. A new folder shows the six editable templates immediately.
