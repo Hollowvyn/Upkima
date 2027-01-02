@@ -48,6 +48,7 @@ extension AppSession {
                 }
                 guard failure == nil else { return }
                 history = try repository.history()
+                folderAlerts.record(results, in: folder.id)
                 guard router.version == request, self.folder == folder else { return }
                 self.review = nil
                 router.select(folder.id, page: .activity)

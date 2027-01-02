@@ -17,6 +17,8 @@ import SharedUI
 final class AppSession {
     let directory: URL
     let testing: Bool
+    let folderAlerts: FolderAlerts
+    @ObservationIgnored var pendingFolderAlert: String?
     let router = WorkspaceRouter()
     let activityModel = ActivityViewModel()
     let updates = Updates()
@@ -74,6 +76,7 @@ final class AppSession {
     init(directory: URL, testing: Bool) {
         self.directory = directory
         self.testing = testing
+        folderAlerts = FolderAlerts.make(testing: testing)
         let fixture = testing || AppBuild.isDebug ? directory.appending(component: "CleanerFixture") : nil
         cleanerFixtureRoot = fixture
         let fixtureRunning: InstalledAppsService.RunningApplications
@@ -201,17 +204,20 @@ final class AppSession {
                     }
                 } catch { watchProblem(folder.id, message: error.localizedDescription) }
             }
+            folderAlerts.monitor(self)
         } catch { failure = error.localizedDescription }
     }
 
     private func watchProblem(_ id: UUID, message: String) {
         if let folder = config.folders.first(where: { $0.id == id && $0.watching }), folder.volumeIsOffline {
             runtime?.waitForVolume(id)
+            folderAlerts.refresh(self)
         } else { runtime?.failed(id, message: message) }
     }
 
     func volumesChanged(ejecting path: String? = nil) {
         guard let runtime, let repository, failure == nil else { return }
+        defer { folderAlerts.refresh(self) }
         for folder in config.folders where folder.watching && folder.volumeMount != nil {
             let id = folder.id
             if folder.volumeMount == path || folder.volumeIsOffline {
@@ -220,7 +226,7 @@ final class AppSession {
             }
             guard runtime.waiting.contains(id), reconnecting.insert(id).inserted else { continue }
             Task {
-                defer { reconnecting.remove(id) }
+                defer { reconnecting.remove(id); folderAlerts.refresh(self) }
                 await runtime.waitForBoundary(in: id)
                 guard self.runtime === runtime, runtime.waiting.contains(id),
                       config.folders.contains(folder), !folder.volumeIsOffline else { return }
@@ -240,6 +246,7 @@ final class AppSession {
         guard failure == nil else { return }
         switch event {
         case .changed(let id, let entries):
+            folderAlerts.record(entries, in: id)
             if retryNotice?.0 == id, notice == retryNotice?.1, runtime?.health(id)?.retries == 0 {
                 notice = nil
                 retryNotice = nil
@@ -257,6 +264,7 @@ final class AppSession {
                 if let notice { retryNotice = (id, notice) }
             }
         case .unavailable(let id, let message):
+            folderAlerts.observe(id, problem: .unavailable)
             if let repository, let index = config.folders.firstIndex(where: { $0.id == id }) {
                 var next = config
                 next.folders[index].watching = false
@@ -315,6 +323,9 @@ final class AppSession {
     func completed() {
         progress = nil
         work = nil
-        if router.pendingAppUpdates { showAppUpdates() }
+        if let alert = pendingFolderAlert {
+            pendingFolderAlert = nil
+            openAlert(alert)
+        } else if router.pendingAppUpdates { showAppUpdates() }
     }
 }

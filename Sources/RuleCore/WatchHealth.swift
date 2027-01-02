@@ -16,13 +16,16 @@ package struct WatchHealth: Sendable, Equatable {
 
     package var pending: Int { settling + transfers + queued + retries }
 
+    package func isStalled(at now: Date) -> Bool {
+        guard !stopped, !disconnected, let date = scanningSince ?? lastCheck else { return false }
+        return now.timeIntervalSince(date) >= 120
+    }
+
     package func status(at now: Date) -> String {
         if disconnected { return "Waiting for drive" }
         if stopped { return "Access needs review" }
-        if let start = scanningSince {
-            if now.timeIntervalSince(start) >= 120 { return "Watch stalled" }
-            if now.timeIntervalSince(start) >= 10 { return "Slow scan" }
-        } else if let lastCheck, now.timeIntervalSince(lastCheck) >= 120 { return "Watch stalled" }
+        if isStalled(at: now) { return "Watch stalled" }
+        if let start = scanningSince, now.timeIntervalSince(start) >= 10 { return "Slow scan" }
         if retries > 0 { return "Retrying" }
         if transfers > 0 { return "Waiting for transfer" }
         if settling > 0 { return "Settling" }

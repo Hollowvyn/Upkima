@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import HomebrewUpdate
 import Carbon.HIToolbox
 import SwiftUI
@@ -69,6 +70,7 @@ final class CommandWindow: NSWindow {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var status: NSStatusItem?
+    private var folderAlertRouting: FolderAlertRouting?
     private var hotkey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     let model: AppSession
@@ -100,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         setupMenu()
         if !model.testing {
             AppUpdateServices.prepareNotifications()
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                folderAlertRouting = FolderAlertRouting(center: .current())
+            }
             setupStatusItem()
             model.hotkeyWorks = installHotkey()
         }

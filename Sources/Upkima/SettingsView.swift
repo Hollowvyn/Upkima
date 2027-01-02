@@ -19,6 +19,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     GeneralSettings(model: model)
                     Divider()
+                    FolderAlertSettings(model: model)
+                    Divider()
                     ProtectedDirectorySettings(model: model)
                     Divider()
                     AppUpdateSettings(model: model.appUpdates)
@@ -59,6 +61,34 @@ private struct GeneralSettings: View {
                 Button("Review login permission…", action: model.requestLoginSettings)
             }
             Button("Review file access…", action: model.requestFileSettings)
+        }
+    }
+}
+
+private struct FolderAlertSettings: View {
+    let model: AppSession
+    var body: some View {
+        let alerts = model.folderAlerts
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Folder rule alerts", isOn: Binding(get: { alerts.enabled }, set: { enabled in
+                Task {
+                    await alerts.setEnabled(enabled)
+                    alerts.monitor(model)
+                }
+            })).toggleStyle(.switch).controlSize(.small).disabled(alerts.requesting)
+            Text("Get a summary when rules finish, an action fails or a watch needs attention. Alerts omit names, paths and document details.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if alerts.denied {
+                Text("Alerts unavailable. Check Notifications in System Settings. You can still review Activity.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let latest = alerts.latest {
+                HStack {
+                    Text(latest.body).font(.callout)
+                    Spacer()
+                    Button(latest.watch == nil ? "Open Activity" : "Review Watch") { model.openAlert(latest.identifier) }
+                }
+            }
         }
     }
 }
