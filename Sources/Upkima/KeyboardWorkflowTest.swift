@@ -80,6 +80,11 @@ extension AppDelegate {
             let folder = directory.deletingLastPathComponent().appendingPathComponent("Inbox-\(UUID())")
             try files.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: folder) }
+            if ProcessInfo.processInfo.environment["TEST_DATE_LOGIC_ONLY"] == "1" {
+                try await checkDateConditions(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_DECISIONS_ONLY"] == "1" {
                 try await checkDecisionTrace(in: folder)
                 status = 0
@@ -324,6 +329,7 @@ extension AppDelegate {
             try await checkConditionRows(in: folder)
             try await checkConditionGroups(in: folder)
             try await checkDecisionTrace(in: folder)
+            try await checkDateConditions(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -478,6 +484,54 @@ extension AppDelegate {
         }
         try await Task.sleep(for: .milliseconds(300))
         return prompt
+    }
+
+    private func checkDateConditions(in root: URL) async throws {
+        let folder = root.appending(component: "Reading")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in ["Notes.pdf", "Unopened.pdf"] {
+            try Data([1]).write(to: folder.appending(component: name))
+        }
+        let notes = folder.appending(component: "Notes.pdf")
+        var date = timespec(tv_sec: 1_735_732_800, tv_nsec: 0)
+        guard setxattr(notes.path, "com.apple.lastuseddate#PS", &date, MemoryLayout<timespec>.size, 0, 0) == 0 else {
+            throw TestFailure(message: "Could not create date evidence for the fixture")
+        }
+        model.add(folder)
+        var opened = RuleCondition(.date)
+        opened.date = DateCondition(source: .opened, comparison: .before, value: "2026-01-01")
+        var schedule = RuleCondition(.date)
+        schedule.date = DateCondition(source: .current, comparison: .later, value: "00:00")
+        var rule = Rule(name: "Archive past reading", extensions: ["pdf"], destination: "Books")
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Failed to set initial PDF rule") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.selectedCount == 2 else { throw TestFailure(message: "Expected two PDFs before date filters") }
+        try await Task.sleep(for: .seconds(3))
+        rule.additionalConditions = [opened, schedule]
+        try await settle()
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .milliseconds(5200))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Date editor did not open") }
+        try snapshot("date-checks", target: editor)
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard let review = model.review, review.selectedCount == 1, review.plans.first?.displaySource == "Notes.pdf",
+              let skipped = review.unmatched.first, skipped.name == "Unopened.pdf", skipped.stoppedBy == rule.id else {
+            throw TestFailure(message: "Expected one known date and one unavailable date")
+        }
+        try await Task.sleep(for: .milliseconds(3500))
+        review.displayUnmatched(true)
+        try await settle()
+        try key("i", 34, .command)
+        try await Task.sleep(for: .milliseconds(4900))
+        guard let trace = window?.attachedSheet else { throw TestFailure(message: "Missing date explanation") }
+        try key("\r", 36, target: trace)
+        try await settle()
+        print("PASS · Opened before a date + local time → missing last-opened date held for review")
     }
 
     private func checkDecisionTrace(in root: URL) async throws {

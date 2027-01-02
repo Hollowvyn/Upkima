@@ -47,6 +47,12 @@ package struct Snapshot: Codable, Equatable, Sendable {
     package let birth, modified, changed: FileTimestamp
     /// Filesystem Date Added, queried only for rules using arrival or capture clocks.
     package var arrivalDate: Date?
+    /// Last-opened metadata is transient. Never include it in a receipt, queue or checkpoint.
+    package var lastOpened: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case identity, size, birth, modified, changed, arrivalDate
+    }
 
     package init(identity: Identity, size: Int64, birth: FileTimestamp, modified: FileTimestamp, changed: FileTimestamp) {
         self.identity = identity

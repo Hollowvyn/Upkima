@@ -65,7 +65,7 @@ package struct WatchRoot: Sendable {
         return origins
     }
 
-    func inventory(_ request: ScanRequest = .full, skipping protected: [String: FileOrigin] = [:], readArrival: Bool = false) throws -> Inventory {
+    func inventory(_ request: ScanRequest = .full, skipping protected: [String: FileOrigin] = [:], readArrival: Bool = false, readOpened: Bool = false) throws -> Inventory {
         let dir = try open()
         if let reason = try dir.ruleProtectionReason(asWatched: true, userProtectedDirectories: userProtectedDirectories()) {
             throw RuleError(reason)
@@ -77,9 +77,9 @@ package struct WatchRoot: Sendable {
                 try Task.checkCancellation()
                 // Never turn an event path into an unchecked relative lookup.
                 guard !name.isEmpty, !name.contains("/"), !name.utf8.contains(0),
-                      name != ".", name != ".." else { return try inventory(readArrival: readArrival) }
-                if let file = try dir.readyFile(name, readArrival: readArrival) {
-                    guard dir.hasExactName(name) else { return try inventory(readArrival: readArrival) }
+                      name != ".", name != ".." else { return try inventory(readArrival: readArrival, readOpened: readOpened) }
+                if let file = try dir.readyFile(name, readArrival: readArrival, readOpened: readOpened) {
+                    guard dir.hasExactName(name) else { return try inventory(readArrival: readArrival, readOpened: readOpened) }
                     files[name] = file
                     present.insert(name)
                 } else if try !dir.vacant(name) {
@@ -97,7 +97,7 @@ package struct WatchRoot: Sendable {
             // No rule can act on this identity or use it for ranking. Recheck
             // its existence on every pass, but skip the five transfer probes.
             if let origin = protected[name], dir.stillContains(name, origin: origin) { continue }
-            if let file = try dir.readyFile(name, readArrival: readArrival) {
+            if let file = try dir.readyFile(name, readArrival: readArrival, readOpened: readOpened) {
                 files[name] = file
             }
         }

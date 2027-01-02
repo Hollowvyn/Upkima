@@ -150,7 +150,10 @@ package struct PolicyDocument: Sendable {
     private static func decodeRows(_ rows: [[String: Any]], depth: Int) throws -> [[String: Any]] {
         guard depth <= RuleCondition.maximumDepth else { throw PolicyError("Condition groups exceed four levels.") }
         return try rows.map { row in
-            try keys(row, allowed: ["id", "field", "text", "options", "negated", "match", "children"], label: "condition row")
+            try keys(row, allowed: ["id", "field", "text", "options", "negated", "match", "children", "date"], label: "condition row")
+            if let date = row["date"] as? [String: Any] {
+                try keys(date, allowed: ["source", "comparison", "value"], label: "date comparison")
+            }
             var result = row
             result["text"] = row["text"] ?? ""
             if let options = row["options"] as? [String: Any] {
