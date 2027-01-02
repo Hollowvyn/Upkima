@@ -89,6 +89,9 @@ private struct MatchRow: View {
             Toggle("Select \(name)", isOn: selected).labelsHidden().disabled(plan.blockedReason != nil)
             VStack(alignment: .leading, spacing: 4) {
                 FileLine(source: name, rule: plan.ruleName, target: plan.displayDestination, error: plan.blockedReason)
+                if let policy = plan.conflictPolicy {
+                    Text("If taken · \(policy.rawValue)").font(.caption).foregroundStyle(.secondary)
+                }
                 if !plan.captures.isEmpty {
                     Text(plan.captures.sorted { $0.key < $1.key }.map { "\($0.key) = \($0.value)" }.joined(separator: "   ·   "))
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)

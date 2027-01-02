@@ -161,6 +161,10 @@ public struct Destination: Codable, Equatable, Sendable {
     }
 }
 
+public enum ConflictPolicy: String, CaseIterable, Codable, Sendable {
+    case block = "Block", skip = "Skip", unique = "Use a unique name"
+}
+
 public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public enum CaptureKind: String, CaseIterable, Codable, Sendable {
         case screenshot, screenRecording
@@ -185,6 +189,7 @@ public struct Rule: Codable, Equatable, Identifiable, Sendable {
     public var trash: Bool?
     public var conditions: Conditions?
     public var additionalConditions: [RuleCondition]?
+    public var conflictPolicy: ConflictPolicy?
     public var filenamePattern: FilenamePattern?
     public var renamePattern: String?
     /// Restrict matching to captures with verifiable local capture timestamps.

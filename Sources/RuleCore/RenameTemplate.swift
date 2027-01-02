@@ -13,7 +13,7 @@ public enum RenameTemplate {
         return name
     }
 
-    static func keepsExtension(of filename: String, in target: String) -> Bool {
+    package static func keepsExtension(of filename: String, in target: String) -> Bool {
         let expected = (filename as NSString).pathExtension
         let actual = (target as NSString).pathExtension
         return expected.utf8.elementsEqual(actual.utf8)

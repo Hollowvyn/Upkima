@@ -96,6 +96,7 @@ extension Engine {
         // Reservation order is always alphabetical, independent of ranking.
         var plans: [Plan] = []
         var reserved = Set<String>()
+        var next: [String: Int] = [:]
         var trashFolder: Destination?
         var checkedTrash = false
         let datedDay = rules.contains(where: { $0.datedArchive == true }) ? archiveDay(now) : nil
@@ -154,11 +155,43 @@ extension Engine {
                     route = DateRoute(base: external, names: (external == nil ? [subfolder] : []) + dates)
                 } catch { renderError = error.localizedDescription }
             }
+            if let policy = rule.conflictPolicy, policy != .block, renderError == nil {
+                do {
+                    let output: Directory?
+                    if var path = route {
+                        output = try path.traverse(from: directory, for: .preview, protected: userProtectedDirectories)
+                        route = path
+                    } else if rule.renameInPlace == true {
+                        guard name.caseInsensitiveCompare(target) != .orderedSame,
+                              rule.prefix.isEmpty || !name.hasPrefix(rule.prefix) else {
+                            throw RuleError("Unchanged, case-only or already prefixed. This file stays in place.")
+                        }
+                        output = directory
+                    } else if let external {
+                        output = try directory.selectedDestination(external)
+                    } else {
+                        output = try directory.vacant(subfolder) ? nil : Directory(parent: directory, child: subfolder)
+                    }
+                    guard let chosen = try resolveConflict(target, parent: parent, output: output, policy: policy,
+                                                          reserved: reserved, next: &next, protected: userProtectedDirectories) else {
+                        let path = external == nil ? (route?.path ?? (rule.renameInPlace == true ? "" : subfolder)) : parent.path
+                        let label = path.isEmpty ? target : path + "/" + target
+                        report?(UnmatchedFile(name: name, reason: "Skip · \(label) is already taken or reserved in this preview.",
+                                              skippedBy: rule.id))
+                        continue
+                    }
+                    target = chosen
+                } catch is CancellationError { throw CancellationError() }
+                catch { renderError = error.localizedDescription }
+            }
             let destination = parent.appending(component: target, directoryHint: .notDirectory)
             var plan = Plan(folderID: folder.id, ruleID: rule.id, ruleName: rule.name,
                             source: root.appending(component: name, directoryHint: .notDirectory),
                             destination: destination, trash: trash, externalDestination: external,
                             root: directory.identity, original: original)
+            if !trash, datedBase == nil, rule.renameInPlace != true || rule.captureKind == nil {
+                plan.conflictPolicy = rule.conflictPolicy ?? .block
+            }
             plan.captures = captures
             plan.datedArchiveBase = datedBase
             plan.renameInPlace = rule.renameInPlace == true

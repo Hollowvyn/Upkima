@@ -16,6 +16,14 @@ struct RuleFields: View {
                     .focused($nameFocused)
                 Divider()
                 ActionPicker(isNew: draft.isNew, effect: $draft.effect)
+                if draft.supportsConflictPolicy {
+                    Picker("If the name is taken", selection: Binding(
+                        get: { draft.rule.conflictPolicy ?? .block },
+                        set: { draft.rule.conflictPolicy = $0 == .block ? nil : $0 }
+                    )) {
+                        ForEach(ConflictPolicy.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                }
                 Text("Match all of these conditions").fontWeight(.semibold)
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
                     GridRow {

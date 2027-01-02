@@ -61,6 +61,7 @@ package struct PreviewDecisions: Sendable, Equatable {
             let outcome: Step.Result
             if plan?.ruleID == rule.id { outcome = .winner }
             else if rejection?.protectedBy == rule.id { outcome = .protected }
+            else if rejection?.skippedBy == rule.id { outcome = .skipped }
             else if rejection?.stoppedBy == rule.id { outcome = .unavailable }
             else { outcome = .failed }
             steps.append(Step(rule.name, outcome))

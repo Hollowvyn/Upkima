@@ -9,6 +9,7 @@ public struct Plan: Identifiable, Sendable, Equatable {
     public let ruleName: String
     public let source: URL
     public let destination: URL
+    public package(set) var conflictPolicy: ConflictPolicy?
     public package(set) var captures: [String: String] = [:]
     public let trash: Bool
     public package(set) var blockedReason: String?
@@ -115,6 +116,10 @@ public enum Engine {
         }
         if rule.conditions?.ageBasis == .capture && rule.captureKind == nil {
             throw RuleError("Choose a capture kind to use capture time.")
+        }
+        if rule.conflictPolicy != nil && (rule.ignore == true || rule.trash == true || rule.datedArchive == true
+            || (rule.renameInPlace == true && rule.captureKind != nil)) {
+            throw RuleError("Choose a conflict policy only for ordinary moves or renames.")
         }
         if let folders = rule.dateFolders {
             guard rule.datedArchive != true, rule.renameInPlace != true, rule.ignore != true, rule.trash != true,

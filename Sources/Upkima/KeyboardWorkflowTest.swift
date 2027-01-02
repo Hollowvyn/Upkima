@@ -85,6 +85,11 @@ extension AppDelegate {
                 status = 0
                 return
             }
+            if ProcessInfo.processInfo.environment["TEST_CONFLICTS_ONLY"] == "1" {
+                try await checkConflictPolicy(in: folder)
+                status = 0
+                return
+            }
             if ProcessInfo.processInfo.environment["TEST_RENAME_ONLY"] == "1" {
                 try await checkOrdinaryRename(in: folder)
                 status = 0
@@ -348,6 +353,7 @@ extension AppDelegate {
             try await checkFilenamePatterns(in: folder)
             try await checkOrdinaryRename(in: folder)
             try await checkDateFolders(in: folder)
+            try await checkConflictPolicy(in: folder)
             try await checkCleanup(in: folder)
             try await checkLifecycle(in: folder)
             try await checkProtectedApplication(in: folder)
@@ -538,6 +544,48 @@ extension AppDelegate {
         else { throw TestFailure(message: "Expected both monthly folders on disk") }
         try await Task.sleep(for: .seconds(5))
         print("PASS · Flat preview → read-only year/month preview → both months filed")
+    }
+
+    private func checkConflictPolicy(in root: URL) async throws {
+        let folder = root.appending(component: "Receipts")
+        let output = folder.appending(component: "Filed")
+        let files = FileManager.default
+        try files.createDirectory(at: output, withIntermediateDirectories: true)
+        for item in ["North.pdf", "South.pdf"] {
+            try Data([1]).write(to: folder.appending(component: item))
+        }
+        let existing = output.appending(component: "Report.pdf")
+        try Data([2]).write(to: existing)
+        model.add(folder)
+        var rule = Rule(name: "File reports", extensions: ["pdf"], destination: "Filed")
+        rule.renamePattern = "Report"
+        guard model.changeRules({ $0 = [rule] }) else { throw TestFailure(message: "Could not set conflict fixture") }
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.blockedCount == 2 else { throw TestFailure(message: "Expected default block") }
+        try await Task.sleep(for: .seconds(4))
+        rule.conflictPolicy = .skip
+        try await saveLifecycleDraft(rule)
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.isEmpty == true, model.review?.unmatched.count == 2
+        else { throw TestFailure(message: "Expected two skipped files") }
+        model.review?.displayUnmatched(true)
+        try await Task.sleep(for: .seconds(4))
+        rule.conflictPolicy = .unique
+        model.sheet = .editor(rule)
+        try await Task.sleep(for: .seconds(4))
+        guard let editor = window?.attachedSheet else { throw TestFailure(message: "Conflict editor missing") }
+        try key("\r", 36, target: editor)
+        try await settle()
+        try key("r", 15, .command)
+        try await settle()
+        guard model.review?.plans.map(\.displayDestination) == ["Filed/Report 2.pdf", "Filed/Report 3.pdf"],
+              model.review?.selectedCount == 2, try Data(contentsOf: existing) == Data([2])
+        else { throw TestFailure(message: "Expected two unique targets and unchanged original") }
+        try await Task.sleep(for: .seconds(6))
+        print("PASS · Block two conflicts → skip → two numbered targets without overwrite")
     }
 
     private func checkOrdinaryRename(in root: URL) async throws {
